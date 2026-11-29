@@ -283,5 +283,14 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     )
 
 
+# Offered to a model that can think: it chooses when a request is worth it.
+# The engine handles it; the core never sees it.
+THINK_ACTION = "think"
+THINK_ENTRY = (
+    f"{THINK_ACTION}: think it through before answering or acting, when the answer needs reasoning,"
+    " working out, or a plan of several steps; not for small talk or a simple request"
+)
+
+
 # A spoken reply only: telling a result, or answering from memory.
 REPLY_GRAMMAR = "root ::= [^<]+\n"
