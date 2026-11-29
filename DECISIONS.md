@@ -2527,6 +2527,29 @@ And the user's name was learned from fixed sentence patterns ("my name is …", 
 - **Proven:** 286 + 288 tests pass. A new test checks that the settings above run without asking, and that closing, launching, root, redirects and chained deletes still ask. Clippy is unchanged.
 - **Not run on hardware.**
 
+
+## 61. Qwen3-4B, and thinking when it chooses
+
+**Problem:** the user wants MAVIS to reason and think, not just reply. Qwen2.5-3B answers in one pass with no room to work anything out. Questions that need reasoning, and tasks that need a plan, suffer most.
+
+**Decision:**
+- **The default model is Qwen3-4B (Q4_K_M, about 2.5 GB).** It uses the same chat and tool-call format as Qwen2.5, and it can think between `<think>` tags before answering.
+- **The model chooses when to think.** It is offered one more function, `think` ("think it through before answering or acting, when the answer needs reasoning, working out, or a plan of several steps; not for small talk or a simple request"). There is no list in code of what deserves thought.
+- **How a thought runs** (all in the worker's engine; the core never sees `think`):
+  1. Every answer starts with an empty thought, which is how Qwen3 is told to answer straight away.
+  2. If the model calls `think`, the engine opens a real thought instead and lets it run, with no grammar, up to 384 tokens.
+  3. The thought is closed (cut short if it ran long) and the model answers or calls a function, now without `think` on offer.
+- **The thought is logged and nothing else.** It is never spoken and never kept in the conversation, as Qwen recommends.
+- **Sampling** follows Qwen's advice: top_k 20, top_p 0.8 when answering, and 0.95 with temperature 0.6 when thinking.
+- **Context drops from 16384 to 8192 tokens.** Qwen3-4B's memory per token is four times Qwen2.5-3B's, so 16384 would need about 2.4 GB on top of the model, too much beside a desktop on a 6 GB card.
+- **`[model] think = false`** turns thinking off, for slow machines. Other models never think.
+- **Qwen3.5-4B** is newer, but its architecture needs a llama.cpp newer than many installed `llama-cpp-python` builds. It is left for the install script to offer.
+
+**Evidence:**
+- **Proven:** with a stand-in model, a `think` call leads to a thought prompt ending in `<think>`, stopping at `</think>`, and then an answer prompt that carries the thought and the grammar without `think`. The new grammar loads in llama.cpp. Ruff is clean.
+- **Reasoned:** Qwen3-4B fits a 6 GB card with 8192 tokens of context: about 2.5 GB of weights plus about 1.2 GB for the context.
+- **Not known yet:** whether the model calls `think` at sensible moments, how long its thoughts take on the RTX 4050, and whether Qwen3's tool calls behave like Qwen2.5's. The seventh run will show.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
