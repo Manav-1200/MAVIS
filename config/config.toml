@@ -74,7 +74,7 @@ path = "~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf"
 # How much conversation the model can see at once, in tokens. Qwen3-4B's
 # memory for it is four times Qwen2.5-3B's, so 8192 keeps it on a 6 GB card.
 n_ctx = 8192
-# Let the model think before answering when it judges a request needs it
+# Let the model think first when it decides a request needs working out
 # (Qwen3 only). Off answers sooner on slow machines.
 think = true
 # -1: the whole model on the graphics card. If it doesn't fit, the worker
