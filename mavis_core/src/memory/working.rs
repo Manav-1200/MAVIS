@@ -25,7 +25,6 @@ pub struct WorkingMemory {
     pub project: Option<ProjectInfo>,
     #[serde(default)]
     pub next_event: Option<CalendarEvent>,
-    pub last_clipboard: Option<String>,
     pub context_timestamp: Option<u64>,
     pub user_name: Option<String>,
     /// Set when the name was learned by the current rules. Names stored
