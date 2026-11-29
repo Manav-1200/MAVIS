@@ -78,6 +78,14 @@ class STTEngine:
         # True while warm-up loads (or downloads) the model.
         self.loading = False
 
+    @property
+    def _hotwords(self) -> dict[str, str]:
+        """faster-whisper 1.0.2 and later take hot words; earlier ones don't."""
+        import inspect
+
+        takes = "hotwords" in inspect.signature(self._model.transcribe).parameters
+        return {"hotwords": "Mavis"} if takes else {}
+
     # ------------------------------------------------------------------ #
     # Lifecycle
     # ------------------------------------------------------------------ #
@@ -294,6 +302,9 @@ class STTEngine:
             # weak signal resolves to them. Not a filter, and kept short:
             # every word of it is read again on each transcription.
             initial_prompt=(f"Apps: {hints}. " if hints else "") + "Talking to Mavis.",
+            # Her name, weighed harder than the prompt alone: without it
+            # "Mavis" is often heard as "movies".
+            **self._hotwords,
         )
 
         # Consume generator so we can inspect per-segment confidence
