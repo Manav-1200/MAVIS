@@ -122,7 +122,7 @@ curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.
 
 Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
 
-**Thinking.** Qwen3 can think before it answers. MAVIS lets the model choose: for small talk and simple requests it answers straight away; when a question needs reasoning or a task needs several steps, it thinks first (up to a few seconds), then answers or acts. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
+**Deciding, then doing.** Before answering, the model decides in one word how to handle what you said. **Words**: a reply is enough. **Function**: one of its actions does it, or it needs to look something up. **Think**: there's a sum, a date or time, or a plan to work out first. The decision takes about a tenth of a second. Then it answers, acts, or thinks for a few seconds before answering or acting. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
