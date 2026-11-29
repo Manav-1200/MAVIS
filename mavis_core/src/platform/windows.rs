@@ -12,7 +12,6 @@ impl WindowsProvider {
 }
 
 struct WindowsWindowTracker;
-struct WindowsClipboard;
 
 impl WindowTracker for WindowsWindowTracker {
     fn active_window(&self) -> Result<(String, String, u32), PlatformError> {
@@ -23,20 +22,11 @@ impl WindowTracker for WindowsWindowTracker {
     }
 }
 
-impl ClipboardReader for WindowsClipboard {
-    fn read_text(&self) -> Result<Option<String>, PlatformError> {
-        Err(PlatformError("Windows clipboard not yet implemented".into()))
-    }
-}
-
 impl PlatformProvider for WindowsProvider {
     fn installed_apps(&self) -> Vec<AppEntry> {
         scan_windows_apps()
     }
     fn windows(&self) -> Option<&dyn WindowTracker> {
-        None
-    }
-    fn clipboard(&self) -> Option<&dyn ClipboardReader> {
         None
     }
 }
