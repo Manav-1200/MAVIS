@@ -91,7 +91,7 @@ Full roadmap in [`PHASES.md`](PHASES.md). **Why** each thing is built the way it
 | Runtime | Rust, tokio, serde, rusqlite |
 | UI | minifb |
 | System | DBus, inotify, global hotkeys |
-| AI | Python, llama-cpp-python, Qwen2.5-3B-Instruct (Q4_K_M) |
+| AI | Python, llama-cpp-python, Qwen3-4B (Q4_K_M) |
 | STT | faster-whisper `small.en` (CPU int8) |
 | TTS | piper, kokoro |
 | Audio | cpal |
@@ -114,13 +114,15 @@ pip install -e .
 python -m mavis
 ```
 
-The language model is Qwen2.5-3B-Instruct. Download it once (about 2 GB):
+The language model is Qwen3-4B. Download it once (about 2.5 GB):
 
 ```bash
-huggingface-cli download Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf --local-dir ~/.local/share/mavis/models
+curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
 ```
 
-Without it, the worker falls back to a Phi-3 or TinyLlama file in the same folder, with less conversation in view. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
+Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
+
+**Thinking.** Qwen3 can think before it answers. MAVIS lets the model choose: for small talk and simple requests it answers straight away; when a question needs reasoning or a task needs several steps, it thinks first (up to a few seconds), then answers or acts. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
