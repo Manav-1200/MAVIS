@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .prompts import THINK_ACTION
+from .prompts import REPLY_GRAMMAR, decide_prompt
 
 try:
     from llama_cpp import Llama
@@ -171,9 +171,10 @@ class LlamaEngine:
         return self._llm is not None
 
     @property
-    def thinks(self) -> bool:
-        """Whether the loaded model can think before answering, and may."""
-        return self._think and self._model_name_hint == "qwen3"
+    def decides(self) -> bool:
+        """Whether the model decides how to handle a request before answering.
+        Tried with Qwen3 only; it can also think."""
+        return self._model_name_hint == "qwen3"
 
     def warm_up(self, system_prompt: str | None = None):
         """
@@ -496,6 +497,22 @@ class LlamaEngine:
         )
         return before + thought + "\n" + THINK_CLOSE, thought
 
+    def _decide(self, messages: list[dict[str, str]]) -> str | None:
+        """words, function or think: how the model will handle the request."""
+        question, grammar = decide_prompt(self._think)
+        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
+        started = time.perf_counter()
+        out = self._llm(
+            prompt=prompt,
+            max_tokens=3,
+            temperature=0.0,
+            stop=self._get_stop_tokens(),
+            grammar=self._grammar(grammar),
+        )
+        decision = out["choices"][0]["text"].strip()
+        print(f"[engine] Decided: {decision} in {time.perf_counter() - started:.2f}s", flush=True)
+        return decision if decision in ("words", "function", "think") else None
+
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -503,38 +520,37 @@ class LlamaEngine:
         temperature: float = 0.7,
         grammar: str | None = None,
         raw: bool = False,
-        grammar_after_thought: str | None = None,
+        call_grammar: str | None = None,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
         the model wrote it). `raw` keeps the text whole, for notes rather
-        than speech. When the model calls `think`, it thinks, then answers
-        under `grammar_after_thought`."""
+        than speech. With `call_grammar` (one call, no reply), a model that
+        decides first answers in words, calls a function, or thinks and then
+        does either."""
         self.load_model()
         started = time.perf_counter()
-        extra = {"grammar": self._grammar(grammar)} if grammar else {}
-        messages = self._fit(messages, max_tokens + (THINK_TOKENS if self.thinks else 0))
+        deciding = bool(call_grammar) and self.decides
+        messages = self._fit(messages, max_tokens + (THINK_TOKENS if deciding else 0))
 
         manual_prompt = self._format_chat_prompt(messages)
         if manual_prompt is not None:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
+            decision = self._decide(messages) if deciding else None
+            if decision == "function":
+                grammar = call_grammar
+            elif decision == "words":
+                grammar = REPLY_GRAMMAR
+            elif decision == "think":
+                manual_prompt, _ = self._think_through(manual_prompt)
+            extra = {"grammar": self._grammar(grammar)} if grammar else {}
             raw_text, finish_reason, tokens, ttft = self._complete(
                 manual_prompt, max_tokens, temperature, extra, early=not raw
             )
-            if (
-                self.thinks
-                and grammar_after_thought
-                and self._read_call(raw_text.strip()) == THINK_ACTION
-            ):
-                answer_prompt, _ = self._think_through(manual_prompt)
-                extra = {"grammar": self._grammar(grammar_after_thought)}
-                raw_text, finish_reason, more, _ = self._complete(
-                    answer_prompt, max_tokens, temperature, extra, early=not raw
-                )
-                tokens += more
         else:
+            extra = {"grammar": self._grammar(grammar)} if grammar else {}
             # Native path — llama.cpp uses the GGUF's own chat template.
             chunks = self._llm.create_chat_completion(
                 messages=messages,
