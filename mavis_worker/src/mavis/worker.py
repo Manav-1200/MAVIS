@@ -17,6 +17,7 @@ from mavis.core.logger import setup_logging
 from mavis.inference import (
     REPLY_GRAMMAR,
     SYSTEM_PROMPT,
+    THINK_ENTRY,
     LlamaEngine,
     build_chat_messages,
     drop_name,
@@ -84,6 +85,7 @@ class WorkerServer:
             model_path=self.config.get("model.path"),
             n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
             n_ctx=self.config.get("model.n_ctx", 4096),
+            think=self.config.get("model.think", True),
         )
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
@@ -237,9 +239,20 @@ class WorkerServer:
         # With actions, a reply or one tool call; without, a reply only. The
         # system prompt is the same either way, so the model's cache of it
         # (the tool list is most of it) carries from one call to the next.
+        loop = asyncio.get_event_loop()
+        try:
+            # Whether it can think depends on the model loaded.
+            await loop.run_in_executor(self.llm_executor, self.engine.load_model)
+        except (RuntimeError, OSError, ValueError) as e:
+            return _make_event({"type": "error", "error": str(e)})
+        grammar_after_thought = None
         if actions:
-            self.tools = (actions, payload.get("apps") or [])
-            grammar = tool_grammar(actions, payload.get("targets") or [])
+            targets = payload.get("targets") or []
+            offered = [*actions, THINK_ENTRY] if self.engine.thinks else actions
+            self.tools = (offered, payload.get("apps") or [])
+            grammar = tool_grammar(offered, targets)
+            # After thinking, it answers or acts; it doesn't think again.
+            grammar_after_thought = tool_grammar(actions, targets)
         else:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
@@ -251,7 +264,6 @@ class WorkerServer:
         )
 
         try:
-            loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
                 lambda: self.engine.chat(
@@ -259,6 +271,7 @@ class WorkerServer:
                     max_tokens=max_tokens,
                     temperature=temperature,
                     grammar=grammar,
+                    grammar_after_thought=grammar_after_thought,
                 ),
             )
             if result.get("action"):
