@@ -251,7 +251,9 @@ def literal(text: str) -> str:
     return f'"{escaped}"'
 
 
-def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
+def tool_grammar(
+    actions: list[str], targets: list[str] | None = None, call_only: bool = False
+) -> str:
     """GBNF allowing a spoken reply, or one tool call whose argument is of
     the right kind: a level is 0-100, an app is one of `targets`."""
     branches = []
@@ -268,7 +270,7 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     app = f"{quote} ({' | '.join(literal(t) for t in names)}) {quote}" if names else "str"
     return "\n".join(
         [
-            "root ::= reply | call",
+            "root ::= call" if call_only else "root ::= reply | call",
             "reply ::= [^<]+",
             "call ::= " + literal('<tool_call>\n{"name": "') + " fn " + literal("}\n</tool_call>"),
             "fn ::= " + " | ".join(branches),
@@ -283,13 +285,29 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     )
 
 
-# Offered to a model that can think: it chooses when a request is worth it.
-# The engine handles it; the core never sees it.
-THINK_ACTION = "think"
-THINK_ENTRY = (
-    f"{THINK_ACTION}: think it through before answering or acting, when the answer needs reasoning,"
-    " working out, or a plan of several steps; not for small talk or a simple request"
-)
+# Asked of the model, as the last message, before it answers: how to handle
+# the request. Answering and acting in one go, a small model often says it
+# will act instead of acting; deciding first keeps the two apart.
+DECIDE_CHOICES = {
+    "words": "words: a reply in your own words is enough.",
+    "function": (
+        "function: one of your functions does what they ask (doing, changing, playing,"
+        " searching, remembering, looking something up), or they ask about this computer"
+        " and the facts above don't say."
+    ),
+    "think": "think: only for working out a sum, a date or time, or a plan of several steps.",
+}
+
+
+def decide_prompt(think: bool) -> tuple[str, str]:
+    """The question and the grammar of its one-word answer."""
+    choices = [c for c in DECIDE_CHOICES if think or c != "think"]
+    question = (
+        "[Not from the user. Decide how to handle their last message, in one word. "
+        + " ".join(DECIDE_CHOICES[c] for c in choices)
+        + "]"
+    )
+    return question, "root ::= " + " | ".join(literal(c) for c in choices) + "\n"
 
 
 # A spoken reply only: telling a result, or answering from memory.
