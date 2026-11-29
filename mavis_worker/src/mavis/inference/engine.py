@@ -38,6 +38,9 @@ CONTEXT_MARGIN = 64
 # Tokens looked back over for repeats, and how much a repeat is held back:
 # enough to reach its own last reply, so it says something new.
 REPEAT_WINDOW = 256
+
+# llama.cpp's 8-bit quantised type, for the context cache.
+GGML_TYPE_Q8_0 = 8
 REPEAT_PENALTY = 1.1
 
 # Qwen3 thinks between these tags. An empty pair means "answer straight away".
@@ -118,14 +121,19 @@ class LlamaEngine:
             f"[engine] Loading model: {path} (type={self._model_name_hint}, context={self._n_ctx})"
         )
 
+        # Flash attention and an 8-bit context cache halve the context's
+        # memory, leaving room on the graphics card for the voice.
+        settings = {
+            "model_path": path,
+            "n_ctx": self._n_ctx,
+            "last_n_tokens_size": REPEAT_WINDOW,
+            "flash_attn": True,
+            "type_k": GGML_TYPE_Q8_0,
+            "type_v": GGML_TYPE_Q8_0,
+            "verbose": False,
+        }
         try:
-            self._llm = Llama(
-                model_path=path,
-                n_ctx=self._n_ctx,
-                n_gpu_layers=self._n_gpu_layers,
-                last_n_tokens_size=REPEAT_WINDOW,
-                verbose=False,
-            )
+            self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
         except ValueError:
             if self._n_gpu_layers < 0 or self._n_gpu_layers > FALLBACK_GPU_LAYERS:
                 # Didn't fit on the graphics card whole: keep part on the processor.
@@ -133,13 +141,7 @@ class LlamaEngine:
                     f"[engine] Loading failed; retrying with {FALLBACK_GPU_LAYERS} layers on the GPU"
                 )
                 self._n_gpu_layers = FALLBACK_GPU_LAYERS
-                self._llm = Llama(
-                    model_path=path,
-                    n_ctx=self._n_ctx,
-                    n_gpu_layers=self._n_gpu_layers,
-                    last_n_tokens_size=REPEAT_WINDOW,
-                    verbose=False,
-                )
+                self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
             else:
                 raise
         print("[engine] Model loaded.")
