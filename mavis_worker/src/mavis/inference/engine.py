@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .prompts import THINK_ACTION
+
 try:
     from llama_cpp import Llama
 except ImportError as e:
@@ -38,10 +40,30 @@ CONTEXT_MARGIN = 64
 REPEAT_WINDOW = 256
 REPEAT_PENALTY = 1.1
 
+# Qwen3 thinks between these tags. An empty pair means "answer straight away".
+THINK_OPEN = "<think>\n"
+THINK_CLOSE = "</think>\n\n"
+NO_THOUGHT = THINK_OPEN + "\n" + THINK_CLOSE
+
+# Most tokens spent thinking before answering: about four seconds on a mid
+# graphics card. A thought cut short is closed and answered from as it is.
+THINK_TOKENS = 384
+THINK_TEMPERATURE = 0.6
+
+# Qwen3's recommended sampling: top_p by mode, top_k 20.
+QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
+
 
 class LlamaEngine:
-    def __init__(self, model_path: str | None = None, n_gpu_layers: int = 20, n_ctx: int = 4096):
+    def __init__(
+        self,
+        model_path: str | None = None,
+        n_gpu_layers: int = 20,
+        n_ctx: int = 4096,
+        think: bool = True,
+    ):
         self._model_path = model_path
+        self._think = think
         self._n_gpu_layers = n_gpu_layers
         self._n_ctx = n_ctx
         self._llm: Llama | None = None
@@ -59,6 +81,7 @@ class LlamaEngine:
             else FALLBACK_GPU_LAYERS
         )
         candidates = [
+            Path.home() / ".local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf",
             Path.home() / ".local/share/mavis/models/qwen2.5-3b-instruct-q4_k_m.gguf",
             Path.home() / ".local/share/mavis/models/Phi-3-mini-4k-instruct-Q4_K_M.gguf",
             Path.home() / ".local/share/mavis/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
@@ -78,6 +101,8 @@ class LlamaEngine:
             return "phi3"
         if "llama-3" in p or "llama3" in p:
             return "llama3"
+        if "qwen3" in p:
+            return "qwen3"
         if "qwen" in p:
             return "chatml"
         return "unknown"
@@ -142,6 +167,11 @@ class LlamaEngine:
     @property
     def is_loaded(self) -> bool:
         return self._llm is not None
+
+    @property
+    def thinks(self) -> bool:
+        """Whether the loaded model can think before answering, and may."""
+        return self._think and self._model_name_hint == "qwen3"
 
     def warm_up(self, system_prompt: str | None = None):
         """
@@ -230,12 +260,14 @@ class LlamaEngine:
             parts.append("<|assistant|>\n")
             return "\n".join(parts)
 
-        if self._model_name_hint == "chatml":
+        if self._model_name_hint in ("chatml", "qwen3"):
             parts = [
                 f"<|im_start|>{m.get('role', 'user')}\n{m.get('content', '')}<|im_end|>"
                 for m in messages
             ]
-            parts.append("<|im_start|>assistant\n")
+            # Qwen3 answers straight away unless it has chosen to think.
+            opener = "<|im_start|>assistant\n"
+            parts.append(opener + (NO_THOUGHT if self._model_name_hint == "qwen3" else ""))
             return "\n".join(parts)
 
         return None
@@ -289,7 +321,7 @@ class LlamaEngine:
                 "<|endoftext|>",
                 "</s>",
             ]
-        if self._model_name_hint == "chatml":
+        if self._model_name_hint in ("chatml", "qwen3"):
             return ["<|im_end|>", "<|im_start|>", "<|endoftext|>"]
         return []
 
@@ -409,13 +441,58 @@ class LlamaEngine:
         return text, finish_reason, tokens, first_token_at
 
     def _grammar(self, text: str):
-        """Compiled once per grammar text; the action list rarely changes."""
+        """Compiled once per grammar text; the action lists rarely change."""
         from llama_cpp import LlamaGrammar
 
-        if getattr(self, "_grammar_text", None) != text:
-            self._grammar_text = text
-            self._grammar_compiled = LlamaGrammar.from_string(text, verbose=False)
-        return self._grammar_compiled
+        compiled = getattr(self, "_grammars", None)
+        if compiled is None:
+            compiled = self._grammars = {}
+        if text not in compiled:
+            if len(compiled) > 8:
+                compiled.clear()
+            compiled[text] = LlamaGrammar.from_string(text, verbose=False)
+        return compiled[text]
+
+    def _complete(
+        self, prompt: str, max_tokens: int, temperature: float, extra: dict, early: bool
+    ) -> tuple[str, str, int, float | None]:
+        chunks = self._llm(
+            prompt=prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            repeat_penalty=REPEAT_PENALTY,
+            stop=self._get_stop_tokens(),
+            stream=True,
+            **self._sampling("answer"),
+            **extra,
+        )
+        return self._stream(chunks, lambda c: c.get("text", ""), early=early)
+
+    def _sampling(self, mode: str) -> dict[str, Any]:
+        return QWEN3_SAMPLING[mode] if self._model_name_hint == "qwen3" else {}
+
+    def _think_through(self, prompt: str) -> tuple[str, str]:
+        """Let the model think before answering. Returns the prompt with the
+        thought in place, ready for the answer, and the thought."""
+        before = prompt.removesuffix(NO_THOUGHT) + THINK_OPEN
+        started = time.perf_counter()
+        chunks = self._llm(
+            prompt=before,
+            max_tokens=THINK_TOKENS,
+            temperature=THINK_TEMPERATURE,
+            repeat_penalty=REPEAT_PENALTY,
+            stop=["</think>", *self._get_stop_tokens()],
+            stream=True,
+            **self._sampling("think"),
+        )
+        thought, finish, tokens, _ = self._stream(chunks, lambda c: c.get("text", ""), early=False)
+        thought = thought.strip()
+        print(
+            f"[engine] Thought: {tokens} tokens in {time.perf_counter() - started:.2f}s"
+            f"{' (cut short)' if finish == 'length' else ''}: {thought[:400]!r}",
+            flush=True,
+        )
+        return before + thought + "\n" + THINK_CLOSE, thought
 
     def chat(
         self,
@@ -424,33 +501,37 @@ class LlamaEngine:
         temperature: float = 0.7,
         grammar: str | None = None,
         raw: bool = False,
+        grammar_after_thought: str | None = None,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
         the model wrote it). `raw` keeps the text whole, for notes rather
-        than speech."""
+        than speech. When the model calls `think`, it thinks, then answers
+        under `grammar_after_thought`."""
         self.load_model()
         started = time.perf_counter()
         extra = {"grammar": self._grammar(grammar)} if grammar else {}
-        messages = self._fit(messages, max_tokens)
+        messages = self._fit(messages, max_tokens + (THINK_TOKENS if self.thinks else 0))
 
         manual_prompt = self._format_chat_prompt(messages)
         if manual_prompt is not None:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
-            chunks = self._llm(
-                prompt=manual_prompt,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                repeat_penalty=REPEAT_PENALTY,
-                stop=self._get_stop_tokens(),
-                stream=True,
-                **extra,
+            raw_text, finish_reason, tokens, ttft = self._complete(
+                manual_prompt, max_tokens, temperature, extra, early=not raw
             )
-            raw_text, finish_reason, tokens, ttft = self._stream(
-                chunks, lambda c: c.get("text", ""), early=not raw
-            )
+            if (
+                self.thinks
+                and grammar_after_thought
+                and self._read_call(raw_text.strip()) == THINK_ACTION
+            ):
+                answer_prompt, _ = self._think_through(manual_prompt)
+                extra = {"grammar": self._grammar(grammar_after_thought)}
+                raw_text, finish_reason, more, _ = self._complete(
+                    answer_prompt, max_tokens, temperature, extra, early=not raw
+                )
+                tokens += more
         else:
             # Native path — llama.cpp uses the GGUF's own chat template.
             chunks = self._llm.create_chat_completion(
