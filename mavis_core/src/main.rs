@@ -704,7 +704,6 @@ async fn main() -> Result<()> {
                 active_workspace: None,
                 project: None,
                 next_event: system::calendar::next_event(),
-                clipboard_text: None,
                 captured_at: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
@@ -772,21 +771,6 @@ async fn main() -> Result<()> {
                     snapshot.active_workspace = w.workspace_id;
                     if let Some(pid) = w.pid {
                         snapshot.project = tracker.current_project(pid);
-                    }
-                }
-            }
-
-            if let Some(clipboard) = platform_ctx.clipboard() {
-                match clipboard.read_text() {
-                    Ok(Some(text)) => {
-                        let trimmed = text.trim();
-                        if !trimmed.is_empty() && trimmed.len() < 4096 {
-                            snapshot.clipboard_text = Some(trimmed.to_string());
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        log::debug!("Clipboard read error: {}", e);
                     }
                 }
             }
