@@ -2550,6 +2550,39 @@ And the user's name was learned from fixed sentence patterns ("my name is …", 
 - **Reasoned:** Qwen3-4B fits a 6 GB card with 8192 tokens of context: about 2.5 GB of weights plus about 1.2 GB for the context.
 - **Not known yet:** whether the model calls `think` at sensible moments, how long its thoughts take on the RTX 4050, and whether Qwen3's tool calls behave like Qwen2.5's. The seventh run will show.
 
+
+## 62. The seventh run (2026-11-29): Qwen3-4B, out of memory, and no calls
+
+**Run:** about 90 seconds and six things said, on Qwen3-4B with 8192 tokens of context, before the worker crashed.
+
+**What happened:**
+1. **The graphics card filled up.** Qwen3-4B, its context cache and Kokoro together took the worker to 4.86 GB of the card's 5.68 GB. Every Kokoro sentence after the first failed with "CUDA out of memory" and was spoken by Piper instead, so the user heard two voices. Then llama.cpp itself hit a CUDA error and the worker died.
+2. **No function was called.** "How many workspaces do I have open" was answered "I'll check the number of workspaces you have opened", although the facts listed all three workspaces. The same line came back for "How many?" and "Mavis.", and "I'll check which packages are open" followed. Nothing was checked.
+3. **"Mavis" was heard as "movies"** twice. The reply went along with it ("I'm here to help with movies") and ended with an offer, which rule 5 forbids.
+4. **First token in 0.2–0.5 s;** a 13-token reply took about 0.9 s.
+5. **The clipboard was still read every two seconds** (the log showed its length), though nothing has used it since §59.
+
+**Decisions:**
+- **Smaller context cache:** flash attention, with keys and values kept at 8 bits. This halves the cache, about 0.6 GB at 8192 tokens.
+- **One voice:**
+  - Kokoro chooses where it runs when it loads. It uses the graphics card only if 2 GB are free (about 1 GB for itself, the rest left for the language model); otherwise it uses the processor.
+  - If the card fills up later anyway, Kokoro moves to the processor and says the sentence again in the same voice.
+  - Piper is used only if Kokoro can't load at all.
+  - `[voice_out] device` can force "cuda" or "cpu".
+- **The clipboard is gone from the platform layer.** No reader, no polling, nothing held in memory.
+- **Hot word:** "Mavis" is passed to faster-whisper as a hot word, on top of the initial prompt. Versions before 1.0.2 don't take hot words and are left as they were.
+- **The missing calls are checked before changing anything.** Two causes fit:
+  - The model chose to talk. A 4B model answering without thinking, with about 40 functions on offer, might do that.
+  - The grammar blocked it. If this model file marks `<tool_call>` as a control token, the grammar can't accept it as one token. Spelled out character by character, it is so unlikely that a reply always wins, and "I'll check…" is just what a model that wanted to call would say instead.
+
+  A one-off script replays the run's prompts from the log four ways: free, under the grammar, with a call forced, and thinking. It shows which cause it is.
+
+**Evidence:**
+- **Measured:** memory use, the failures and the crash, from the run's log.
+- **Proven:** 286 + 288 tests pass. Clippy is down to 25 warnings, as the unused clipboard code is gone. Ruff is clean.
+- **Reasoned:** the smaller cache and the 2 GB rule keep both models on the card or put the voice on the processor.
+- **Not known yet:** why no function was called.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
