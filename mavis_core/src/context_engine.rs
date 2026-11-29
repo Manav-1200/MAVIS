@@ -43,7 +43,7 @@ impl ContextEngine {
             // them filled all 50 slots with polling noise inside two minutes
             // and evicted the actual conversation — which is the only thing
             // the planner reads back. The context itself isn't lost: it
-            // lives in dedicated fields (active_window, clipboard, project).
+            // lives in dedicated fields (active_window, project).
             if matches!(
                 event.event_type,
                 EventType::UserIntent
@@ -102,22 +102,14 @@ impl ContextEngine {
                                 wm.active_workspace = snapshot.active_workspace;
                                 wm.project = snapshot.project;
                                 wm.next_event = snapshot.next_event;
-                                wm.last_clipboard = snapshot.clipboard_text;
                                 wm.context_timestamp = Some(snapshot.captured_at);
-                                // Length, not content: the log is often
-                                // pasted into bug reports, and the clipboard
-                                // is exactly where passwords end up.
                                 format!(
-                                    "app={}, project={}, clipboard={}",
+                                    "app={}, project={}",
                                     wm.active_window
                                         .as_ref()
                                         .map(|w| w.app_name.as_str())
                                         .unwrap_or("none"),
                                     wm.project.as_ref().map(|p| p.name.as_str()).unwrap_or("none"),
-                                    wm.last_clipboard
-                                        .as_ref()
-                                        .map(|c| format!("{} chars", c.chars().count()))
-                                        .unwrap_or_else(|| "empty".to_string()),
                                 )
                             };
                             // This fires every 2 s; logging each one buried
