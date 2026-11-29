@@ -97,7 +97,7 @@ class WorkerServer:
             compute_type=self.config.get("stt.compute_type", "int8"),
             confidence_threshold=0.45,
         )
-        self.tts_engine = TTSEngine()
+        self.tts_engine = TTSEngine(device=self.config.get("voice_out.device", "auto"))
 
         # Separate executors so STT never blocks behind TTS warm-up or LLM inference.
         self.llm_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llm")
