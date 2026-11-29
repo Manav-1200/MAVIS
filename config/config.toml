@@ -36,6 +36,12 @@ browser = false
 # MAVIS_SENTINEL overrides it for one run.
 enabled = true
 
+[voice_out]
+# Where MAVIS's voice (Kokoro) runs. "auto" uses the graphics card when it
+# has room beside the language model, else the processor; the voice is the
+# same either way.
+device = "auto"
+
 [stt]
 # Whisper model for speech recognition. "small.en" is English-only and
 # hears English better than "small" at the same speed (downloaded once,
