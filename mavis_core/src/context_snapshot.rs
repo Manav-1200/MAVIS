@@ -76,14 +76,11 @@ pub struct ContextSnapshot {
     pub project: Option<ProjectInfo>,
     #[serde(default)]
     pub next_event: Option<CalendarEvent>,
-    pub clipboard_text: Option<String>,
     pub captured_at: u64,
 }
 
 impl ContextSnapshot {
     pub fn is_empty(&self) -> bool {
-        self.active_window.is_none()
-            && self.open_windows.is_empty()
-            && self.clipboard_text.is_none()
+        self.active_window.is_none() && self.open_windows.is_empty()
     }
 }
