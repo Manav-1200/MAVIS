@@ -41,6 +41,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **One voice:** Kokoro moves to the processor when the graphics card is full, instead of switching to Piper. The language model's context cache uses flash attention and 8 bits, halving its memory.
+- **The clipboard is never read.** It was still polled every two seconds and kept in memory after its last use was removed.
+- **"Mavis" heard as "movies"** less often: her name is given to speech recognition as a hot word.
 - **No playerctl needed:** MAVIS asks media players what's playing, and plays, pauses or skips, over D-Bus itself.
 - **Steadier answers:** MAVIS sees its last few turns in full and older ones as notes, so one bad reply doesn't spread. It knows the battery level and can tell you what's playing.
 - **Context and the Sentinel are switched in `config/config.toml`,** not per-run variables; desktop awareness and the Sentinel are on as shipped. **Faster replies:** the tool list is cached between calls and speech recognition does less work. The clipboard is read only when you ask, through a lookup.
