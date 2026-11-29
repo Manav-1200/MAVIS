@@ -61,7 +61,7 @@ A persistent desktop-native AI companion. Not a chatbot. Not a web app.
 
 **Nothing dies silently.** Each subsystem runs under a supervisor. If one panics, it's logged loudly and restarted, rather than quietly disappearing while the rest of MAVIS carries on.
 
-**Platform layer:** Abstracted traits for window tracking, clipboard, screen capture, and project detection. Linux (Wayland/X11) implemented. Windows and macOS stubbed. TTS engine selection (`MAVIS_TTS_ENGINE=piper|kokoro`) is handled in the executor, not the platform layer.
+**Platform layer:** Abstracted traits for window tracking, screen capture, and project detection. The clipboard is never read. Linux (Wayland/X11) implemented. Windows and macOS stubbed. TTS engine selection (`MAVIS_TTS_ENGINE=piper|kokoro`) is handled in the executor, not the platform layer.
 
 ## Status
 
@@ -282,7 +282,7 @@ The date and time and which system this is (its name and the tools installed) ar
 | `MAVIS_SENTINEL` | from config | The System Sentinel, for one run |
 | `MAVIS_SENTINEL_ADVISORIES` | off | Also ask `arch-audit` / `debsecan` for security advisories — they download the advisory list |
 | `MAVIS_SENTINEL_CHECK_NOW` | off | Run the Sentinel's daily checks at startup even if they ran recently — for testing |
-| `MAVIS_TTS_ENGINE` | `kokoro` | `kokoro` (natural voice, via the worker) or `piper` (lighter, flatter); Kokoro falls back to Piper if the worker can't speak |
+| `MAVIS_TTS_ENGINE` | `kokoro` | `kokoro` (natural voice, via the worker) or `piper` (lighter, flatter). Kokoro runs on the graphics card when it has room and on the processor otherwise (`[voice_out] device`), so the voice stays the same; Piper is used only if Kokoro can't load at all |
 | `MAVIS_VOICE_MODEL` | `~/.local/share/piper-voices/en_US-lessac-medium.onnx` | Piper voice model |
 | `MAVIS_KOKORO_VOICE` | `af_heart` | Kokoro voice, e.g. `af_bella`, `af_nicole`, `am_michael`, `am_fenrir` (American English) |
 | `MAVIS_AUDIO_DEVICE` | auto | Exact microphone name as cpal reports it |
