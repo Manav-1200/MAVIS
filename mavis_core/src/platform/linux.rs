@@ -2,7 +2,6 @@
 //! Linux platform — Wayland / X11 auto-detect
 //!
 //! Window tracking: tries niri, sway, hyprland, then xdotool.
-//! Clipboard: wl-paste (Wayland) or xclip (X11).
 
 use super::*;
 use log::{info, warn};
@@ -11,7 +10,6 @@ use std::process::Command;
 
 pub struct LinuxProvider {
     windows: Option<LinuxWindowTracker>,
-    clipboard: Option<LinuxClipboard>,
 }
 
 impl LinuxProvider {
@@ -27,11 +25,6 @@ impl LinuxProvider {
                 warn!("No display server; window tracking disabled");
                 None
             },
-            clipboard: if wayland || x11 {
-                Some(LinuxClipboard::new(wayland))
-            } else {
-                None
-            },
         }
     }
 }
@@ -42,9 +35,6 @@ impl PlatformProvider for LinuxProvider {
     }
     fn windows(&self) -> Option<&dyn WindowTracker> {
         self.windows.as_ref().map(|w| w as &dyn WindowTracker)
-    }
-    fn clipboard(&self) -> Option<&dyn ClipboardReader> {
-        self.clipboard.as_ref().map(|c| c as &dyn ClipboardReader)
     }
 }
 
@@ -410,38 +400,6 @@ impl WindowTracker for LinuxWindowTracker {
             *cache = Some((pid, Instant::now(), None));
         }
         None
-    }
-
-}
-
-// ---------------------------------------------------------------------------
-// Clipboard
-// ---------------------------------------------------------------------------
-
-struct LinuxClipboard {
-    wayland: bool,
-}
-
-impl LinuxClipboard {
-    fn new(wayland: bool) -> Self {
-        Self { wayland }
-    }
-
-    fn read_cmd(&self) -> Option<String> {
-        if self.wayland {
-            LinuxWindowTracker::run_cmd(&["wl-paste", "--no-newline"])
-        } else {
-            LinuxWindowTracker::run_cmd(&["xclip", "-selection", "clipboard", "-o"])
-        }
-    }
-}
-
-impl ClipboardReader for LinuxClipboard {
-    fn read_text(&self) -> Result<Option<String>, PlatformError> {
-        match self.read_cmd() {
-            Some(t) if !t.is_empty() => Ok(Some(t)),
-            _ => Ok(None),
-        }
     }
 
 }
