@@ -2583,6 +2583,39 @@ And the user's name was learned from fixed sentence patterns ("my name is …", 
 - **Reasoned:** the smaller cache and the 2 GB rule keep both models on the card or put the voice on the processor.
 - **Not known yet:** why no function was called.
 
+
+## 63. Decide, then do
+
+**Problem:** in the seventh run, Qwen3-4B said it would act instead of acting (§62). Its `think` function (§61) was never called either.
+
+**Three checks**, one-off scripts run on the user's machine against the seventh run's system prompt. They are not kept in the repo.
+1. **The grammar wasn't the cause.** `<tool_call>` is one ordinary token for this model, whether or not special tokens are parsed. On a clean prompt, the answer under the grammar was word for word the answer without it. When the model thought first, it got the workspace count right, which the run had missed.
+2. **Three models, ten requests, one system prompt.**
+   - Qwen2.5-3B scored 5 of 10. It called `suspend` for the battery and looked up system changes for memory use.
+   - Qwen3-4B scored 8 of 10. Its two misses: "I'll turn the volume down to 30%. Let me set that for you." and a bare "pause".
+   - Qwen3-4B-Instruct-2507 scored 6 of 10, and made up a battery level.
+   - Qwen3-4B stays.
+3. **Deciding first, 18 requests, two versions:**
+   - **A** offered "function" or "words" (11 of 18). It leaned so far towards acting that "hi" stored a fact and "why is the sky blue" became a web search.
+   - **B** offered "words", "function" or "think", with "think" kept to sums, dates and times, and plans (12 of 18). Every "function" decision led to the right call, including the two the model had missed before. Every "think" led to the right answer: 10:37 PM, 397.8, a week plan. Its misses were unnecessary thinking (slow but right: 3–9 s), plus "what's playing?" answered in words.
+   - Each decision took 0.09–0.13 s.
+
+**Decision:** B is built in.
+- **Before each answer that may act,** a model that decides (Qwen3) is asked in one more message, never kept in the conversation, how to handle the request. A grammar allows one word: words, function, or think.
+- **The answer follows the decision:**
+  - **function:** a grammar that allows only a call.
+  - **words:** a reply only.
+  - **think:** a thought of up to 384 tokens, then a reply or a call.
+- **`think = false`** leaves out the third choice.
+- **No decision** where only a reply is possible (telling an outcome), and for other models.
+- **The `think` function is removed** from the tool list.
+- The decision is logged.
+
+**Evidence:**
+- **Measured:** the three checks above.
+- **Proven:** with a stand-in model, each decision leads to its own grammar and prompt, a thought is carried into the answer, and a reply-only request makes one pass. Ruff is clean.
+- **Not known yet:** how the decisions hold up with a conversation in view, and how often unnecessary thinking costs seconds in real use.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
