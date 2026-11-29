@@ -12,7 +12,6 @@ impl MacOsProvider {
 }
 
 struct MacOsWindowTracker;
-struct MacOsClipboard;
 
 impl WindowTracker for MacOsWindowTracker {
     fn active_window(&self) -> Result<(String, String, u32), PlatformError> {
@@ -23,20 +22,11 @@ impl WindowTracker for MacOsWindowTracker {
     }
 }
 
-impl ClipboardReader for MacOsClipboard {
-    fn read_text(&self) -> Result<Option<String>, PlatformError> {
-        Err(PlatformError("macOS clipboard not yet implemented".into()))
-    }
-}
-
 impl PlatformProvider for MacOsProvider {
     fn installed_apps(&self) -> Vec<AppEntry> {
         scan_macos_apps()
     }
     fn windows(&self) -> Option<&dyn WindowTracker> {
-        None
-    }
-    fn clipboard(&self) -> Option<&dyn ClipboardReader> {
         None
     }
 }
