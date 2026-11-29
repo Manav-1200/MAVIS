@@ -3,7 +3,6 @@ from .engine import LlamaEngine
 from .prompts import (
     REPLY_GRAMMAR,
     SYSTEM_PROMPT,
-    THINK_ENTRY,
     build_chat_messages,
     drop_name,
     summary_messages,
@@ -15,7 +14,6 @@ from .prompts import (
 __all__ = [
     "REPLY_GRAMMAR",
     "SYSTEM_PROMPT",
-    "THINK_ENTRY",
     "LlamaEngine",
     "build_chat_messages",
     "drop_name",
