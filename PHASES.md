@@ -917,6 +917,7 @@ Next, in order:
   - [x] Qwen3-4B with thinking the model chooses ([§61](DECISIONS.md#61-qwen3-4b-and-thinking-when-it-chooses)). Waiting on hardware.
   - [x] Seventh hardware run ([§62](DECISIONS.md#62-the-seventh-run-2026-11-29-qwen3-4b-out-of-memory-and-no-calls)): the graphics card ran out of memory, so the voice switched to Piper and then the worker crashed; the model said it would check instead of calling a function; "Mavis" was heard as "movies". Memory and voice fixed; the missing calls are being checked.
   - [x] Three checks against the seventh run's prompts ([§63](DECISIONS.md#63-decide-then-do)): the grammar wasn't blocking calls; Qwen3-4B beat Qwen2.5-3B and Qwen3-4B-Instruct-2507; deciding first, then doing, fixed "I'll do it" without doing it.
+  - [x] Review before the eighth run ([§64](DECISIONS.md#64-review-before-the-eighth-run)): private places, retries after a closed password box, failed output, Kokoro on a full card, answering yes or no.
   - [ ] Eighth hardware run, the whole list.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
@@ -1152,4 +1153,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-11-29*
+*Last updated: 2026-11-30*
