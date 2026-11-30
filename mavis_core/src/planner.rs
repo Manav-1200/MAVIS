@@ -416,6 +416,9 @@ const MAX_STEPS: usize = 3;
 /// How much of a command's output the model is given.
 const COMMAND_OUTPUT_BYTES: usize = 1500;
 
+/// How much of it stays in the conversation afterwards.
+const RESULT_BYTES: usize = 300;
+
 /// What this computer is, for choosing commands that fit it: the system,
 /// and which of the usual tools are installed.
 fn system_profile() -> Option<String> {
@@ -538,7 +541,7 @@ fn with_tell(plan: serde_json::Value, line: &str) -> serde_json::Value {
     if actions.iter().any(|a| a["type"] == "undo" || a["type"] == "shell") {
         return serde_json::Value::Array(actions);
     }
-    let fact = if notes.is_empty() { format!("Done: {}", line) } else { notes.join(" ") };
+    let fact = if notes.is_empty() { done(line) } else { notes.join(" ") };
     let tell = serde_json::json!({"type": "tell", "fact": fact});
     // Ending the session: told first, since nothing is heard after.
     let ends_session =
@@ -656,6 +659,22 @@ const ACTIONS: &[Action] = &[
     act("user_name", "<name>", "the user tells you their name or what to call them", None, false),
     act("run_command", "<command>", "run a shell command on this computer: to find out anything the facts don't say (then answer from what it prints), or to do something no other function does", None, false),
 ];
+
+/// Functions that only find something out. When the model decides it has
+/// to look something up, only these can be called, so a question can never
+/// change anything.
+const LOOKUPS: &[&str] = &["system_changes", "update_details", "user_history", "run_command"];
+
+/// What was done, in words rather than as the call: "Done: volume_set 30"
+/// tends to be read out as it is.
+fn done(line: &str) -> String {
+    let (name, arg) = line.split_once(' ').map_or((line, ""), |(n, a)| (n, a.trim()));
+    match ACTIONS.iter().find(|a| a.name == name) {
+        Some(action) if arg.is_empty() => format!("You have just done this for them: {}.", action.what),
+        Some(action) => format!("You have just done this for them: {} ({}).", action.what, arg),
+        None => format!("You have just done this for them: {}.", line),
+    }
+}
 
 /// The actions as the model is shown them. Confirm and cancel only while
 /// a question is open.
@@ -1074,6 +1093,7 @@ impl Planner {
                 "temperature": 0.3,
                 "working_memory": working_memory,
                 "actions": action_menu(self.question_open()),
+                "lookups": LOOKUPS,
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 // What an app argument may be: installed apps and open windows.
                 "targets": targets,
@@ -1337,6 +1357,7 @@ impl Planner {
                 "temperature": if tools { 0.3 } else { 0.6 },
                 "working_memory": working_memory,
                 "actions": if tools { action_menu(self.question_open()) } else { Vec::new() },
+                "lookups": LOOKUPS,
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "targets": self.targets().await,
             }),
@@ -1720,6 +1741,18 @@ impl Planner {
                     mavis_turn(&event.payload),
                     event.payload.get("plan").map(plan_says).unwrap_or_default(),
                 ),
+                // What a command printed, after the call that ran it: without
+                // it the model forgets what it found, and repeats a command
+                // that failed.
+                EventType::ActionComplete if event.payload["action_type"] == "shell" => {
+                    let p = &event.payload;
+                    let printed = match p["success"].as_bool().unwrap_or(true) {
+                        true => p["output"].as_str().unwrap_or_default().trim().to_string(),
+                        false => format!("failed: {}", p["error"].as_str().unwrap_or_default().trim()),
+                    };
+                    let printed = if printed.is_empty() { "(printed nothing)".to_string() } else { printed };
+                    ("result", crate::util::truncate_bytes(&printed, RESULT_BYTES).to_string(), String::new())
+                }
                 _ => continue,
             };
             if !turn.1.is_empty() {
@@ -2566,7 +2599,7 @@ mod tests {
     #[test]
     fn the_outcome_is_told_after_the_plan() {
         let plan = with_tell(serde_json::json!([{"type": "system", "op": "volume_up"}]), "volume_up");
-        assert_eq!(plan[1], serde_json::json!({"type": "tell", "fact": "Done: volume_up"}));
+        assert_eq!(plan[1], serde_json::json!({"type": "tell", "fact": "You have just done this for them: turn the volume up a step."}));
         let plan = with_tell(serde_json::json!([{"type": "system", "op": "logout"}]), "logout");
         assert_eq!(plan[0]["type"], "tell");
         let plan = with_tell(serde_json::json!([{"type": "app"}, {"type": "note", "text": "Only the search page."}]), "play x");
@@ -2583,6 +2616,38 @@ mod tests {
         );
         assert_eq!(earlier_in_conversation("aaa.", &[]).unwrap(), "Earlier in this conversation: aaa.");
         assert_eq!(earlier_in_conversation("", &[]), None);
+    }
+
+    /// What a command printed stays in the conversation, after its call.
+    #[tokio::test]
+    async fn a_commands_output_stays_in_the_conversation() {
+        let (planner, _rx, dir) = planner_with_pending_change("result");
+        {
+            let mut wm = planner.working.write().await;
+            wm.push_event(utterance("aaa"));
+            wm.push_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "planner".into(),
+                event_type: EventType::PlanReady,
+                payload: serde_json::json!({"plan": [{"type": "shell"}], "did": "<call bbb>"}),
+            });
+            wm.push_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "executor".into(),
+                event_type: EventType::ActionComplete,
+                payload: serde_json::json!({"action_type": "shell", "success": false, "error": "exit 1: ccc"}),
+            });
+        }
+        let items = planner.build_working_memory("ddd", uuid::Uuid::new_v4(), None).await;
+        let turns: Vec<(&str, &str)> = items
+            .iter()
+            .filter(|i| matches!(i["source"].as_str(), Some("user" | "mavis" | "result")))
+            .map(|i| (i["source"].as_str().unwrap(), i["content"].as_str().unwrap()))
+            .collect();
+        assert_eq!(turns, [("user", "aaa"), ("mavis", "<call bbb>"), ("result", "failed: exit 1: ccc")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The ring holds 50 events. Turns that leave it are folded into a
@@ -2732,7 +2797,7 @@ mod tests {
         assert_eq!(plan(0), serde_json::json!([{"type": "undo"}]), "undo's result is told once known");
         assert_eq!((plan(1)[0]["op"].as_str(), plan(1)[1]["type"].as_str()), (Some("bluetooth_off"), Some("tell")));
         assert_eq!(plan(2)[0]["type"], "tell", "told before the session ends");
-        assert_eq!((plan(3)[0]["value"].as_u64(), plan(3)[1]["fact"].as_str()), (Some(40), Some("Done: volume_set 40")));
+        assert_eq!((plan(3)[0]["value"].as_u64(), plan(3)[1]["fact"].as_str()), (Some(40), Some("You have just done this for them: set the speaker volume in percent (40).")));
         assert!(told(4).contains("between 0 and 100"));
         assert!(told(5).contains("never named"), "an app nobody named");
         assert!(told(6).contains("isn't one of your actions"));
