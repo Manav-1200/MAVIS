@@ -2616,6 +2616,27 @@ And the user's name was learned from fixed sentence patterns ("my name is …", 
 - **Proven:** with a stand-in model, each decision leads to its own grammar and prompt, a thought is carried into the answer, and a reply-only request makes one pass. Ruff is clean.
 - **Not known yet:** how the decisions hold up with a conversation in view, and how often unnecessary thinking costs seconds in real use.
 
+
+## 64. Review before the eighth run
+
+The user asked for a review of everything since §59 before the next run. Found and fixed:
+
+1. **Reading private things didn't ask.** `cat`, `grep` and `tail` count as read-only, so the model could read `~/.ssh` keys, a password store or shell history without asking, and say what it found aloud. `echo $SOME_TOKEN` and `printenv` could show keys held in variables, and `wl-paste` could read the clipboard, which §62 had just removed.
+   - A command that names a private place now asks first: keys, passwords, keyrings, history, browser profiles, cookies, wallets.
+   - So does a command that uses any variable other than `$HOME`, `$USER`, `$PWD` or `$XDG_…` (and awk's `$1` and `$NF`).
+   - `printenv` and `wl-paste` are no longer read-only, and `wl-paste` is dropped from the system profile.
+2. **A closed password box would come back.** When a root command failed (`pkexec` exits 126 when its window is closed), the model was offered another try, and could ask for the password up to twice more. Now a failed root command is only told about.
+3. **A failed command's reason could be lost.** Only standard error was kept. When a command explains its failure on standard output, that is used instead.
+4. **Kokoro could still switch voices.** §62 moved Kokoro to the processor when the card filled while speaking, but not when the card was already full as it loaded. Then it failed to load and Piper spoke. Loading now falls back to the processor too.
+5. **"Yes" could be decided as "words".** While a question is open, confirm and cancel are functions. But the decision prompt (§63) didn't say that answering counts. If "words" came back, no reply could approve anything. While a question is open, the function choice now says so. Otherwise the wording is the one checked in §63.
+6. **Two comments were wrong:** the thinking budget is "several seconds", not "about four", and a constant had been placed in the middle of another one's comment.
+
+**Not changed, but worth knowing:** `pkexec` needs a polkit authentication agent running in the session. niri doesn't start one by itself.
+
+**Evidence:**
+- **Proven:** 288 + 290 tests pass, including new ones for private places and for a failed root command. With stand-ins, Kokoro loads on the processor when the card is full, and the decision prompt is unchanged when no question is open. Clippy shows 25 warnings. Ruff is clean.
+- **Not run on hardware.**
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
