@@ -20,6 +20,7 @@ from mavis.inference import (
     LlamaEngine,
     build_chat_messages,
     drop_name,
+    parse_action,
     summary_messages,
     tool_grammar,
     user_name,
@@ -238,13 +239,14 @@ class WorkerServer:
         # With actions, a reply or one tool call; without, a reply only. The
         # system prompt is the same either way, so the model's cache of it
         # (the tool list is most of it) carries from one call to the next.
-        call_grammar = None
+        call_grammar, answering = None, False
         if actions:
             targets = payload.get("targets") or []
             self.tools = (actions, payload.get("apps") or [])
             grammar = tool_grammar(actions, targets)
             # For a model that decides first: once it has chosen to act.
             call_grammar = tool_grammar(actions, targets, call_only=True)
+            answering = any(parse_action(a)[0] == "confirm" for a in actions)
         else:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
@@ -265,6 +267,7 @@ class WorkerServer:
                     temperature=temperature,
                     grammar=grammar,
                     call_grammar=call_grammar,
+                    answering=answering,
                 ),
             )
             if result.get("action"):
