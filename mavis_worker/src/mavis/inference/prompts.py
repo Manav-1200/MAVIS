@@ -207,7 +207,13 @@ ARG_KINDS = {
 }
 
 # The grammar rule for each kind of argument; anything else is a string.
-ARG_RULES = {"<0-100>": "level", "<number>": "number", "<app>": "app", "<website>": "website"}
+ARG_RULES = {
+    "<0-100>": "level",
+    "<number>": "number",
+    "<app>": "app",
+    "<website>": "website",
+    "<command>": "cmd",
+}
 
 
 def parse_action(entry: str) -> tuple[str, str, str]:
@@ -261,9 +267,7 @@ def literal(text: str) -> str:
     return f'"{escaped}"'
 
 
-def tool_grammar(
-    actions: list[str], targets: list[str] | None = None, call_only: bool = False
-) -> str:
+def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     """GBNF allowing a spoken reply, or one tool call whose argument is of
     the right kind: a level is 0-100, an app is one of `targets`."""
     branches = []
@@ -280,7 +284,7 @@ def tool_grammar(
     app = f"{quote} ({' | '.join(literal(t) for t in names)}) {quote}" if names else "str"
     return "\n".join(
         [
-            "root ::= call" if call_only else "root ::= reply | call",
+            "root ::= reply | call",
             "reply ::= [^<]+",
             "call ::= " + literal('<tool_call>\n{"name": "') + " fn " + literal("}\n</tool_call>"),
             "fn ::= " + " | ".join(branches),
@@ -290,41 +294,38 @@ def tool_grammar(
             f'website ::= {quote} [a-zA-Z0-9-]+ ("." [a-zA-Z0-9-]+)+ {quote}',
             # Escaped quotes and backslashes are allowed: commands need them.
             f'str ::= {quote} ([^"\\\\\\n] | "\\\\" ["\\\\/nt])+ {quote}',
+            # A command is plain printable ASCII: the model sometimes drifts
+            # into another script mid-word, which no command needs.
+            f'cmd ::= {quote} ([ !#-\\[\\]-~] | "\\\\" ["\\\\/nt])+ {quote}',
             "",
         ]
     )
 
 
-# Asked of the model, as the last message, before it answers: how to handle
-# the request. Answering and acting in one go, a small model often says it
-# will act instead of acting; deciding first keeps the two apart.
-# Looking something up and doing something are separate choices: a question
-# then only reaches the functions that look things up, and can't change
-# anything.
+# Asked of the model, as the last message, before it answers: whether a
+# reply is enough. Answering and acting in one go, a small model often says
+# it will act instead of acting, or calls the wrong function; anything that
+# isn't just words is thought through first.
 DECIDE_CHOICES = {
     "words": "words: a reply in your own words is enough.",
-    "check": (
-        "check: they ask about something on this computer or in their past that the facts"
-        " above don't say, so you look it up first."
-    ),
-    "do": (
-        "do: they ask you to do something now that one of your functions does (changing,"
-        " opening, closing, playing, searching, remembering)."
+    "function": (
+        "function: one of your functions does what they ask (doing, changing, playing,"
+        " searching, remembering, looking something up), or they ask about this computer"
+        " and the facts above don't say."
     ),
     "think": "think: only for working out a sum, a date or time, or a plan of several steps.",
 }
 
-
-# While MAVIS waits for a yes or no, answering it is something it does
-# (confirm or cancel), not words.
-ANSWERING = " Yes or no to the question you just asked is do too."
+# While MAVIS waits for a yes or no, answering it is a function (confirm or
+# cancel), not words.
+ANSWERING = " Yes or no to the question you just asked is a function too."
 
 
 def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
     """The question and the grammar of its one-word answer."""
     choices = [c for c in DECIDE_CHOICES if think or c != "think"]
     explained = [
-        DECIDE_CHOICES[c] + (ANSWERING if c == "do" and answering else "") for c in choices
+        DECIDE_CHOICES[c] + (ANSWERING if c == "function" and answering else "") for c in choices
     ]
     question = (
         "[Not from the user. Decide how to handle their last message, in one word. "
