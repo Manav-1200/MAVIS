@@ -2666,6 +2666,36 @@ The user asked for a review of everything since §59 before the next run. Found 
 - **Proven:** 289 + 291 tests pass, including a command's failure staying in the conversation and the new wording of done facts. With a stand-in model, "check" leads to the lookup-only grammar. Clippy shows 25 warnings. Ruff is clean.
 - **Not known yet:** whether the four-way decision keeps §63's accuracy. A one-off check runs it through MAVIS's own engine on 18 requests, including the three that went wrong.
 
+
+## 66. Think before every action
+
+**Problem:** §65's four choices (words, check, do, think) were checked before the next run, through MAVIS's own engine on 18 requests. They were safe: no question changed anything. But they were wrong too often.
+- "check" was chosen for "close this window", "search the web", "it's way too loud" and the arrival time, each followed by a pointless lookup.
+- "Hi" was decided "do", and stored a junk fact.
+- "What is my active window?" switched workspace.
+
+**What every check had shown:** across the checks so far, every request the model thought through first came out right: volume 30, pause, remember, the arrival time, 17% of 2,340, a week plan, the memory and process commands. Every wrong call came from the quick one-word choice.
+
+**Second check, two candidates, same 18 requests:**
+- **A** kept §63's three choices. Anything but "words" thinks first. It got **16 of 18**.
+  - Its two misses were mild. For "it's way too loud" it checked the volume first. For the battery it wrote a command whose path drifted into Chinese characters (`devices电池名称`).
+  - Times: about 2–3 s for an action, 5–6 s for a lookup, 1–1.4 s for small talk, 7–9 s for sums.
+- **B** asked one more one-word question after "function": look or change? Lookups could only look. It got about **11 of 18**.
+  - "What's my volume percentage?" was decided "change" and set the volume to 0 again.
+  - "Close this window" and "remember…" became lookups.
+
+**Decision:** A.
+- The decision is §63's question again: words, function, think. "words" replies straight away. "function" and "think" think first (up to 384 tokens), then reply or call.
+- `think = false` removes the thinking, and "function" then replies or calls straight away.
+- §65's lookup-only grammar, the `lookups` list and the call-only grammar are removed.
+- **Commands are plain printable ASCII:** the grammar's `command` argument can't drift into another script.
+- §65's other changes stay: command results in the conversation, done facts in words, the gate's wording, rule 19.
+
+**Evidence:**
+- **Measured:** the two checks on the user's machine, as above.
+- **Proven:** with a stand-in model, "words" replies without thinking, "function" and "think" think first, and with thinking off nothing thinks. The grammar loads in llama.cpp. 289 + 291 tests pass. Clippy shows 25 warnings. Ruff is clean.
+- **Trade-off:** actions are slower than before (2–3 s, against under 1 s). The checks show the faster ways pick wrong, and sometimes harmful, calls.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
