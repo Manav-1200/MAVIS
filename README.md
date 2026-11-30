@@ -122,7 +122,7 @@ curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.
 
 Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
 
-**Deciding, then doing.** Before answering, the model decides in one word how to handle what you said. **Words**: a reply is enough. **Function**: one of its actions does it, or it needs to look something up. **Think**: there's a sum, a date or time, or a plan to work out first. The decision takes about a tenth of a second. Then it answers, acts, or thinks for a few seconds before answering or acting. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
+**Deciding, then doing.** Before answering, the model decides in one word how to handle what you said. **Words**: a reply is enough. **Check**: it needs to look something up; only functions that look things up can be called then, so a question never changes anything. **Do**: one of its actions does what you asked. **Think**: there's a sum, a date or time, or a plan to work out first. The decision takes about a tenth of a second. Then it answers, acts, or thinks for a few seconds before answering or acting. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
