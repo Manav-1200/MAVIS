@@ -324,7 +324,9 @@ impl Executor {
 
         if !output.status.success() {
             let code = output.status.code().map_or("signal".to_string(), |c| c.to_string());
-            return Err(anyhow::anyhow!("exit {}: {}", code, stderr.trim()));
+            // Some commands say why on standard output.
+            let why = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
+            return Err(anyhow::anyhow!("exit {}: {}", code, why));
         }
 
         let result = if stderr.is_empty() {
