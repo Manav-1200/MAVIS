@@ -41,6 +41,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **Private places ask first:** a command that names keys, passwords, history, browser profiles or a variable that could hold a secret waits for a yes, even if it only reads. The clipboard is no longer readable without asking.
+- **Fixes:** a closed password box isn't followed by another try; a failed command's reason is kept when it only printed to standard output; Kokoro loads on the processor if the graphics card is already full; "yes" and "no" to MAVIS's questions are decided as answers.
 - **One voice:** Kokoro moves to the processor when the graphics card is full, instead of switching to Piper. The language model's context cache uses flash attention and 8 bits, halving its memory.
 - **The clipboard is never read.** It was still polled every two seconds and kept in memory after its last use was removed.
 - **"Mavis" heard as "movies"** less often: her name is given to speech recognition as a hot word.
