@@ -239,7 +239,7 @@ class WorkerServer:
         # With actions, a reply or one tool call; without, a reply only. The
         # system prompt is the same either way, so the model's cache of it
         # (the tool list is most of it) carries from one call to the next.
-        call_grammar, answering = None, False
+        call_grammar, answering, lookup_grammar = None, False, None
         if actions:
             targets = payload.get("targets") or []
             self.tools = (actions, payload.get("apps") or [])
@@ -247,6 +247,11 @@ class WorkerServer:
             # For a model that decides first: once it has chosen to act.
             call_grammar = tool_grammar(actions, targets, call_only=True)
             answering = any(parse_action(a)[0] == "confirm" for a in actions)
+            # Once it has chosen to look something up: only what looks.
+            lookups = set(payload.get("lookups") or [])
+            finding = [a for a in actions if parse_action(a)[0] in lookups]
+            if finding:
+                lookup_grammar = tool_grammar(finding, targets, call_only=True)
         else:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
@@ -268,6 +273,7 @@ class WorkerServer:
                     grammar=grammar,
                     call_grammar=call_grammar,
                     answering=answering,
+                    lookup_grammar=lookup_grammar,
                 ),
             )
             if result.get("action"):
