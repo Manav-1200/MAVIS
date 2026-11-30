@@ -2696,6 +2696,30 @@ The user asked for a review of everything since §59 before the next run. Found 
 - **Proven:** with a stand-in model, "words" replies without thinking, "function" and "think" think first, and with thinking off nothing thinks. The grammar loads in llama.cpp. 289 + 291 tests pass. Clippy shows 25 warnings. Ruff is clean.
 - **Trade-off:** actions are slower than before (2–3 s, against under 1 s). The checks show the faster ways pick wrong, and sometimes harmful, calls.
 
+
+## 67. Shorter thoughts before a function
+
+**Problem:** after §66, actions took 2–3 s and lookups 5–9 s. The user asked for MAVIS to be as fast as possible while staying precise. Thinking was most of the time, and the thoughts were padded ("Let me check the tools available… Let me make sure that's correct…").
+
+**Tried:**
+1. **Prompt lookup decoding** (guessing tokens from text already in the prompt) crashed in llama-cpp-python. A draft model makes it keep scores for every token, but the buffer it sets aside is sized for one batch. Fixing that means a buffer for the whole context: 8192 × 151,936 × 4 bytes, about 5 GB of RAM. Removed.
+2. **A cap of 192 tokens on thoughts before a function** ("think" keeps 384). A thought that hits the cap is closed with the wording from the Qwen3 technical report's thinking budget ("Considering the limited time by the user, I have to give the solution based on the thinking directly now."), so the model answers from what it has worked out.
+
+**Check:** the same 18 requests through MAVIS's engine, before and after.
+- **Totals:** 89 s before, 78 s after.
+- **Lookups** were 1–3 s faster: volume 8.1→5.1 s, battery 6.5→4.7 s, what's playing 8.9→4.6 s.
+- **Actions** were unchanged, as their thoughts were already under 192 tokens.
+- **Every choice was the same,** except one command that came out cut short: a regex backslash that a JSON string can't hold, `grep -oP '(\`. In use it would fail, and MAVIS could run another.
+
+**Also fixed:** in both runs, "what's playing?" became `search` and "why is the sky blue?" became `web_search`. The model treated them as ways to find things out for itself. Their descriptions now say that they open a page for the user and that the model doesn't see the results.
+
+**Evidence:**
+- **Measured:** the speed check.
+- **Proven:** 289 + 291 tests pass. Ruff is clean.
+- **Not known yet:** whether the new search descriptions change those two answers.
+
+**Next for speed:** speech recognition runs on the processor (about 1–1.5 s). Running it on the graphics card needs cuDNN 9 and cuBLAS for CUDA 12, and might push the voice to the processor.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
