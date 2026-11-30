@@ -498,20 +498,21 @@ class LlamaEngine:
         return before + thought + "\n" + THINK_CLOSE, thought
 
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
-        """words, function or think: how the model will handle the request."""
+        """words, check, do or think: how the model will handle the request."""
         question, grammar = decide_prompt(self._think, answering)
         prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
         started = time.perf_counter()
         out = self._llm(
             prompt=prompt,
-            max_tokens=3,
+            # The grammar ends it after one word; a word can take several tokens.
+            max_tokens=8,
             temperature=0.0,
             stop=self._get_stop_tokens(),
             grammar=self._grammar(grammar),
         )
         decision = out["choices"][0]["text"].strip()
         print(f"[engine] Decided: {decision} in {time.perf_counter() - started:.2f}s", flush=True)
-        return decision if decision in ("words", "function", "think") else None
+        return decision if decision in ("words", "check", "do", "think") else None
 
     def chat(
         self,
@@ -522,13 +523,15 @@ class LlamaEngine:
         raw: bool = False,
         call_grammar: str | None = None,
         answering: bool = False,
+        lookup_grammar: str | None = None,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
         the model wrote it). `raw` keeps the text whole, for notes rather
         than speech. With `call_grammar` (one call, no reply), a model that
-        decides first answers in words, calls a function, or thinks and then
-        does either. `answering`: a yes-or-no question is open."""
+        decides first answers in words, looks something up (one call under
+        `lookup_grammar`), does something, or thinks and then does any of
+        them. `answering`: a yes-or-no question is open."""
         self.load_model()
         started = time.perf_counter()
         deciding = bool(call_grammar) and self.decides
@@ -540,8 +543,10 @@ class LlamaEngine:
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
             decision = self._decide(messages, answering) if deciding else None
-            if decision == "function":
+            if decision == "do":
                 grammar = call_grammar
+            elif decision == "check":
+                grammar = lookup_grammar or call_grammar
             elif decision == "words":
                 grammar = REPLY_GRAMMAR
             elif decision == "think":
