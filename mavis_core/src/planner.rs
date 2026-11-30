@@ -660,11 +660,6 @@ const ACTIONS: &[Action] = &[
     act("run_command", "<command>", "run a shell command on this computer: to find out anything the facts don't say (then answer from what it prints), or to do something no other function does", None, false),
 ];
 
-/// Functions that only find something out. When the model decides it has
-/// to look something up, only these can be called, so a question can never
-/// change anything.
-const LOOKUPS: &[&str] = &["system_changes", "update_details", "user_history", "run_command"];
-
 /// What was done, in words rather than as the call: "Done: volume_set 30"
 /// tends to be read out as it is.
 fn done(line: &str) -> String {
@@ -1093,7 +1088,6 @@ impl Planner {
                 "temperature": 0.3,
                 "working_memory": working_memory,
                 "actions": action_menu(self.question_open()),
-                "lookups": LOOKUPS,
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 // What an app argument may be: installed apps and open windows.
                 "targets": targets,
@@ -1357,7 +1351,6 @@ impl Planner {
                 "temperature": if tools { 0.3 } else { 0.6 },
                 "working_memory": working_memory,
                 "actions": if tools { action_menu(self.question_open()) } else { Vec::new() },
-                "lookups": LOOKUPS,
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "targets": self.targets().await,
             }),
