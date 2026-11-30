@@ -185,7 +185,7 @@ impl PermissionGate {
                 });
                 self.set_awaiting(Some(asked_at), Some(&question));
                 self.show("asking");
-                self.tell(format!("Nothing has run yet. Ask the user {}.", question));
+                self.tell(format!("Ask the user {}. It hasn't run, so don't say it has.", question));
             }
             Verdict::Deny(why) => {
                 warn!("PermissionGate: denied — {}", why);
@@ -228,7 +228,7 @@ impl PermissionGate {
             pending.asked_at = Instant::now();
             self.set_awaiting(Some(pending.asked_at), Some(&question));
             self.pending = Some(pending);
-            self.tell(format!("Nothing has run yet. Ask the user once more {}.", question));
+            self.tell(format!("Ask the user once more {}. It hasn't run, so don't say it has.", question));
             return;
         }
         info!("PermissionGate: confirmed by user, executing");
