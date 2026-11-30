@@ -58,16 +58,14 @@ class KokoroEngine:
                 from kokoro import KPipeline
 
                 try:
-                    # Naming the repo explicitly silences "Defaulting
-                    # repo_id to hexgrad/Kokoro-82M" on every load.
-                    self._pipeline = KPipeline(
-                        lang_code=self._lang_code,
-                        repo_id="hexgrad/Kokoro-82M",
-                        device=self._device,
-                    )
-                except TypeError:
-                    # kokoro releases before repo_id and device existed.
-                    self._pipeline = KPipeline(lang_code=self._lang_code)
+                    self._pipeline = self._build(KPipeline)
+                except Exception as e:
+                    if self._device != "cuda" or not out_of_memory(e):
+                        raise
+                    # No room on the graphics card to load: the processor.
+                    print("[kokoro] Graphics card is full; loading on the processor.")
+                    self._device = "cpu"
+                    self._pipeline = self._build(KPipeline)
             self.is_loaded = True
             print(f"[kokoro] Pipeline loaded ({self._device}).")
         except Exception as e:
@@ -118,6 +116,17 @@ class KokoroEngine:
             raise RuntimeError("Kokoro audio missing valid WAV header")
 
         return base64.b64encode(wav_bytes).decode("utf-8")
+
+    def _build(self, pipeline_class):
+        try:
+            # Naming the repo explicitly silences "Defaulting repo_id to
+            # hexgrad/Kokoro-82M" on every load.
+            return pipeline_class(
+                lang_code=self._lang_code, repo_id="hexgrad/Kokoro-82M", device=self._device
+            )
+        except TypeError:
+            # kokoro releases before repo_id and device existed.
+            return pipeline_class(lang_code=self._lang_code)
 
     def _speak(self, text: str, voice: str, speed: float) -> list[np.ndarray]:
         segments: list[np.ndarray] = []
