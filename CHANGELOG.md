@@ -41,7 +41,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
-- **Questions can't change anything:** the model now decides between words, check (look something up), do and think. A check can only call functions that look things up, so "what's my volume?" can no longer set it.
+- **Thinking before every action:** the model decides whether a reply is enough; anything else, every function call included, is thought through first. "What's my volume?" set the volume to 0 when chosen without thinking; with thinking it looks it up. Actions take two to three seconds. Commands are limited to plain ASCII.
 - **Command results stay in the conversation,** as Qwen expects a tool's answer, so the model remembers what it found and doesn't repeat a command that failed.
 - **Told outcomes read naturally:** "done" facts are described in words, not as the call, and the permission gate's question no longer starts with a line the model read out as it was.
 - **Private places ask first:** a command that names keys, passwords, history, browser profiles or a variable that could hold a secret waits for a yes, even if it only reads. The clipboard is no longer readable without asking.
