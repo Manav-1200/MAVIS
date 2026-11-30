@@ -79,11 +79,39 @@ const ELEVATED_TOKENS: &[&str] = &["sudo ", "doas ", "pkexec ", "su -"];
 const READ_ONLY_PROGRAMS: &[&str] = &[
     "cat", "ls", "df", "du", "free", "uptime", "uname", "whoami", "id", "ps", "pgrep", "pidof", "head", "tail",
     "grep", "egrep", "fgrep", "rg", "wc", "sort", "uniq", "cut", "tr", "column", "stat", "file", "which",
-    "whereis", "type", "echo", "printf", "printenv", "lsblk", "lscpu", "lsusb", "lspci", "lsmod", "lsof",
+    "whereis", "type", "echo", "printf", "lsblk", "lscpu", "lsusb", "lspci", "lsmod", "lsof",
     "findmnt", "ss", "ping", "dig", "host", "nslookup", "sensors", "nvidia-smi", "who", "w", "last",
     "basename", "dirname", "realpath", "readlink", "tree", "locate", "jq", "xxd", "md5sum", "sha256sum",
-    "upower", "acpi", "fc-list", "glxinfo", "inxi", "neofetch", "fastfetch", "wl-paste",
+    "upower", "acpi", "fc-list", "glxinfo", "inxi", "neofetch", "fastfetch",
 ];
+
+/// Where secrets and private history live. A command that names one asks
+/// first, even if it only reads: what it prints could be spoken aloud.
+const PRIVATE_PLACES: &[&str] = &[
+    ".ssh", ".gnupg", ".password-store", ".pki", "keyring", ".netrc", ".env", "credential", "secret", "token",
+    "id_rsa", "id_ed25519", "shadow", "history", ".mozilla", "google-chrome", "chromium", "bravesoftware",
+    "cookies", "wallet",
+];
+
+/// Variables a command may use without asking; any other could hold a key.
+const PLAIN_VARIABLES: &[&str] = &["HOME", "USER", "PWD", "NF", "NR"];
+
+/// Whether a command names a private place or a variable that could hold a
+/// secret.
+fn touches_private(command: &str) -> bool {
+    let lower = command.to_lowercase();
+    if PRIVATE_PLACES.iter().any(|place| lower.contains(place)) {
+        return true;
+    }
+    command.split('$').skip(1).any(|after| {
+        let name: String =
+            after.trim_start_matches('{').chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        !name.is_empty()
+            && !name.chars().all(|c| c.is_ascii_digit())
+            && !PLAIN_VARIABLES.contains(&name.as_str())
+            && !name.starts_with("XDG_")
+    })
+}
 
 /// Programs whose first argument decides whether they only read, and the
 /// first arguments that do ("" for none).
@@ -221,6 +249,9 @@ fn segment_only_reads(segment: &str) -> bool {
 fn every_segment(command: &str, each: impl Fn(&str) -> bool) -> bool {
     let quiet = command.replace("2>/dev/null", "").replace("2>&1", "").replace(">/dev/null", "");
     if quiet.contains('>') || quiet.contains('`') || quiet.contains("$(") || quiet.contains("<(") {
+        return false;
+    }
+    if touches_private(&quiet) {
         return false;
     }
     quiet
@@ -538,6 +569,27 @@ mod tests {
             "nmcli general hostname box",
         ] {
             assert_ne!(shell(changes).verdict, Verdict::Allow, "{}", changes);
+        }
+    }
+
+    /// Reading a secret, private history or the clipboard asks first, even
+    /// though it only reads.
+    #[test]
+    fn private_places_ask_first() {
+        for private in [
+            "cat ~/.ssh/id_ed25519",
+            "grep -r alpha ~/.password-store",
+            "echo $ALPHA_TOKEN",
+            "echo ${ALPHA_KEY}",
+            "tail ~/.zsh_history",
+            "ls ~/.mozilla",
+            "wl-paste",
+            "printenv",
+        ] {
+            assert_ne!(shell(private).verdict, Verdict::Allow, "{}", private);
+        }
+        for plain in ["ls $HOME/Downloads | wc -l", "awk '{print $1}' /proc/loadavg", "echo $XDG_SESSION_TYPE"] {
+            assert_eq!(shell(plain).verdict, Verdict::Allow, "{}", plain);
         }
     }
 
