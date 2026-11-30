@@ -299,12 +299,20 @@ DECIDE_CHOICES = {
 }
 
 
-def decide_prompt(think: bool) -> tuple[str, str]:
+# While MAVIS waits for a yes or no, answering it is a function (confirm or
+# cancel), not words.
+ANSWERING = " Yes or no to the question you just asked is a function too."
+
+
+def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
     """The question and the grammar of its one-word answer."""
     choices = [c for c in DECIDE_CHOICES if think or c != "think"]
+    explained = [
+        DECIDE_CHOICES[c] + (ANSWERING if c == "function" and answering else "") for c in choices
+    ]
     question = (
         "[Not from the user. Decide how to handle their last message, in one word. "
-        + " ".join(DECIDE_CHOICES[c] for c in choices)
+        + " ".join(explained)
         + "]"
     )
     return question, "root ::= " + " | ".join(literal(c) for c in choices) + "\n"
