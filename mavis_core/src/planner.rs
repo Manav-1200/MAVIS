@@ -431,7 +431,7 @@ fn system_profile() -> Option<String> {
             let installed = |tool: &str| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file());
             let tools: Vec<&str> = [
                 "wpctl", "pactl", "brightnessctl", "busctl", "nmcli", "bluetoothctl", "pacman", "apt", "dnf",
-                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi", "wl-paste",
+                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi",
             ]
             .into_iter()
             .filter(|tool| installed(tool))
@@ -1265,7 +1265,10 @@ impl Planner {
                     (false, _) => format!("The command `{}` failed: {}", command, printed),
                 };
                 let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                self.report_with(&said, &fact, step < MAX_STEPS).await;
+                // A root command that failed may have been a password box
+                // they closed: it isn't tried again another way.
+                let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
+                self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root)).await;
                 return;
             }
             (_, true) => return,
@@ -2795,6 +2798,29 @@ mod tests {
             let can_act = asked.payload["actions"].as_array().is_some_and(|a| !a.is_empty());
             assert_eq!(can_act, step < MAX_STEPS, "step {}", step);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A root command that failed (perhaps a closed password box) is told,
+    /// not tried again another way.
+    #[tokio::test]
+    async fn a_failed_root_command_is_not_tried_again() {
+        let (planner, mut rx, dir) = planner_with_pending_change("root");
+        planner.handle_event(model_did("run_command sudo alpha -Sy", "update alpha")).await.unwrap();
+        drain(&mut rx);
+        planner
+            .handle_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "executor".into(),
+                event_type: EventType::ActionComplete,
+                payload: serde_json::json!({"action_type": "shell", "description": "sudo alpha -Sy", "success": false, "error": "exit 126: dismissed"}),
+            })
+            .await
+            .unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert!(told(&asked)[0].contains("failed: exit 126"));
+        assert!(asked.payload["actions"].as_array().is_some_and(|a| a.is_empty()), "only a reply");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
