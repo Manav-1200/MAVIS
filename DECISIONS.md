@@ -2637,6 +2637,35 @@ The user asked for a review of everything since §59 before the next run. Found 
 - **Proven:** 288 + 290 tests pass, including new ones for private places and for a failed root command. With stand-ins, Kokoro loads on the processor when the card is full, and the decision prompt is unchanged when no question is open. Clippy shows 25 warnings. Ruff is clean.
 - **Not run on hardware.**
 
+
+## 65. The eighth run (2026-11-30): a question muted the volume
+
+**Run:** the log sent covers about 80 seconds, from partway through.
+
+**What happened:**
+1. **"What's my volume at?" set the volume to 0, three times.** The model decided "function", which was right: it needed to look the volume up. But the grammar that follows "function" allows every call, and the model picked `volume_set 0`. It then said "Done: volume_set 0. The volume has been set to 0." and offered to adjust it further.
+2. **"What is my active window?" and "What am I looking at?"** were decided "function", although the facts named the focused window. The model chose `xprop -root -spy`, an X11 tool that never ends on its own, which the gate held for a yes. It said "Nothing has run yet. Would you like me to run the command…", reading the gate's first sentence out as it was.
+3. **"What programs are running?"** ran `ps -C` (it failed), then `ps --help list`, and answered from the help text. The conversation showed MAVIS had made those very calls for the same question a minute earlier, and it repeated them. The history showed its calls but not what they printed, so it couldn't tell they had failed. One reply there ("I see you have one workspace open") was wrong too, and was copied.
+4. **"Decided: thin"**: the decision was cut off at 3 tokens, so it counted as no decision.
+5. **Replies ended with offers** ("Would you like me to adjust it further?"), against rule 5.
+6. **Decisions took 0.4–0.8 s** with a conversation in view, against 0.1 s in the checks. That is the prompt being read; the answer's first token then took 0.05–0.08 s.
+
+**Decisions:**
+- **Looking up and doing are separate choices:** words, check, do, think.
+  - "check" allows only the functions that look things up (`run_command`, `system_changes`, `update_details`, `user_history`; the core sends them as `lookups`), so a question can't change anything.
+  - "do" allows every function. While a question is open, a yes or no counts as "do".
+- **Command results stay in the conversation.** They go in after the call, as `<tool_response>`, as Qwen's own template puts a tool's answer. At most 300 bytes are kept, and failures say so.
+- **Told outcomes in words:**
+  - "Done: volume_set 30" becomes "You have just done this for them: set the speaker volume in percent (30)."
+  - The gate's message now opens with the question and ends "It hasn't run, so don't say it has."
+  - Rule 19 now says not to read out labels or function names, and to offer nothing more.
+- **The decision may take up to 8 tokens.** The grammar still ends it after one word.
+
+**Evidence:**
+- **Measured:** the run's log.
+- **Proven:** 289 + 291 tests pass, including a command's failure staying in the conversation and the new wording of done facts. With a stand-in model, "check" leads to the lookup-only grammar. Clippy shows 25 warnings. Ruff is clean.
+- **Not known yet:** whether the four-way decision keeps §63's accuracy. A one-off check runs it through MAVIS's own engine on 18 requests, including the three that went wrong.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
