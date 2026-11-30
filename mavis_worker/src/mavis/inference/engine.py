@@ -48,10 +48,24 @@ THINK_OPEN = "<think>\n"
 THINK_CLOSE = "</think>\n\n"
 NO_THOUGHT = THINK_OPEN + "\n" + THINK_CLOSE
 
-# Most tokens spent thinking before answering: several seconds on a mid
-# graphics card. A thought cut short is closed and answered from as it is.
+# Most tokens spent thinking: for a sum or a plan, and before calling a
+# function, which needs less. About 50 tokens a second on a mid graphics card.
 THINK_TOKENS = 384
+ACT_THINK_TOKENS = 192
 THINK_TEMPERATURE = 0.6
+
+# Closes a thought that ran out of room, so the model answers from what it
+# has worked out instead of trailing off (the wording is the Qwen3 technical
+# report's, for its thinking budget).
+WRAP_UP = (
+    "\n\nConsidering the limited time by the user, I have to give the solution"
+    " based on the thinking directly now.\n"
+)
+
+# Guessing the next tokens from text already in the prompt (function names,
+# facts, earlier turns) and checking them in one pass: the same output,
+# sooner. No second model.
+DRAFT_TOKENS = 10
 
 # Qwen3's recommended sampling: top_p by mode, top_k 20.
 QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
@@ -64,9 +78,12 @@ class LlamaEngine:
         n_gpu_layers: int = 20,
         n_ctx: int = 4096,
         think: bool = True,
+        draft: bool = True,
     ):
         self._model_path = model_path
         self._think = think
+        self._draft = draft
+        self.think_budget = {"function": ACT_THINK_TOKENS, "think": THINK_TOKENS}
         self._n_gpu_layers = n_gpu_layers
         self._n_ctx = n_ctx
         self._llm: Llama | None = None
@@ -132,6 +149,10 @@ class LlamaEngine:
             "type_v": GGML_TYPE_Q8_0,
             "verbose": False,
         }
+        if self._draft:
+            from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+
+            settings["draft_model"] = LlamaPromptLookupDecoding(num_pred_tokens=DRAFT_TOKENS)
         try:
             self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
         except ValueError:
@@ -474,14 +495,14 @@ class LlamaEngine:
     def _sampling(self, mode: str) -> dict[str, Any]:
         return QWEN3_SAMPLING[mode] if self._model_name_hint == "qwen3" else {}
 
-    def _think_through(self, prompt: str) -> tuple[str, str]:
+    def _think_through(self, prompt: str, budget: int = THINK_TOKENS) -> tuple[str, str]:
         """Let the model think before answering. Returns the prompt with the
         thought in place, ready for the answer, and the thought."""
         before = prompt.removesuffix(NO_THOUGHT) + THINK_OPEN
         started = time.perf_counter()
         chunks = self._llm(
             prompt=before,
-            max_tokens=THINK_TOKENS,
+            max_tokens=budget,
             temperature=THINK_TEMPERATURE,
             repeat_penalty=REPEAT_PENALTY,
             stop=["</think>", *self._get_stop_tokens()],
@@ -495,6 +516,8 @@ class LlamaEngine:
             f"{' (cut short)' if finish == 'length' else ''}: {thought[:400]!r}",
             flush=True,
         )
+        if finish == "length":
+            thought += WRAP_UP
         return before + thought + "\n" + THINK_CLOSE, thought
 
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
@@ -547,7 +570,7 @@ class LlamaEngine:
                 # Every function call is thought through: in checks, the
                 # quick choice alone picked wrong ones (setting the volume
                 # when asked what it was); after thinking it didn't.
-                manual_prompt, _ = self._think_through(manual_prompt)
+                manual_prompt, _ = self._think_through(manual_prompt, self.think_budget[decision])
             extra = {"grammar": self._grammar(grammar)} if grammar else {}
             raw_text, finish_reason, tokens, ttft = self._complete(
                 manual_prompt, max_tokens, temperature, extra, early=not raw
