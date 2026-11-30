@@ -194,6 +194,7 @@ Every command goes through the permission gate first:
 - **Anything else** is said in plain words and waits for your yes.
 - **`sudo`** becomes `pkexec`, so the system asks for your password, and MAVIS first needs "yes, administrator".
 - **Irreversible commands** (wiping a disk, deleting from `/`, piping a download into a shell) are refused.
+- **Private places ask first, even to read:** keys and passwords (`~/.ssh`, `~/.gnupg`, password stores, keyrings), shell and browser history, browser profiles, the clipboard, and any variable other than `$HOME`, `$USER` or `$XDG_…`. What a command prints could be spoken aloud.
 
 A command still running after 30 seconds is stopped. Its output stays on your machine and goes only to the local model.
 
