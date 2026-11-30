@@ -32,7 +32,7 @@ CRITICAL RULES — violations break the user experience:
 16. The facts listed at the end of this message are current and outrank anything in the conversation. If an earlier answer of yours contradicts them, it was wrong — use the facts.
 17. Never give a level, setting, number or keyboard shortcut about this computer that isn't in those facts or in what a command showed you. If they ask how to do something you can do for them, tell them they can just ask you.
 18. If the facts say you just asked the user something, decide from their reply whether it's a yes or a no to it; anything else is a new message.
-19. A message in square brackets isn't from the user: it tells you what happened or what to tell them. Tell the user in your own words, briefly, keeping names exactly as given. If it needs an answer from them, ask for it.
+19. A message in square brackets isn't from the user: it tells you what happened or what to tell them. Tell the user in your own words, briefly, keeping names exactly as given, never reading out its labels or function names, and offering nothing more. If it needs an answer from them, ask for it.
 20. If the facts give news from the system, tell it briefly before anything else, keeping names and numbers exactly."""
 
 
@@ -108,6 +108,13 @@ def build_chat_messages(
             profile_lines.append(content)
         elif source in LIVE_SOURCES:
             live_lines.append(f"- {content}")
+        elif source == "result":
+            # What a command printed, as Qwen expects a tool's answer.
+            answer = f"<tool_response>\n{content}\n</tool_response>"
+            if turns and turns[-1]["content"].startswith("<tool_response>"):
+                turns[-1]["content"] += "\n" + answer
+            else:
+                turns.append({"role": "user", "content": answer})
         elif source in ("user", "mavis"):
             role = "assistant" if source == "mavis" else "user"
             # The mic picking up MAVIS's own voice isn't the user speaking.
@@ -115,15 +122,18 @@ def build_chat_messages(
                 said, last = content.strip().lower(), turns[-1]["content"].strip().lower()
                 if said and (said in last or last in said):
                     continue
-            if turns and turns[-1]["role"] == role:
+            after_result = turns and turns[-1]["content"].startswith("<tool_response>")
+            if turns and turns[-1]["role"] == role and not after_result:
                 turns[-1]["content"] += " " + content
             else:
                 turns.append({"role": role, "content": content})
         else:
             context_lines.append(f"- [{source}] {content}")
 
-    # The conversation starts with the user.
-    while turns and turns[0]["role"] == "assistant":
+    # The conversation starts with the user, not with a reply or a result.
+    while turns and (
+        turns[0]["role"] == "assistant" or turns[0]["content"].startswith("<tool_response>")
+    ):
         turns.pop(0)
 
     # Assemble the system prompt: rules, then memory, then the facts LAST,
@@ -288,27 +298,33 @@ def tool_grammar(
 # Asked of the model, as the last message, before it answers: how to handle
 # the request. Answering and acting in one go, a small model often says it
 # will act instead of acting; deciding first keeps the two apart.
+# Looking something up and doing something are separate choices: a question
+# then only reaches the functions that look things up, and can't change
+# anything.
 DECIDE_CHOICES = {
     "words": "words: a reply in your own words is enough.",
-    "function": (
-        "function: one of your functions does what they ask (doing, changing, playing,"
-        " searching, remembering, looking something up), or they ask about this computer"
-        " and the facts above don't say."
+    "check": (
+        "check: they ask about something on this computer or in their past that the facts"
+        " above don't say, so you look it up first."
+    ),
+    "do": (
+        "do: they ask you to do something now that one of your functions does (changing,"
+        " opening, closing, playing, searching, remembering)."
     ),
     "think": "think: only for working out a sum, a date or time, or a plan of several steps.",
 }
 
 
-# While MAVIS waits for a yes or no, answering it is a function (confirm or
-# cancel), not words.
-ANSWERING = " Yes or no to the question you just asked is a function too."
+# While MAVIS waits for a yes or no, answering it is something it does
+# (confirm or cancel), not words.
+ANSWERING = " Yes or no to the question you just asked is do too."
 
 
 def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
     """The question and the grammar of its one-word answer."""
     choices = [c for c in DECIDE_CHOICES if think or c != "think"]
     explained = [
-        DECIDE_CHOICES[c] + (ANSWERING if c == "function" and answering else "") for c in choices
+        DECIDE_CHOICES[c] + (ANSWERING if c == "do" and answering else "") for c in choices
     ]
     question = (
         "[Not from the user. Decide how to handle their last message, in one word. "
