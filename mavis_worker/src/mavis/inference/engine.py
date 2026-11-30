@@ -62,11 +62,6 @@ WRAP_UP = (
     " based on the thinking directly now.\n"
 )
 
-# Guessing the next tokens from text already in the prompt (function names,
-# facts, earlier turns) and checking them in one pass: the same output,
-# sooner. No second model.
-DRAFT_TOKENS = 10
-
 # Qwen3's recommended sampling: top_p by mode, top_k 20.
 QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
 
@@ -78,11 +73,9 @@ class LlamaEngine:
         n_gpu_layers: int = 20,
         n_ctx: int = 4096,
         think: bool = True,
-        draft: bool = True,
     ):
         self._model_path = model_path
         self._think = think
-        self._draft = draft
         self.think_budget = {"function": ACT_THINK_TOKENS, "think": THINK_TOKENS}
         self._n_gpu_layers = n_gpu_layers
         self._n_ctx = n_ctx
@@ -149,10 +142,6 @@ class LlamaEngine:
             "type_v": GGML_TYPE_Q8_0,
             "verbose": False,
         }
-        if self._draft:
-            from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
-
-            settings["draft_model"] = LlamaPromptLookupDecoding(num_pred_tokens=DRAFT_TOKENS)
         try:
             self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
         except ValueError:
