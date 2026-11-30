@@ -38,17 +38,17 @@ CONTEXT_MARGIN = 64
 # Tokens looked back over for repeats, and how much a repeat is held back:
 # enough to reach its own last reply, so it says something new.
 REPEAT_WINDOW = 256
+REPEAT_PENALTY = 1.1
 
 # llama.cpp's 8-bit quantised type, for the context cache.
 GGML_TYPE_Q8_0 = 8
-REPEAT_PENALTY = 1.1
 
 # Qwen3 thinks between these tags. An empty pair means "answer straight away".
 THINK_OPEN = "<think>\n"
 THINK_CLOSE = "</think>\n\n"
 NO_THOUGHT = THINK_OPEN + "\n" + THINK_CLOSE
 
-# Most tokens spent thinking before answering: about four seconds on a mid
+# Most tokens spent thinking before answering: several seconds on a mid
 # graphics card. A thought cut short is closed and answered from as it is.
 THINK_TOKENS = 384
 THINK_TEMPERATURE = 0.6
@@ -497,9 +497,9 @@ class LlamaEngine:
         )
         return before + thought + "\n" + THINK_CLOSE, thought
 
-    def _decide(self, messages: list[dict[str, str]]) -> str | None:
+    def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
-        question, grammar = decide_prompt(self._think)
+        question, grammar = decide_prompt(self._think, answering)
         prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
         started = time.perf_counter()
         out = self._llm(
@@ -521,13 +521,14 @@ class LlamaEngine:
         grammar: str | None = None,
         raw: bool = False,
         call_grammar: str | None = None,
+        answering: bool = False,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
         the model wrote it). `raw` keeps the text whole, for notes rather
         than speech. With `call_grammar` (one call, no reply), a model that
         decides first answers in words, calls a function, or thinks and then
-        does either."""
+        does either. `answering`: a yes-or-no question is open."""
         self.load_model()
         started = time.perf_counter()
         deciding = bool(call_grammar) and self.decides
@@ -538,7 +539,7 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
-            decision = self._decide(messages) if deciding else None
+            decision = self._decide(messages, answering) if deciding else None
             if decision == "function":
                 grammar = call_grammar
             elif decision == "words":
