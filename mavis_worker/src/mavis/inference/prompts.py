@@ -335,5 +335,15 @@ def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
     return question, "root ::= " + " | ".join(literal(c) for c in choices) + "\n"
 
 
+# Asked first when something was heard without MAVIS's name during a
+# conversation: people talk to others, and on calls, with MAVIS listening.
+ADDRESSED_PROMPT = (
+    "[Not from the user. Was their last message said to you, or to someone else:"
+    " another person in the room, someone on a phone call, or themselves? Answer in"
+    " one word: you or other.]"
+)
+ADDRESSED_GRAMMAR = 'root ::= "you" | "other"\n'
+
+
 # A spoken reply only: telling a result, or answering from memory.
 REPLY_GRAMMAR = "root ::= [^<]+\n"
