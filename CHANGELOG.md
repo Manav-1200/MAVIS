@@ -41,6 +41,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **Not intrusive:** MAVIS answers what's said to it, not everything it hears. Its name always counts; without it, a reply counts only within 20 seconds of the last exchange, and only if the model judges it was said to MAVIS. During a call (another program recording from the microphone) only its name counts. Speech that wasn't said to MAVIS is dropped: not answered, kept or logged.
 - **Faster lookups:** thoughts before a function call are capped at 192 tokens and wrapped up when they run long; lookups answer 1–3 seconds sooner with the same choices. Web and site searches now say they open a page for the user, so the model stops using them to look things up for itself.
 - **Thinking before every action:** the model decides whether a reply is enough; anything else, every function call included, is thought through first. "What's my volume?" set the volume to 0 when chosen without thinking; with thinking it looks it up. Actions take two to three seconds. Commands are limited to plain ASCII.
 - **Command results stay in the conversation,** as Qwen expects a tool's answer, so the model remembers what it found and doesn't repeat a command that failed.
