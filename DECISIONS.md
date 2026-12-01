@@ -2744,6 +2744,14 @@ Push to talk is unchanged: what's said after the hotkey always counts.
 - **Proven:** 292 + 294 tests pass, including the name anywhere, a call app found among recording streams (with MAVIS itself, a paused stream and a visualiser left out), and what the model judged "other" being forgotten. With a stand-in model, an "other" judgment returns without answering. Clippy shows 25 warnings. Ruff is clean.
 - **Not known yet:** how well the model tells the two apart. A one-off check runs it on 13 lines after a conversation: 5 said to MAVIS, 6 to others, 2 answers to its question.
 
+**After the check:**
+- **The first wording answered "other" to all 13 lines.** It asked about "their last message", and from the model's side that was the question itself, so every follow-up without the name would have been dropped.
+- **Three wordings that quote what was said were checked on the same lines:**
+  - "me or other": 10 of 13.
+  - "yes or no": 8 of 13.
+  - "mavis or someone": **11 of 13**. Its two misses: "open the browser" went to someone (the user says it again with the name), and "no, tell him I said tomorrow" went to MAVIS.
+- **"mavis or someone" is built in.** For a call on the computer, call detection decides, not the model. For a call on a separate phone, this check is the only filter, so a line like the second miss can still get through.
+
 
 ## 69. The work engine: building projects over hours or days
 
