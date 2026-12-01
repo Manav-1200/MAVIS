@@ -2744,6 +2744,32 @@ Push to talk is unchanged: what's said after the hotkey always counts.
 - **Proven:** 292 + 294 tests pass, including the name anywhere, a call app found among recording streams (with MAVIS itself, a paused stream and a visualiser left out), and what the model judged "other" being forgotten. With a stand-in model, an "other" judgment returns without answering. Clippy shows 25 warnings. Ruff is clean.
 - **Not known yet:** how well the model tells the two apart. A one-off check runs it on 13 lines after a conversation: 5 said to MAVIS, 6 to others, 2 answers to its question.
 
+
+## 69. The work engine: building projects over hours or days
+
+**Context:** the user set out the product's direction in a written summary (1 December 2026).
+- MAVIS is meant to be a general-purpose, local-first assistant that carries tasks through to the end, and doesn't stop at advice.
+- Building a whole application is the core case. It may take hours or days.
+- A project must pause and resume whenever the user asks.
+- Completion claims must rest on evidence: if MAVIS says it has completed something, it should be able to show how it knows.
+
+**Decision:** the direction is adopted as Phase 8.7, ahead of the Skills Platform:
+- task records and a lifecycle with pause, resume and checkpoints;
+- an evidence log;
+- a version-controlled workspace per project;
+- the build loop;
+- a context manager;
+- models loaded for the work at hand.
+
+The existing planner, event bus and executor are extended rather than replaced.
+
+**Reasoned:**
+- **Small checked steps:** in the checks of §63 and §66, Qwen3-4B still made wrong one-shot choices. Long work therefore has to be built from small steps, each checked against real results, with the project's state on disk rather than in the model's context.
+- **Larger models for project work:** over hours, a larger local model that runs more slowly is an acceptable trade. It is loaded only while a project runs, and only where the machine allows it.
+- **Task engine first:** the lifecycle and evidence log are what software projects, research and documents all depend on, so they come first.
+
+**Open:** whether MAVIS should be offline by default, going online only when asked. This is for the user to decide.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
