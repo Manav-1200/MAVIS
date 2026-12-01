@@ -11,6 +11,45 @@ use std::time::{Duration, Instant};
 /// How long an opened window waits for you to start speaking.
 pub const OPEN_FOR: Duration = Duration::from_secs(8);
 
+/// How long after MAVIS last spoke, or was last spoken to, a reply without
+/// its name still counts as said to it.
+pub const CONVERSATION_FOR: Duration = Duration::from_secs(20);
+
+/// Whether another program is recording from a microphone: a call, most
+/// likely. Read from PipeWire (or PulseAudio) through pactl; false when that
+/// can't be told.
+pub fn other_app_recording() -> bool {
+    let read = |what: &str| {
+        std::process::Command::new("pactl")
+            .args(["-f", "json", "list", what])
+            .output()
+            .ok()
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
+    };
+    match (read("source-outputs"), read("sources")) {
+        (Some(streams), Some(sources)) => recording_elsewhere(&streams, &sources, std::process::id()),
+        _ => false,
+    }
+}
+
+/// A stream that's running, isn't this process, and records a real input
+/// rather than a monitor of the speakers (a visualiser, say).
+fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value, own_pid: u32) -> bool {
+    let monitors: Vec<u64> = sources
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["name"].as_str().is_some_and(|n| n.ends_with(".monitor")))
+        .filter_map(|s| s["index"].as_u64())
+        .collect();
+    streams.as_array().into_iter().flatten().any(|s| {
+        let pid = s["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+        let corked = s["corked"].as_bool().unwrap_or(false);
+        let monitor = s["source"].as_u64().is_some_and(|i| monitors.contains(&i));
+        !corked && !monitor && pid != Some(own_pid)
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListenMode {
     /// Always listening — the default.
@@ -158,6 +197,21 @@ impl ListenGate {
 
 #[cfg(test)]
 mod tests {
+    /// A call app recording the microphone counts; MAVIS itself, a paused
+    /// stream and a visualiser on the speakers don't.
+    #[test]
+    fn another_program_on_the_microphone_is_a_call() {
+        let sources = serde_json::json!([{"index": 1, "name": "alsa_input.mic"}, {"index": 2, "name": "alsa_output.speakers.monitor"}]);
+        let stream = |pid: &str, source: u64, corked: bool| {
+            serde_json::json!({"source": source, "corked": corked, "properties": {"application.process.id": pid}})
+        };
+        let call = serde_json::json!([stream("100", 1, false), stream("200", 1, false)]);
+        assert!(recording_elsewhere(&call, &sources, 100));
+        let quiet = serde_json::json!([stream("100", 1, false), stream("200", 1, true), stream("300", 2, false)]);
+        assert!(!recording_elsewhere(&quiet, &sources, 100));
+        assert!(!recording_elsewhere(&serde_json::json!(null), &sources, 100));
+    }
+
     use super::*;
 
     /// A switch comes from config.toml, and its variable overrides it.
