@@ -132,7 +132,11 @@ Settings live in `config/config.toml`. A `~/.config/mavis/config/config.toml`, i
 
 Set `listen_mode` under `[voice]` in `config/config.toml`:
 
-- **Always** (the default) — MAVIS hears everything you say.
+- **Always** (the default) — MAVIS hears everything but answers only what's said to it:
+  - **Its name counts anywhere:** "Mavis, what's the battery at?" or "…, Mavis?".
+  - **Replies without its name count for 20 seconds** after MAVIS last spoke or was spoken to, so follow-ups like "and the brightness?" work. First the model checks, in one word, whether they were said to it or to someone else in the room, on a call, or to yourself.
+  - **During a call, only its name counts.** A call means another program is recording from your microphone (a browser call, Discord, a phone-link app), as PipeWire reports it.
+  - **Speech not said to MAVIS is dropped:** not answered, not kept in the conversation, and not written to the log.
 - **Push to talk** — the microphone is ignored until you press your hotkey or tap the orb. MAVIS then hears one thing you say (you have 8 seconds to start), and stops listening again. Pressing again before you speak cancels.
 
 `MAVIS_LISTEN_MODE=push` or `always` overrides the file for one run.
