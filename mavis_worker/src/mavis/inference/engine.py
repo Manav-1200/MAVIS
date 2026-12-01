@@ -511,9 +511,8 @@ class LlamaEngine:
 
     def _said_to_me(self, messages: list[dict[str, str]]) -> bool:
         """Whether the last message was said to MAVIS, not to someone else."""
-        prompt = self._format_chat_prompt(
-            [*messages, {"role": "user", "content": ADDRESSED_PROMPT}]
-        )
+        question = ADDRESSED_PROMPT.format(said=messages[-1]["content"].strip())
+        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
         started = time.perf_counter()
         out = self._llm(
             prompt=prompt,
@@ -524,7 +523,7 @@ class LlamaEngine:
         )
         heard = out["choices"][0]["text"].strip()
         print(f"[engine] Said to: {heard} in {time.perf_counter() - started:.2f}s", flush=True)
-        return heard != "other"
+        return heard != "someone"
 
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
