@@ -2720,6 +2720,30 @@ The user asked for a review of everything since §59 before the next run. Found 
 
 **Next for speed:** speech recognition runs on the processor (about 1–1.5 s). Running it on the graphics card needs cuDNN 9 and cuBLAS for CUDA 12, and might push the voice to the processor.
 
+
+## 68. Knowing when it's spoken to
+
+**Problem:** the user was on a phone call with MAVIS running, and MAVIS kept talking through it. In "always" mode, every utterance went to the model as a request. The user asked that MAVIS know when it is being spoken to, and when the user is talking to another person or on a call.
+
+**Decision:** judged in layers, the way a person would. No phrase lists.
+1. **Its name counts anywhere** ("…, Mavis?"), as does a mishearing of it at the start. `strip_address` no longer takes "mavisalpha" for the name: the name has to be a whole word.
+2. **A reply without the name counts only in a conversation.** That means within 20 seconds of MAVIS's last spoken sentence, or of the last thing said to it, or while a yes-or-no question is open.
+3. **In a conversation, the model checks first.** One word, under a grammar: was it said to MAVIS ("you"), or to someone else, on a call, or to themselves ("other")? This runs before the decision of §63/§66.
+4. **During a call, only its name counts.** A call is another program recording from a microphone:
+   - read from `pactl -f json list source-outputs`, through PipeWire or PulseAudio;
+   - MAVIS's own capture is left out (same process), and so are paused streams and streams recording a speaker monitor, such as a visualiser.
+   - A call on a separate phone can't be seen. Layers 2 and 3 cover it: outside a conversation nothing gets through without the name, and inside one the model's check does.
+5. **What wasn't said to MAVIS is dropped:**
+   - Anything stopped by the name, call or conversation rules never becomes a request.
+   - Anything the model judges "other" is removed from the conversation ring, and MAVIS's own speech, which the microphone paused, resumes.
+   - The log says why something was dropped, but not what was said.
+
+Push to talk is unchanged: what's said after the hotkey always counts.
+
+**Evidence:**
+- **Proven:** 292 + 294 tests pass, including the name anywhere, a call app found among recording streams (with MAVIS itself, a paused stream and a visualiser left out), and what the model judged "other" being forgotten. With a stand-in model, an "other" judgment returns without answering. Clippy shows 25 warnings. Ruff is clean.
+- **Not known yet:** how well the model tells the two apart. A one-off check runs it on 13 lines after a conversation: 5 said to MAVIS, 6 to others, 2 answers to its question.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
