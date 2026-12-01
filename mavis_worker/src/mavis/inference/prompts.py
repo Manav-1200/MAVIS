@@ -337,12 +337,14 @@ def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
 
 # Asked first when something was heard without MAVIS's name during a
 # conversation: people talk to others, and on calls, with MAVIS listening.
+# What they said is quoted: asked about "their last message", the model
+# took the question itself for it and answered "other" every time.
 ADDRESSED_PROMPT = (
-    "[Not from the user. Was their last message said to you, or to someone else:"
-    " another person in the room, someone on a phone call, or themselves? Answer in"
-    " one word: you or other.]"
+    '[Not from the user. They just said: "{said}" Who was that said to? Answer in'
+    " one word: mavis (you, carrying on your conversation) or someone (a person nearby,"
+    " someone on a phone call, or themselves).]"
 )
-ADDRESSED_GRAMMAR = 'root ::= "you" | "other"\n'
+ADDRESSED_GRAMMAR = 'root ::= "mavis" | "someone"\n'
 
 
 # A spoken reply only: telling a result, or answering from memory.
