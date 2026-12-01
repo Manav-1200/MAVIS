@@ -267,8 +267,11 @@ class WorkerServer:
                     grammar=grammar,
                     decide=bool(actions),
                     answering=answering,
+                    check_addressed=bool(payload.get("check_addressed")),
                 ),
             )
+            if result.get("ignored"):
+                return _make_event({"type": "ignored", "intent_id": payload.get("intent_id")})
             if result.get("action"):
                 return _make_event(
                     {
