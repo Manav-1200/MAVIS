@@ -953,6 +953,63 @@ Models by machine (chosen by the install script, changeable in `config/config.to
 
 ---
 
+## Phase 8.7 — Work Engine: Long Tasks and Building Projects
+
+**Goal:** MAVIS takes a task, a whole application included, and carries it through to a finished, verified result, over minutes, hours or days. It doesn't stop at advice or snippets. A project can be paused and continued whenever the user asks, without losing or repeating work. When MAVIS says something is done, it can show how it knows ([§69](DECISIONS.md#69-the-work-engine-building-projects-over-hours-or-days)).
+
+**Principles:**
+- One MAVIS, not separate bots.
+- End to end: understand, plan, build, check, fix, package, document, report.
+- Honest completion: nothing is called done without evidence (exit codes, test results, a launch).
+- Long work survives pauses, restarts and crashes.
+- Stay local-first, aware of the machine's resources, and under the user's control.
+
+### 8.7.1 Task records and lifecycle
+- [ ] **Persistent task record** on disk, outside the model's context:
+  - requirements and acceptance criteria;
+  - decisions;
+  - task list with dependencies;
+  - files touched and commands run;
+  - test and build results;
+  - known issues;
+  - the current checkpoint and next action.
+- [ ] **Lifecycle:** running, pause requested, paused, resuming, completed; plus blocked, failed and cancelled.
+- [ ] **Pause:** stop scheduling new work, reach a safe boundary (or cancel the running step safely), save a checkpoint, and release the model and processes.
+- [ ] **Resume:** restore the record, check the workspace against it, reconcile any differences, and carry on from the next unfinished task without redoing finished ones.
+- [ ] **Voice and orb control:** "pause the project", "continue the project", "how's it going?", "cancel it". Several projects can be saved at once.
+- [ ] Acceptance: a task paused mid-step and resumed after a restart finishes with no repeated or lost work.
+
+### 8.7.2 Evidence log
+- [ ] **Every step records** the command, exit code, output excerpt and files changed.
+- [ ] **Completion reports** are built from the log, not from the model's memory of it.
+
+### 8.7.3 Project workspace
+- [ ] **A dedicated folder per project**, under version control from the start, so every checkpoint is a commit and any step can be rolled back.
+- [ ] **Commands confined to the workspace** where they can be. Anything outside it goes through the permission gate.
+
+### 8.7.4 The build loop
+- [ ] Clarify the important ambiguities, write acceptance criteria and a plan, then wait for the user's go-ahead.
+- [ ] Work in small steps, each with a check:
+  1. write a file;
+  2. build;
+  3. run the tests;
+  4. read the failures;
+  5. fix them;
+  6. check again.
+- [ ] Launch and inspect the result where possible; then package it and write install notes.
+- [ ] **Don't give up after a first failure:** diagnose, recover and continue. Stop at a real blocker (credentials, hardware, an approval) and say what it is.
+- [ ] Acceptance: a small Linux desktop app built from a one-paragraph brief, installable, with its tests passing, and a truthful report.
+
+### 8.7.5 Context and models
+- [ ] **A context manager:** each step gets the request, its task, the relevant decisions, the files it needs and recent results. Older material is summarised, and exact facts stay retrievable from the record.
+- [ ] **A builder model loaded only while a project runs.** Speed matters less over hours than for a spoken reply, so a larger local model (for example Qwen3-8B or 14B, split between graphics card and RAM) can be used where the machine allows. Qwen3-4B is the floor, not the ceiling.
+- [ ] **An optional API model the user chooses,** never required.
+
+### Open question
+- Offline by default, going online only when the user asks for something that needs it (research, downloads, online services)? To be decided by the user.
+
+---
+
 ## Phase 9 — Skills Platform
 
 **Goal:** Modular capabilities. Each skill is a Rust crate or Python module with a manifest.
@@ -1157,4 +1214,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-11-30*
+*Last updated: 2026-12-01*
