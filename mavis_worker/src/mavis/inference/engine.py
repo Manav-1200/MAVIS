@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .prompts import REPLY_GRAMMAR, decide_prompt
+from .prompts import ADDRESSED_GRAMMAR, ADDRESSED_PROMPT, REPLY_GRAMMAR, decide_prompt
 
 try:
     from llama_cpp import Llama
@@ -509,6 +509,23 @@ class LlamaEngine:
             thought += WRAP_UP
         return before + thought + "\n" + THINK_CLOSE, thought
 
+    def _said_to_me(self, messages: list[dict[str, str]]) -> bool:
+        """Whether the last message was said to MAVIS, not to someone else."""
+        prompt = self._format_chat_prompt(
+            [*messages, {"role": "user", "content": ADDRESSED_PROMPT}]
+        )
+        started = time.perf_counter()
+        out = self._llm(
+            prompt=prompt,
+            max_tokens=4,
+            temperature=0.0,
+            stop=self._get_stop_tokens(),
+            grammar=self._grammar(ADDRESSED_GRAMMAR),
+        )
+        heard = out["choices"][0]["text"].strip()
+        print(f"[engine] Said to: {heard} in {time.perf_counter() - started:.2f}s", flush=True)
+        return heard != "other"
+
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
         question, grammar = decide_prompt(self._think, answering)
@@ -535,13 +552,16 @@ class LlamaEngine:
         raw: bool = False,
         decide: bool = False,
         answering: bool = False,
+        check_addressed: bool = False,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
         the model wrote it). `raw` keeps the text whole, for notes rather
         than speech. With `decide` (functions on offer), a model that
         decides first replies in words straight away, or thinks it through
-        and then replies or calls. `answering`: a yes-or-no question is open."""
+        and then replies or calls. `answering`: a yes-or-no question is open.
+        With `check_addressed`, something said to someone else comes back as
+        {"ignored": True}."""
         self.load_model()
         started = time.perf_counter()
         deciding = decide and self.decides
@@ -552,6 +572,8 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
+            if check_addressed and not self._said_to_me(messages):
+                return {"ignored": True}
             decision = self._decide(messages, answering) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
