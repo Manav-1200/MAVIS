@@ -370,7 +370,9 @@ fn strip_address(text: &str) -> &str {
             .get(..prefix.len())
             .map(|head| head.eq_ignore_ascii_case(prefix))
             .unwrap_or(false);
-        if matches_prefix {
+        // A whole word: "mavisalpha" isn't the name.
+        let word_ends = t.get(prefix.len()..).and_then(|rest| rest.chars().next()).is_none_or(|c| !c.is_alphanumeric());
+        if matches_prefix && word_ends {
             // Safe: the `get` above proved prefix.len() is a boundary.
             return t[prefix.len()..].trim_start_matches([',', ' ', '.', '?', '!']);
         }
@@ -384,6 +386,13 @@ fn strip_address(text: &str) -> &str {
         }
     }
     t
+}
+
+/// Whether MAVIS is named anywhere in what was said ("…, Mavis?"), or
+/// addressed at the start by a mishearing of its name.
+pub fn says_name(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("mavis"))
+        || strip_address(text).len() != text.trim_start().len()
 }
 
 fn is_misheard_name(word: &str) -> bool {
@@ -1080,6 +1089,10 @@ impl Planner {
             payload: serde_json::json!({
                 "request_type": "chat",
                 "text": intent,
+                // Heard without its name, in a conversation: the model first
+                // judges whether it was said to MAVIS at all.
+                "check_addressed": event.payload["addressed"] == "conversation",
+                "intent_id": event.id.to_string(),
                 "messages": [{"role": "user", "content": user_message}],
                 // Replies are cut to three sentences after generation; this
                 // is the backstop.
@@ -1822,6 +1835,27 @@ impl Planner {
                     info!("Planner: conversation summary updated ({} lines folded in)", folded);
                 }
             }
+            // Said to someone else after all: dropped from the conversation
+            // as if never heard, and anything MAVIS was saying carries on.
+            "ignored" => {
+                if let Some(id) = payload["intent_id"].as_str().and_then(|i| uuid::Uuid::parse_str(i).ok()) {
+                    let mut wm = self.working.write().await;
+                    wm.events.retain(|e| e.id != id);
+                    wm.clear_intent();
+                }
+                info!("Planner: that wasn't said to MAVIS — dropped");
+                for (event_type, payload) in
+                    [(EventType::UiStateChange, serde_json::json!({"state": "idle"})), (EventType::TtsResume, serde_json::json!({}))]
+                {
+                    self.bus.publish(Event {
+                        id: uuid::Uuid::new_v4(),
+                        timestamp: chrono::Utc::now(),
+                        source: "planner".to_string(),
+                        event_type,
+                        payload,
+                    });
+                }
+            }
             "summary_failed" => {
                 self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
             }
@@ -2250,6 +2284,45 @@ mod tests {
         assert_eq!(strip_address("ok mavis. volume up"), "volume up");
         assert_eq!(strip_address("okay mavis volume up"), "volume up");
         assert_eq!(strip_address("  mavis   open webby"), "open webby");
+    }
+
+    /// Its name anywhere counts, and a mishearing of it at the start; the
+    /// word inside another doesn't.
+    #[test]
+    fn its_name_is_heard_anywhere() {
+        assert!(says_name("what's the alpha at, Mavis?"));
+        assert!(says_name("mavis, alpha"));
+        assert!(says_name("Mavus, alpha beta"));
+        assert!(!says_name("alpha beta gamma"));
+        assert!(!says_name("mavisalpha beta"));
+    }
+
+    /// Something heard in a conversation without the name is checked by the
+    /// model first; when it was said to someone else it's dropped as if
+    /// never heard.
+    #[tokio::test]
+    async fn what_was_said_to_someone_else_is_dropped() {
+        let (planner, mut rx, dir) = planner_with_pending_change("addressed");
+        let mut heard = utterance("aaa bbb");
+        heard.payload["addressed"] = serde_json::json!("conversation");
+        planner.working.write().await.push_event(heard.clone());
+        planner.handle_event(heard.clone()).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert_eq!(asked.payload["check_addressed"], true);
+        assert_eq!(asked.payload["intent_id"], heard.id.to_string());
+        planner
+            .handle_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "worker".into(),
+                event_type: EventType::WorkerResponse,
+                payload: serde_json::json!({"type": "ignored", "intent_id": heard.id.to_string()}),
+            })
+            .await
+            .unwrap();
+        assert!(planner.working.read().await.events.iter().all(|e| e.id != heard.id), "forgotten");
+        assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::TtsResume));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
