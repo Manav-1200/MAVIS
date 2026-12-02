@@ -260,8 +260,9 @@ async fn main() -> Result<()> {
         });
     });
 
-    // Push to talk: the hotkey toggles listening; a tap does too, unless
-    // it answered a question.
+    // The hotkey, or a tap that isn't answering a question: push to talk
+    // opens a window; always listening switches off, or back on, with the
+    // orb asleep while it's off.
     let listen_for_router = Arc::clone(&listen);
     let bus_for_listen = Arc::clone(&bus);
     tokio::spawn(async move {
@@ -278,10 +279,17 @@ async fn main() -> Result<()> {
                             .is_open(),
                         _ => false,
                     };
-                    if toggle && listen_for_router.mode() == listen::ListenMode::Always {
-                        info!("Listen: already listening all the time (MAVIS_LISTEN_MODE=push for push to talk)");
-                    } else if toggle {
-                        listen_for_router.toggle();
+                    if toggle {
+                        let listening = listen_for_router.toggle();
+                        if listen_for_router.mode() == listen::ListenMode::Always {
+                            bus_for_listen.publish(Event {
+                                id: uuid::Uuid::new_v4(),
+                                timestamp: chrono::Utc::now(),
+                                source: "listen".to_string(),
+                                event_type: EventType::UiStateChange,
+                                payload: serde_json::json!({ "state": if listening { "idle" } else { "asleep" } }),
+                            });
+                        }
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -670,6 +678,7 @@ async fn main() -> Result<()> {
 
     // Orb UI task
     let bus_clone = Arc::clone(&bus);
+    let listen_for_orb = Arc::clone(&listen);
     let orb_handle = tokio::spawn(async move {
         info!("Orb: initialized");
 
@@ -696,7 +705,11 @@ async fn main() -> Result<()> {
                         if let Some(state_str) =
                             event.payload.get("state").and_then(|v| v.as_str())
                         {
-                            let state = ui::OrbState::from_event(state_str, &mut asking);
+                            let mut state = ui::OrbState::from_event(state_str, &mut asking);
+                            // Switched off: resting means asleep, not ready.
+                            if state == ui::OrbState::Idle && listen_for_orb.paused() {
+                                state = ui::OrbState::Asleep;
+                            }
                             error_until = (state == ui::OrbState::Error)
                                 .then(|| tokio::time::Instant::now() + tokio::time::Duration::from_secs(4));
                             orb.set_state(state);
