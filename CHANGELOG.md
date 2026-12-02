@@ -42,6 +42,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **Fixes before the ninth run:** a follow-up said to someone else no longer cuts off what MAVIS was saying; talking with someone nearby no longer keeps the conversation open indefinitely; checking for a call no longer blocks the core while pactl runs, and the log names the program on the microphone.
 - **Follow-ups work again:** the "said to MAVIS or to someone else?" check now quotes what was said. The first wording dropped every follow-up; the new one judged 11 of 13 lines right in a check.
 - **Not intrusive:** MAVIS answers what's said to it, not everything it hears. Its name always counts; without it, a reply counts only within 20 seconds of the last exchange, and only if the model judges it was said to MAVIS. During a call (another program recording from the microphone) only its name counts. Speech that wasn't said to MAVIS is dropped: not answered, kept or logged.
 - **Faster lookups:** thoughts before a function call are capped at 192 tokens and wrapped up when they run long; lookups answer 1–3 seconds sooner with the same choices. Web and site searches now say they open a page for the user, so the model stops using them to look things up for itself.
