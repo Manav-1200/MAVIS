@@ -923,7 +923,8 @@ Next, in order:
   - [x] Speed check ([§67](DECISIONS.md#67-shorter-thoughts-before-a-function)): thoughts before a function capped at 192 tokens, 89 s to 78 s over 18 requests with the same choices; prompt lookup decoding dropped.
   - [x] Knowing when it's spoken to ([§68](DECISIONS.md#68-knowing-when-its-spoken-to)): its name, a 20-second conversation, a one-word check by the model, and calls detected through PipeWire.
   - [x] Review before the ninth run ([§70](DECISIONS.md#70-review-before-the-ninth-run)): paused replies, the conversation window, a blocking call check.
-  - [ ] Ninth hardware run, the whole list.
+  - [x] Ninth hardware run, about 2.5 minutes ([§71](DECISIONS.md#71-the-ninth-run-2026-12-02-mavis-took-its-own-microphone-for-a-call)): MAVIS took its own microphone for a call and dropped every follow-up; fixed.
+  - [ ] Tenth hardware run, the whole list.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
