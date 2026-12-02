@@ -24,13 +24,20 @@ pub async fn other_app_recording() -> Option<String> {
         serde_json::from_slice(&out.stdout).ok()
     }
     let (streams, sources) = (read("source-outputs").await?, read("sources").await?);
-    recording_elsewhere(&streams, &sources, std::process::id())
+    let own_binary = std::env::current_exe().ok()?.file_name()?.to_string_lossy().into_owned();
+    recording_elsewhere(&streams, &sources, std::process::id(), &own_binary)
 }
 
-/// A stream that's running, isn't this process, and records a real input
-/// rather than a monitor of the speakers (a visualiser, say). Its program's
-/// name, for the log.
-fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value, own_pid: u32) -> Option<String> {
+/// A stream that's running, isn't MAVIS, and records a real input rather
+/// than a monitor of the speakers (a visualiser, say). Its program's name,
+/// for the log. MAVIS's own capture goes through PipeWire's ALSA plugin,
+/// which doesn't always carry the process id, so its binary counts too.
+fn recording_elsewhere(
+    streams: &serde_json::Value,
+    sources: &serde_json::Value,
+    own_pid: u32,
+    own_binary: &str,
+) -> Option<String> {
     let monitors: Vec<u64> = sources
         .as_array()
         .into_iter()
@@ -43,10 +50,14 @@ fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value,
         .into_iter()
         .flatten()
         .find(|s| {
-            let pid = s["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+            let props = &s["properties"];
+            let pid = props["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+            let binary = props["application.process.binary"].as_str();
+            let name = props["application.name"].as_str().unwrap_or_default();
+            let mine = pid == Some(own_pid) || binary == Some(own_binary) || name.contains(&format!("[{}]", own_binary));
             let corked = s["corked"].as_bool().unwrap_or(false);
             let monitor = s["source"].as_u64().is_some_and(|i| monitors.contains(&i));
-            !corked && !monitor && pid != Some(own_pid)
+            !corked && !monitor && !mine
         })
         .map(|s| s["properties"]["application.name"].as_str().unwrap_or("another program").to_string())
 }
@@ -210,10 +221,16 @@ mod tests {
         };
         let mut call = serde_json::json!([stream("100", 1, false), stream("200", 1, false)]);
         call[1]["properties"]["application.name"] = serde_json::json!("alpha");
-        assert_eq!(recording_elsewhere(&call, &sources, 100).as_deref(), Some("alpha"));
+        assert_eq!(recording_elsewhere(&call, &sources, 100, "mavis_core").as_deref(), Some("alpha"));
         let quiet = serde_json::json!([stream("100", 1, false), stream("200", 1, true), stream("300", 2, false)]);
-        assert_eq!(recording_elsewhere(&quiet, &sources, 100), None);
-        assert_eq!(recording_elsewhere(&serde_json::json!(null), &sources, 100), None);
+        assert_eq!(recording_elsewhere(&quiet, &sources, 100, "mavis_core"), None);
+        assert_eq!(recording_elsewhere(&serde_json::json!(null), &sources, 100, "mavis_core"), None);
+        // MAVIS through the ALSA plugin, with another process id or none.
+        let own = serde_json::json!([
+            {"source": 1, "corked": false, "properties": {"application.name": "PipeWire ALSA [mavis_core]"}},
+            {"source": 1, "corked": false, "properties": {"application.process.id": "999", "application.process.binary": "mavis_core"}},
+        ]);
+        assert_eq!(recording_elsewhere(&own, &sources, 100, "mavis_core"), None);
     }
 
     /// A switch comes from config.toml, and its variable overrides it.
