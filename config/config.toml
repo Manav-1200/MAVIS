@@ -20,8 +20,9 @@ theme = "dark"
 
 [voice]
 enabled = true
-# "always" listens all the time; "push" listens only after the hotkey or a
-# tap on the orb. MAVIS_LISTEN_MODE overrides it.
+# "always" listens all the time, and the hotkey or a tap on the orb
+# switches it off and on; "push" listens only after the hotkey or a tap.
+# MAVIS_LISTEN_MODE overrides it.
 listen_mode = "always"
 
 [context]
