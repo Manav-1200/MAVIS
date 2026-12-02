@@ -353,7 +353,10 @@ async fn main() -> Result<()> {
     let router_handle = tokio::spawn(async move {
         let mut rx = bus_for_router.subscribe();
         while let Ok(event) = rx.recv().await {
-            if event.event_type == EventType::UserIntent {
+            // Heard without its name, it may have been said to someone
+            // else: playback stays paused until the model has judged it.
+            let unconfirmed = event.payload["addressed"] == "conversation";
+            if event.event_type == EventType::UserIntent && !unconfirmed {
                 if tts_active_for_router.load(Ordering::SeqCst) {
                     info!("IntentRouter: user spoke during TTS — interrupting");
                     let _ = bus_for_router.publish(Event {
@@ -409,8 +412,9 @@ async fn main() -> Result<()> {
     let listen_for_stt = Arc::clone(&listen);
     // When hearing failed and what MAVIS said about it, so it's said once.
     let mut told_about_failure: Option<(&'static str, std::time::Instant)> = None;
-    // When the user last said something to MAVIS: with what it last said,
-    // that keeps a conversation open for replies without its name.
+    // When the user last named MAVIS: with when it last spoke, that keeps a
+    // conversation open for replies without its name. Replies don't extend
+    // it themselves, so talk with someone else nearby lets it close.
     let mut last_heard: Option<std::time::Instant> = None;
     let stt_task = tokio::spawn(async move {
         use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -548,18 +552,18 @@ async fn main() -> Result<()> {
                     .into_iter()
                     .flatten()
                     .any(|at| at.elapsed() < listen::CONVERSATION_FOR);
-                let addressed: Result<&str, &str> = if active_listen {
+                let addressed: Result<&str, String> = if active_listen {
                     Ok("asked")
                 } else if planner::says_name(&text) {
                     Ok("named")
-                } else if listen::other_app_recording() {
-                    Err("another program is using the microphone")
+                } else if let Some(app) = listen::other_app_recording().await {
+                    Err(format!("{} is using the microphone", app))
                 } else if answering || talking {
                     Ok("conversation")
                 } else {
-                    Err("no name, no conversation")
+                    Err("no name, no conversation".to_string())
                 };
-                if addressed.is_ok() && !text.is_empty() {
+                if matches!(addressed, Ok("asked" | "named")) {
                     last_heard = Some(std::time::Instant::now());
                 }
                 let unclear = confidence < UNCLEAR_CONFIDENCE && !answering;
@@ -577,7 +581,7 @@ async fn main() -> Result<()> {
                         event_type: EventType::UiStateChange,
                         payload: serde_json::json!({ "state": "idle" }),
                     });
-                } else if let Err(why) = addressed {
+                } else if let Err(why) = &addressed {
                     // Not said to MAVIS: not answered, not kept, and not
                     // written to the log either, as it may be someone's call.
                     info!("STT: not said to me ({}) — dropped", why);
@@ -628,7 +632,7 @@ async fn main() -> Result<()> {
                         payload: serde_json::json!({
                             "source": "voice",
                             "text": text,
-                            "addressed": addressed.unwrap_or_default(),
+                            "addressed": addressed.as_deref().unwrap_or_default(),
                         }),
                     };
                     let _ = bus_for_stt.publish(event);
