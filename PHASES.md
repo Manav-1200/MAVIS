@@ -930,7 +930,7 @@ Next, in order:
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
 - [ ] **5. Files and projects.** Find and read files of any format, summarise and explain them, and build a project from a document with a plan, a time estimate and progress reports. Local on every machine, with optional cloud help (the user's own key) for large builds.
-- [ ] **6. Install script.** Last, once everything else is done. One command: detects the hardware, picks and downloads models that fit, installs everything, enrolls the owner's voice and face, and sets MAVIS up. The hardware check lives in MAVIS, so it can suggest a better model if the machine changes.
+- [ ] **6. Install script.** Last, once everything else is done. One command: detects the hardware, picks and downloads models that fit, installs everything, enrolls the owner's voice and face, and sets MAVIS up. The hardware check lives in MAVIS, so it can suggest a better model if the machine changes. It also checks for a polkit agent, and shows the line to bind the listening hotkey (the Copilot key where there is one) for the user to add to their compositor's config.
 
 Who can approve what:
 
