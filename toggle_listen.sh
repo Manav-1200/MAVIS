@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # toggle_listen.sh
-# Push to talk: start (or stop) MAVIS listening for one utterance.
-# Bind this to a key in your compositor; the README shows how.
+# Always listening: switch listening off, or back on. Push to talk: start
+# (or stop) listening for one utterance. Bind it to a key in your
+# compositor; the README shows how.
 set -euo pipefail
 exec python3 -c '
 import socket, sys
