@@ -2799,6 +2799,31 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 - **Proven:** 293 + 295 tests pass. A new test checks that a checked follow-up ends the paused reply and an unchecked one doesn't. The call check returns the program's name. Clippy shows 25 warnings. Ruff is clean.
 - **Not run on hardware.**
 
+
+## 71. The ninth run (2026-12-02): MAVIS took its own microphone for a call
+
+**Run:** the log sent covers about 2.5 minutes, from partway through.
+
+**What happened:**
+1. **Follow-ups without its name were all dropped:** "not said to me (PipeWire ALSA [mavis_core] is using the microphone)". That stream was MAVIS's own capture, which goes through PipeWire's ALSA plugin. The process-id check didn't recognise it, so MAVIS counted itself as a call and answered only to its name.
+2. **Named requests worked:** pause, workspace 2, workspace 1 ("Mavis suits to Workspace 1", misheard, and still understood), the battery. Each took about 3–5 s from the end of speech to the action, and thinking was most of that.
+3. **The battery took 12 s:**
+   - The model guessed the device path (`/org/freedesktop/UPower/Device/0`) and got an empty device.
+   - It decided "function" on the result, thought for 4 s, and answered.
+   - Meanwhile the user asked again, so a second answer followed.
+   - Command learning, which runs what worked before, is the fix for the first part.
+4. **Mishearings:** "bowling percentage" for battery, "Worksplace", "suits" for switch.
+5. **The log showed decisions and actions but not what MAVIS said,** so the replies couldn't be judged.
+
+**Decision:**
+- **MAVIS's own streams are recognised** by process id, by binary name, or by the `[binary]` in the ALSA plugin's stream name.
+- **What MAVIS says is logged** ("Executor: saying …"), alongside what it heard.
+
+**Evidence:**
+- **Measured:** the run's log.
+- **Proven:** 293 + 295 tests pass, including MAVIS's stream through the ALSA plugin with another process id or none. Clippy shows 25 warnings.
+- **Not known yet:** why the process id differed. A second MAVIS left running would look the same, and is now recognised too.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
