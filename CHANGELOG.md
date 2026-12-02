@@ -14,6 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **A new orb:** a glass marble with rings of light inside, turning in every direction, in new colours. It no longer changes size, except for a slight pulse while MAVIS speaks or asks, when it moves with MAVIS's own voice. It follows the microphone only while listening, so background noise doesn't stir it.
 - **Listening on and off:** in always-listening mode, the hotkey (or a tap on the orb) switches listening off, and on again. While it's off MAVIS hears nothing and the orb sleeps.
 - **Roadmap:** Phase 8.7, the work engine. MAVIS builds projects over hours or days, pauses and resumes them on request, and backs every completion claim with evidence.
 - **Deciding, then doing:** the default model is now Qwen3-4B. Before each answer it decides in one word whether a reply is enough, a function is needed, or there's something to work out first, then does that. It no longer says it will act instead of acting, and it thinks (up to 384 tokens) when a sum, a time or a plan needs it. `think = false` under `[model]` turns it off.
