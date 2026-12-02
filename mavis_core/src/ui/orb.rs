@@ -1,13 +1,14 @@
 // mavis_core/src/ui/orb.rs
 // Living Orb UI. Small (80×80), borderless, transparent, draggable.
-// Renders a soft pulsing circle that reacts to OrbState.
-// Phase 5: Voice activity LED — brightness modulates with real-time VAD energy.
+// The look is drawn in marble.rs; it follows the microphone while
+// listening and MAVIS's own voice while it talks.
 //
 // On Wayland compositors with the layer shell (niri, Alphawm, Sway, KDE…)
 // the orb is an overlay: above every window, on every workspace, never
 // focused. Elsewhere (GNOME, X11) it's a borderless window.
 
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,6 +21,34 @@ const BUFFER_LEN: usize = ORB_SIZE * ORB_SIZE;
 /// A press shorter than this that barely moves is a tap, not a drag.
 const TAP_MAX_HOLD: Duration = Duration::from_millis(400);
 const TAP_MAX_TRAVEL: f32 = 4.0;
+
+/// How loud MAVIS's voice is right now (0–1), as f32 bits. Set by
+/// playback, read by the orb each frame; one MAVIS, one orb.
+static VOICE_LEVEL: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_voice_level(level: f32) {
+    VOICE_LEVEL.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+fn voice_level() -> f32 {
+    f32::from_bits(VOICE_LEVEL.load(Ordering::Relaxed))
+}
+
+/// Rises at once, falls away smoothly, like an audio meter.
+fn follow(current: f32, input: f32) -> f32 {
+    input.max(current * 0.92)
+}
+
+/// What the orb reacts to: MAVIS's voice while it talks, the microphone
+/// (RMS, typically 0–0.05) while listening, and nothing otherwise, so a
+/// noisy room doesn't stir it.
+fn level(state: OrbState, mic: f32, voice: f32) -> f32 {
+    match state {
+        OrbState::Speaking | OrbState::Asking => voice,
+        OrbState::Listening => (mic * 20.0).min(1.0),
+        _ => 0.0,
+    }
+}
 
 fn is_tap(held: Duration, travel: f32) -> bool {
     held <= TAP_MAX_HOLD && travel < TAP_MAX_TRAVEL
@@ -119,6 +148,7 @@ impl Orb {
             let mut buffer: Vec<u32> = vec![0; BUFFER_LEN];
             let mut current_state = OrbState::Idle;
             let mut current_energy = 0.0f32;
+            let mut voice = 0.0f32;
             let start = Instant::now();
 
             let mut is_dragging = false;
@@ -191,8 +221,9 @@ impl Orb {
                     }
                 }
 
+                voice = follow(voice, voice_level());
                 let elapsed = start.elapsed().as_secs_f32();
-                render_orb(&mut buffer, elapsed, current_state, current_energy);
+                render_orb(&mut buffer, elapsed, current_state, level(current_state, current_energy, voice));
 
                 if let Err(e) = window.update_with_buffer(&buffer, ORB_SIZE, ORB_SIZE) {
                     log::error!("Orb: render error: {}", e);
@@ -223,81 +254,8 @@ impl Orb {
     }
 }
 
-fn render_orb(buffer: &mut [u32], time: f32, state: OrbState, energy: f32) {
-    for p in buffer.iter_mut() {
-        *p = 0x00000000;
-    }
-
-    let cx = ORB_SIZE as f32 / 2.0;
-    let cy = ORB_SIZE as f32 / 2.0;
-    let base_radius = ORB_SIZE as f32 * 0.35;
-
-    let pulse = match state {
-        OrbState::Idle => 1.0 + 0.05 * (time * 1.5).sin(),
-        OrbState::Listening => 1.0 + 0.15 * (time * 4.0).sin(),
-        OrbState::Thinking => 1.0 + 0.10 * (time * 3.0).sin(),
-        OrbState::Speaking => 1.0 + 0.12 * (time * 5.0).sin(),
-        OrbState::Working => 1.0 + 0.08 * (time * 2.5).sin(),
-        OrbState::Error => 1.0 + 0.20 * (time * 6.0).sin(),
-        OrbState::Asleep => 1.0 + 0.02 * (time * 0.8).sin(),
-        OrbState::Celebrating => 1.0 + 0.18 * (time * 6.0).sin(),
-        OrbState::Asking => 1.0 + 0.14 * (time * 2.0).sin(),
-    };
-
-    let radius = base_radius * pulse;
-
-    let (r, g, b) = match state {
-        OrbState::Idle => (100, 180, 255),
-        OrbState::Listening => (255, 100, 100),
-        OrbState::Thinking => (255, 200, 50),
-        OrbState::Speaking => (50, 255, 150),
-        OrbState::Working => (200, 100, 255),
-        OrbState::Error => (255, 50, 50),
-        OrbState::Asleep => (80, 80, 120),
-        OrbState::Celebrating => (255, 215, 0),
-        // Orange: between thinking yellow and error red.
-        OrbState::Asking => (255, 140, 0),
-    };
-
-    // Voice activity LED scaling per state
-    let energy_scale = match state {
-        OrbState::Idle => 0.20,
-        OrbState::Listening => 0.50,
-        OrbState::Thinking => 0.10,
-        OrbState::Speaking => 0.10,
-        OrbState::Working => 0.10,
-        OrbState::Error => 0.20,
-        OrbState::Asleep => 0.05,
-        OrbState::Celebrating => 0.15,
-        OrbState::Asking => 0.30,
-    };
-
-    // Normalize RMS energy (typical range 0.0–0.05) to 0.0–1.0
-    let normalized = (energy * 20.0).min(1.0);
-    let energy_boost = normalized * energy_scale;
-
-    for y in 0..ORB_SIZE {
-        for x in 0..ORB_SIZE {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let dist = (dx * dx + dy * dy).sqrt();
-
-            if dist < radius + 2.0 {
-                let edge = ((radius - dist) / 2.0).clamp(0.0, 1.0);
-                let alpha = (edge * edge * (3.0 - 2.0 * edge) * 255.0) as u32;
-
-                let inner = (dist / radius).clamp(0.0, 1.0);
-                let base_brightness = 1.0 - inner * 0.4;
-                let brightness = (base_brightness + energy_boost).min(1.4);
-
-                let pr = (r as f32 * brightness) as u32;
-                let pg = (g as f32 * brightness) as u32;
-                let pb = (b as f32 * brightness) as u32;
-
-                buffer[y * ORB_SIZE + x] = (alpha << 24) | (pr << 16) | (pg << 8) | pb;
-            }
-        }
-    }
+fn render_orb(buffer: &mut [u32], time: f32, state: OrbState, level: f32) {
+    crate::ui::marble::render(buffer, ORB_SIZE, time, state, level);
 }
 
 /// 0xAARRGGBB with straight alpha → premultiplied, which Wayland expects.
@@ -314,7 +272,7 @@ fn premultiplied(p: u32) -> u32 {
 
 #[cfg(target_os = "linux")]
 mod overlay {
-    use super::{is_tap, premultiplied, render_orb, OrbState, BUFFER_LEN, ORB_SIZE};
+    use super::{follow, is_tap, level, premultiplied, render_orb, voice_level, OrbState, BUFFER_LEN, ORB_SIZE};
     use smithay_client_toolkit::{
         compositor::{CompositorHandler, CompositorState, FrameCallbackData},
         delegate_registry,
@@ -422,6 +380,7 @@ mod overlay {
         shutdown_rx: Receiver<()>,
         state: OrbState,
         energy: f32,
+        voice: f32,
         start: Instant,
         pixels: Vec<u32>,
     }
@@ -472,6 +431,7 @@ mod overlay {
             shutdown_rx,
             state: OrbState::Idle,
             energy: 0.0,
+            voice: 0.0,
             start: Instant::now(),
             pixels: vec![0; BUFFER_LEN],
         };
@@ -529,7 +489,9 @@ mod overlay {
                 return;
             }
 
-            render_orb(&mut self.pixels, self.start.elapsed().as_secs_f32(), self.state, self.energy);
+            self.voice = follow(self.voice, voice_level());
+            let level = level(self.state, self.energy, self.voice);
+            render_orb(&mut self.pixels, self.start.elapsed().as_secs_f32(), self.state, level);
             let Ok((buffer, canvas)) = self.pool.create_buffer(SIZE, SIZE, SIZE * 4, wl_shm::Format::Argb8888)
             else {
                 return;
@@ -712,6 +674,22 @@ mod tests {
     fn a_quick_still_click_is_a_tap() {
         assert!(is_tap(Duration::from_millis(120), 0.0));
         assert!(is_tap(Duration::from_millis(400), 3.0));
+    }
+
+    #[test]
+    fn talking_follows_mavis_voice_and_listening_the_microphone() {
+        assert_eq!(level(OrbState::Speaking, 0.05, 0.3), 0.3);
+        assert_eq!(level(OrbState::Asking, 0.05, 0.3), 0.3);
+        assert_eq!(level(OrbState::Listening, 0.025, 0.3), 0.5);
+        assert_eq!(level(OrbState::Listening, 0.5, 0.0), 1.0);
+        assert_eq!(level(OrbState::Idle, 0.05, 0.3), 0.0, "room noise while idle");
+    }
+
+    #[test]
+    fn the_level_jumps_up_and_falls_away() {
+        assert_eq!(follow(0.2, 0.9), 0.9);
+        let after = follow(0.9, 0.0);
+        assert!(after < 0.9 && after > 0.8);
     }
 
     #[test]
