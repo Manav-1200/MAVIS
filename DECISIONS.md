@@ -2824,6 +2824,23 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 - **Proven:** 293 + 295 tests pass, including MAVIS's stream through the ALSA plugin with another process id or none. Clippy shows 25 warnings.
 - **Not known yet:** why the process id differed. A second MAVIS left running would look the same, and is now recognised too.
 
+
+## 72. A key to switch listening off and on
+
+**Request:** the user wants always-listening to stay the default, with a key that turns it off and on again.
+
+**Decision:**
+- **The existing hotkey now does this in always mode.** That's `toggle_listen.sh` bound in the compositor; the user binds it, MAVIS doesn't edit the compositor's config. A tap on the orb does the same, unless it's answering a question. Before, both did nothing in always mode.
+- **While off:**
+  - nothing from the microphone is heard;
+  - the orb shows its asleep state, also whenever it would otherwise rest at idle.
+- **Pressing again** switches listening back on.
+- **Each run starts listening.** Push-to-talk is unchanged.
+
+**Evidence:**
+- **Proven:** a test switches always-listening off and on with the toggle. 293 + 295 tests pass. Clippy shows 25 warnings.
+- **Not run on hardware.**
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
