@@ -272,6 +272,8 @@ class WorkerServer:
             )
             if result.get("ignored"):
                 return _make_event({"type": "ignored", "intent_id": payload.get("intent_id")})
+            # Checked and found said to MAVIS: what it was saying can stop.
+            heard = bool(payload.get("check_addressed"))
             if result.get("action"):
                 return _make_event(
                     {
@@ -279,6 +281,7 @@ class WorkerServer:
                         "command": result["action"],
                         "call": result.get("call", ""),
                         "text": payload.get("text", ""),
+                        "heard": heard,
                     }
                 )
 
@@ -297,6 +300,7 @@ class WorkerServer:
                         "finish_reason": finish_reason,
                         "usage": usage,
                     },
+                    "heard": heard,
                 }
             )
         except (RuntimeError, OSError, ValueError) as e:
