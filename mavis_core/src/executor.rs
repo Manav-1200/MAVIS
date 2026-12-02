@@ -704,7 +704,7 @@ impl TtsQueue {
         let result = if use_kokoro {
             Self::play_kokoro(text, current_pid, kill_rx, paused).await
         } else {
-            Self::play_piper(text, current_pid, kill_rx).await
+            Self::play_piper(text, current_pid, kill_rx, paused).await
         };
 
         match result {
@@ -744,7 +744,7 @@ impl TtsQueue {
                 Err(e) if spoken == 0 => {
                     synth.abort();
                     warn!("Kokoro synthesis failed ({}), falling back to Piper", e);
-                    return Self::play_piper(text, current_pid, kill_rx).await;
+                    return Self::play_piper(text, current_pid, kill_rx, paused).await;
                 }
                 Err(e) => {
                     warn!("Kokoro synthesis failed mid-reply ({})", e);
@@ -769,6 +769,7 @@ impl TtsQueue {
             if let Some(pid) = child.id() {
                 current_pid.store(pid, Ordering::SeqCst);
             }
+            let voice = tokio::spawn(follow_voice(loudness(&bytes), paused.clone()));
             let killed = tokio::select! {
                 result = child.wait() => {
                     if let Err(e) = result {
@@ -781,6 +782,8 @@ impl TtsQueue {
                     true
                 }
             };
+            voice.abort();
+            crate::ui::set_voice_level(0.0);
             current_pid.store(0, Ordering::SeqCst);
             let _ = tokio::fs::remove_file(&wav_path).await;
             if killed {
@@ -796,6 +799,7 @@ impl TtsQueue {
         text: &str,
         current_pid: &Arc<AtomicU32>,
         kill_rx: &mut mpsc::Receiver<()>,
+        paused: &Arc<AtomicBool>,
     ) -> Result<bool> {
         let home = std::env::var("HOME").unwrap_or_default();
         let voice_model = std::env::var("MAVIS_VOICE_MODEL")
@@ -815,6 +819,8 @@ impl TtsQueue {
         if let Some(pid) = child.id() {
             current_pid.store(pid, Ordering::SeqCst);
         }
+        let bytes = tokio::fs::read(&wav_path).await.unwrap_or_default();
+        let voice = tokio::spawn(follow_voice(loudness(&bytes), paused.clone()));
 
         let interrupted = tokio::select! {
             result = child.wait() => {
@@ -829,6 +835,8 @@ impl TtsQueue {
             }
         };
 
+        voice.abort();
+        crate::ui::set_voice_level(0.0);
         current_pid.store(0, Ordering::SeqCst);
         let _ = tokio::fs::remove_file(&wav_path).await;
         Ok(interrupted)
@@ -869,6 +877,71 @@ async fn pause_playing_media() -> Vec<String> {
 async fn resume_media(players: &[String]) {
     for player in players {
         crate::system::dbus::player_call(player, "Play").await;
+    }
+}
+
+/// One loudness reading per this much audio.
+const VOICE_STEP: Duration = Duration::from_millis(20);
+
+/// How loud a WAV is every VOICE_STEP, 0–1 against its loudest moment,
+/// for the orb to move with MAVIS's voice. Empty if it can't be read.
+fn loudness(wav: &[u8]) -> Vec<f32> {
+    let u16_at = |i: usize| wav.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| wav.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if wav.get(0..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+        return Vec::new();
+    }
+    let (mut format, mut channels, mut rate, mut bits) = (0, 0, 0, 0);
+    let mut at = 12;
+    let mut data: &[u8] = &[];
+    while let (Some(id), Some(len)) = (wav.get(at..at + 4), u32_at(at + 4)) {
+        let body = at + 8;
+        let end = (body + len as usize).min(wav.len());
+        match id {
+            b"fmt " => {
+                format = u16_at(body).unwrap_or(0);
+                channels = u16_at(body + 2).unwrap_or(0) as usize;
+                rate = u32_at(body + 4).unwrap_or(0) as usize;
+                bits = u16_at(body + 14).unwrap_or(0);
+            }
+            b"data" => data = &wav[body..end],
+            _ => {}
+        }
+        at = end + (len as usize & 1);
+    }
+    let samples: Vec<f32> = match (format, bits) {
+        (1, 16) => data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect(),
+        (3, 32) => data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+        _ => return Vec::new(),
+    };
+    let per_step = (rate * channels * VOICE_STEP.as_millis() as usize / 1000).max(1);
+    let rms: Vec<f32> = samples
+        .chunks(per_step)
+        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    let loudest = rms.iter().cloned().fold(0.01, f32::max);
+    rms.into_iter().map(|v| v / loudest).collect()
+}
+
+/// Tell the orb how loud MAVIS is, in step with playback. Holds still
+/// while playback is paused; aborted when the player ends.
+async fn follow_voice(levels: Vec<f32>, paused: Arc<AtomicBool>) {
+    let mut played = Duration::ZERO;
+    let mut last = std::time::Instant::now();
+    let mut tick = tokio::time::interval(VOICE_STEP / 2);
+    loop {
+        tick.tick().await;
+        let now = std::time::Instant::now();
+        if !paused.load(Ordering::SeqCst) {
+            played += now - last;
+        }
+        last = now;
+        let step = (played.as_millis() / VOICE_STEP.as_millis()) as usize;
+        let level = if paused.load(Ordering::SeqCst) { 0.0 } else { levels.get(step).copied().unwrap_or(0.0) };
+        crate::ui::set_voice_level(level);
+        if step >= levels.len() {
+            return;
+        }
     }
 }
 
@@ -1096,6 +1169,41 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mono 16-bit WAV: `quiet` seconds of silence, then `loud` of a tone.
+    fn wav(rate: u32, quiet: f32, loud: f32) -> Vec<u8> {
+        let mut samples: Vec<i16> = vec![0; (rate as f32 * quiet) as usize];
+        samples.extend((0..(rate as f32 * loud) as usize).map(|i| ((i as f32 * 0.3).sin() * 20000.0) as i16));
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mut out = b"RIFF".to_vec();
+        out.extend((36 + data.len() as u32).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes()); // PCM
+        out.extend(1u16.to_le_bytes()); // mono
+        out.extend(rate.to_le_bytes());
+        out.extend((rate * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"data");
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    }
+
+    #[test]
+    fn loudness_follows_the_audio_every_20_ms() {
+        let levels = loudness(&wav(24000, 0.1, 0.1));
+        assert_eq!(levels.len(), 10);
+        assert!(levels[..5].iter().all(|l| *l < 0.01), "silence: {:?}", levels);
+        assert!(levels[5..].iter().all(|l| *l > 0.9), "tone: {:?}", levels);
+    }
+
+    #[test]
+    fn loudness_of_something_that_isnt_a_wav_is_nothing() {
+        assert!(loudness(b"not audio").is_empty());
+        assert!(loudness(&[]).is_empty());
+    }
 
     #[test]
     fn its_own_voice_is_recognised_only_from_what_it_said() {
