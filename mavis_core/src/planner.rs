@@ -1791,6 +1791,18 @@ impl Planner {
         let payload = &event.payload;
         let response_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
 
+        // Heard without the name and judged said to MAVIS: the reply it was
+        // giving, paused when the user spoke, makes way for the new one.
+        if payload["heard"] == true {
+            self.bus.publish(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "planner".to_string(),
+                event_type: EventType::TtsInterrupt,
+                payload: serde_json::json!({}),
+            });
+        }
+
         match response_type {
             "response" => {
                 let content = payload
@@ -2682,6 +2694,28 @@ mod tests {
         );
         assert_eq!(earlier_in_conversation("aaa.", &[]).unwrap(), "Earlier in this conversation: aaa.");
         assert_eq!(earlier_in_conversation("", &[]), None);
+    }
+
+    /// Heard without the name and judged said to MAVIS: the paused reply
+    /// is ended before the new one.
+    #[tokio::test]
+    async fn a_checked_follow_up_ends_the_paused_reply() {
+        let (planner, mut rx, dir) = planner_with_pending_change("heard");
+        for heard in [true, false] {
+            planner
+                .handle_event(Event {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Utc::now(),
+                    source: "worker".into(),
+                    event_type: EventType::WorkerResponse,
+                    payload: serde_json::json!({"type": "response", "result": {"content": "aaa"}, "heard": heard}),
+                })
+                .await
+                .unwrap();
+            let ended = drain(&mut rx).iter().any(|e| e.event_type == EventType::TtsInterrupt);
+            assert_eq!(ended, heard);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a command printed stays in the conversation, after its call.
