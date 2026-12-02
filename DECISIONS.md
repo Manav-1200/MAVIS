@@ -2778,6 +2778,27 @@ The existing planner, event bus and executor are extended rather than replaced.
 
 **Open:** whether MAVIS should be offline by default, going online only when asked. This is for the user to decide.
 
+
+## 70. Review before the ninth run
+
+The user asked for a thorough check of everything before the next run. Tests, clippy and ruff were clean. Reading the code found three bugs and one breach of a development rule, all in §68:
+
+1. **A follow-up to someone else cut MAVIS off.** When the user spoke while MAVIS was talking, playback paused. The router then ended it for good on any request, before the model had judged whether it was said to MAVIS at all. If the verdict was "someone", the resume came too late: the reply was gone.
+   - Now a request heard without the name ("conversation") leaves playback paused.
+   - If the model judges it said to someone else, the reply resumes.
+   - If the model judges it said to MAVIS, the worker marks its answer `heard` and the planner ends the paused reply before the new one starts.
+2. **A conversation with someone nearby could keep the window open indefinitely.** Every reply heard in the window renewed it, including ones the model then judged said to someone else. With 11 of 13 right in the check, some of those would have reached MAVIS.
+   - Now only its name (or push to talk) and MAVIS's own speech open or renew the window.
+3. **The log gave no way to tell why speech was being dropped.** A program that keeps the microphone open all the time, such as a voice effects app, would make every utterance look like a call.
+   - Now the log names the program, never what was said.
+4. **The call check blocked the core.** `pactl` ran as a blocking process inside the async speech task, breaking the rule "never block the async runtime". It now uses `tokio::process`.
+
+**Known limit:** a first word one letter away from "Mavis", set off by a comma (such as "Davis, …"), counts as being named. This comes from the older handling of mishearings.
+
+**Evidence:**
+- **Proven:** 293 + 295 tests pass. A new test checks that a checked follow-up ends the paused reply and an unchecked one doesn't. The call check returns the program's name. Clippy shows 25 warnings. Ruff is clean.
+- **Not run on hardware.**
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
