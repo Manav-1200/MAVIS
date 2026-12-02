@@ -234,6 +234,8 @@ impl Executor {
                     .get("text")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("say action missing 'text'"))?;
+                // Its own words, so a log shows the conversation, not just its shape.
+                info!("Executor: saying \"{}\"", text);
                 self.run_say_text(text).await
             }
             "system" => {
