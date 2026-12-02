@@ -15,26 +15,22 @@ pub const OPEN_FOR: Duration = Duration::from_secs(8);
 /// its name still counts as said to it.
 pub const CONVERSATION_FOR: Duration = Duration::from_secs(20);
 
-/// Whether another program is recording from a microphone: a call, most
-/// likely. Read from PipeWire (or PulseAudio) through pactl; false when that
-/// can't be told.
-pub fn other_app_recording() -> bool {
-    let read = |what: &str| {
-        std::process::Command::new("pactl")
-            .args(["-f", "json", "list", what])
-            .output()
-            .ok()
-            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
-    };
-    match (read("source-outputs"), read("sources")) {
-        (Some(streams), Some(sources)) => recording_elsewhere(&streams, &sources, std::process::id()),
-        _ => false,
+/// The program recording from a microphone, if another one is: on a call,
+/// most likely. Read from PipeWire (or PulseAudio) through pactl; None when
+/// that can't be told.
+pub async fn other_app_recording() -> Option<String> {
+    async fn read(what: &str) -> Option<serde_json::Value> {
+        let out = tokio::process::Command::new("pactl").args(["-f", "json", "list", what]).output().await.ok()?;
+        serde_json::from_slice(&out.stdout).ok()
     }
+    let (streams, sources) = (read("source-outputs").await?, read("sources").await?);
+    recording_elsewhere(&streams, &sources, std::process::id())
 }
 
 /// A stream that's running, isn't this process, and records a real input
-/// rather than a monitor of the speakers (a visualiser, say).
-fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value, own_pid: u32) -> bool {
+/// rather than a monitor of the speakers (a visualiser, say). Its program's
+/// name, for the log.
+fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value, own_pid: u32) -> Option<String> {
     let monitors: Vec<u64> = sources
         .as_array()
         .into_iter()
@@ -42,12 +38,17 @@ fn recording_elsewhere(streams: &serde_json::Value, sources: &serde_json::Value,
         .filter(|s| s["name"].as_str().is_some_and(|n| n.ends_with(".monitor")))
         .filter_map(|s| s["index"].as_u64())
         .collect();
-    streams.as_array().into_iter().flatten().any(|s| {
-        let pid = s["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
-        let corked = s["corked"].as_bool().unwrap_or(false);
-        let monitor = s["source"].as_u64().is_some_and(|i| monitors.contains(&i));
-        !corked && !monitor && pid != Some(own_pid)
-    })
+    streams
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| {
+            let pid = s["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+            let corked = s["corked"].as_bool().unwrap_or(false);
+            let monitor = s["source"].as_u64().is_some_and(|i| monitors.contains(&i));
+            !corked && !monitor && pid != Some(own_pid)
+        })
+        .map(|s| s["properties"]["application.name"].as_str().unwrap_or("another program").to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +198,8 @@ impl ListenGate {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     /// A call app recording the microphone counts; MAVIS itself, a paused
     /// stream and a visualiser on the speakers don't.
     #[test]
@@ -205,14 +208,13 @@ mod tests {
         let stream = |pid: &str, source: u64, corked: bool| {
             serde_json::json!({"source": source, "corked": corked, "properties": {"application.process.id": pid}})
         };
-        let call = serde_json::json!([stream("100", 1, false), stream("200", 1, false)]);
-        assert!(recording_elsewhere(&call, &sources, 100));
+        let mut call = serde_json::json!([stream("100", 1, false), stream("200", 1, false)]);
+        call[1]["properties"]["application.name"] = serde_json::json!("alpha");
+        assert_eq!(recording_elsewhere(&call, &sources, 100).as_deref(), Some("alpha"));
         let quiet = serde_json::json!([stream("100", 1, false), stream("200", 1, true), stream("300", 2, false)]);
-        assert!(!recording_elsewhere(&quiet, &sources, 100));
-        assert!(!recording_elsewhere(&serde_json::json!(null), &sources, 100));
+        assert_eq!(recording_elsewhere(&quiet, &sources, 100), None);
+        assert_eq!(recording_elsewhere(&serde_json::json!(null), &sources, 100), None);
     }
-
-    use super::*;
 
     /// A switch comes from config.toml, and its variable overrides it.
     #[test]
