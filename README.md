@@ -11,7 +11,7 @@ A persistent desktop-native AI companion. Not a chatbot. Not a web app.
 - A **local-first, privacy-first** desktop companion that stays alive forever
 - A **Rust runtime** (~50 MB) that owns the desktop: the orb, the event bus, the context engine
 - A **Python AI worker** that loads only when needed, runs your local LLM, then unloads to reclaim VRAM
-- A **living orb** that communicates state through subtle animation
+- A **living orb**, a glass marble that shows what MAVIS is doing and moves with its voice
 - A system that **remembers**, **plans**, and **assists** without taking control
 - **Voice-enabled**: speak naturally, MAVIS listens, thinks, and speaks back
 - **Cross-platform**: Linux (primary), Windows, macOS — same runtime, different backends
@@ -125,6 +125,20 @@ Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in th
 **Deciding, then thinking.** Before answering, the model decides in one word whether a reply is enough. Small talk and questions it can answer from what it knows get an immediate reply (about a second). Anything that needs one of its functions, or a sum, a time or a plan, is thought through first: two to three seconds for an action, four to five for something it has to look up (thoughts before a function are capped, and wrapped up when they run long). In checks, its quick choices alone set the volume to 0 when asked what the volume was; after thinking it got 16 of 18 requests right. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
+
+### The orb
+
+A glass marble with rings of light inside, turning slowly in every direction. It keeps the same size; what it's doing shows inside the glass.
+
+| Colour | State | What moves |
+|---|---|---|
+| Blue | Idle | Turns slowly |
+| Blue | Listening | A ring spreads from the centre; the centre follows your voice |
+| Violet | Thinking | Pulses of light run outward along the rings |
+| Amber | Speaking, or asking "Shall I?" | Moves with MAVIS's voice: a slight pulse, the centre and rings brighten, and the rings light further out the louder it speaks |
+| Green | Working | A light sweeps round the rim |
+| Pale, dim | Asleep (listening switched off) | Almost still |
+| Red | Error | Turns fast |
 
 ### Listening
 
