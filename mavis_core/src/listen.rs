@@ -153,6 +153,8 @@ pub struct ListenGate {
     /// The utterance just shipped was asked for, so the worker shouldn't
     /// second-guess it as noise.
     explicit: AtomicBool,
+    /// Always mode, switched off with the hotkey: nothing is heard.
+    paused: AtomicBool,
 }
 
 impl ListenGate {
@@ -161,6 +163,7 @@ impl ListenGate {
             mode,
             opened_at: Mutex::new(None),
             explicit: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
         }
     }
 
@@ -168,11 +171,14 @@ impl ListenGate {
         self.mode
     }
 
-    /// Open a window, or close it if one is open — a hotkey is a toggle.
-    /// Returns whether a window is now open. Always mode ignores it.
+    /// The hotkey. In push mode it opens a window, or closes one that's
+    /// open; in always mode it switches listening off, or back on. Returns
+    /// whether MAVIS is now listening.
     pub fn toggle(&self) -> bool {
         if self.mode == ListenMode::Always {
-            return false;
+            let was_paused = self.paused.fetch_xor(true, Ordering::SeqCst);
+            info!("Listen: {}", if was_paused { "listening again" } else { "switched off — hearing nothing" });
+            return was_paused;
         }
         let mut opened = self.opened_at.lock().unwrap_or_else(|p| p.into_inner());
         let open = opened.is_some_and(|at| at.elapsed() < OPEN_FOR);
@@ -184,7 +190,7 @@ impl ListenGate {
     /// Whether the microphone should be heard right now.
     pub fn hearing(&self) -> bool {
         match self.mode {
-            ListenMode::Always => true,
+            ListenMode::Always => !self.paused.load(Ordering::SeqCst),
             ListenMode::Push => self
                 .opened_at
                 .lock()
@@ -204,6 +210,11 @@ impl ListenGate {
     /// Whether the utterance being transcribed was asked for. Read once.
     pub fn take_explicit(&self) -> bool {
         self.explicit.swap(false, Ordering::SeqCst)
+    }
+
+    /// Always mode, switched off with the hotkey.
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
     }
 }
 
@@ -269,14 +280,17 @@ mod tests {
         assert_eq!(ListenMode::parse(None), ListenMode::Always);
     }
 
+    /// The hotkey switches always-listening off, and on again.
     #[test]
-    fn always_mode_always_hears_and_ignores_the_toggle() {
+    fn the_hotkey_switches_always_listening_off_and_on() {
         let gate = ListenGate::new(ListenMode::Always);
+        assert!(gate.hearing() && !gate.paused());
+        assert!(!gate.toggle(), "switched off");
+        assert!(!gate.hearing() && gate.paused());
+        assert!(gate.toggle(), "on again");
         assert!(gate.hearing());
-        assert!(!gate.toggle());
         gate.shipped();
-        assert!(gate.hearing());
-        assert!(!gate.take_explicit());
+        assert!(!gate.take_explicit(), "nothing in always mode is asked for");
     }
 
     #[test]
