@@ -340,7 +340,7 @@ Everything above communicates over the in-process event bus (`tokio::sync::broad
 ### 5.4 — Voice Activity LED
 - [x] Real-time VAD energy piped to orb brightness
 - [x] Peak-hold + decay (`*= 0.92` per frame)
-- [x] Per-state energy scale: Listening=0.50, Idle=0.20, others lower
+- [x] Per-state energy scale: Listening=0.50, Idle=0.20, others lower *(replaced 2026-12-02: the microphone moves the orb only while listening, and MAVIS's own voice while it speaks or asks; [§73](DECISIONS.md#73-a-new-orb))*
 
 ### 5.5 — Audio Device Selection
 - [x] `MAVIS_AUDIO_DEVICE` env var respected for mic (exact CPAL name match)
@@ -925,6 +925,7 @@ Next, in order:
   - [x] Review before the ninth run ([§70](DECISIONS.md#70-review-before-the-ninth-run)): paused replies, the conversation window, a blocking call check.
   - [x] Ninth hardware run, about 2.5 minutes ([§71](DECISIONS.md#71-the-ninth-run-2026-12-02-mavis-took-its-own-microphone-for-a-call)): MAVIS took its own microphone for a call and dropped every follow-up; fixed.
   - [x] The hotkey switches always-listening off and on ([§72](DECISIONS.md#72-a-key-to-switch-listening-off-and-on)).
+  - [x] A new orb ([§73](DECISIONS.md#73-a-new-orb)): a glass marble turning in every direction, a fixed size, new colours, moving with MAVIS's voice. Not seen on hardware.
   - [ ] Tenth hardware run, the whole list.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
