@@ -2841,6 +2841,55 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 - **Proven:** a test switches always-listening off and on with the toggle. 293 + 295 tests pass. Clippy shows 25 warnings.
 - **Not run on hardware.**
 
+## 73. A new orb
+
+**Request:** the orb looked plain. The user compared previews (glass, halo ring, nebula, voice blobs, an eye, black holes side-on and face-on, then black holes and marbles that turn freely) and their own "Unified Cognitive Core" design. They chose that design, turning freely in every direction like a glass marble, with:
+- no change in size;
+- their colour swaps;
+- speaking and asking looking the same and moving with MAVIS's voice, "like those widgets audiopulse reacts to sounds".
+
+**Decision:**
+- **The look** (`ui/marble.rs`): tinted glass with a rim and a fixed highlight; broken circuit arcs, two dotted rings, spokes and a bright centre with rays.
+- **Turning freely without gaps:**
+  - The rings are nested shells inside the marble, so they look round from every side.
+  - The marble's rotation (round three axes at unrelated speeds) moves what's on them: the breaks in the arcs, the dots and the spokes.
+  - A flat disc turning in 3D was tried first. It left empty glass whenever it tipped, unlike a marble.
+- **A fixed size:**
+  - Breathing shows as light, not size.
+  - Listening's spreading ring now stays inside the glass.
+  - The one exception is a slight pulse (up to 10%) while MAVIS talks.
+- **Colours:**
+
+  | Colour | States |
+  |---|---|
+  | Blue | Idle, Listening |
+  | Violet | Thinking |
+  | Amber | Speaking, Asking, Celebrating |
+  | Emerald | Working |
+  | Arctic, dimmed | Asleep |
+  | Crimson | Error |
+
+- **Following MAVIS's voice:**
+  - Playback is an external player, but the core has each sentence's WAV before playing it.
+  - It turns the WAV into a loudness curve with one reading every 20 ms, against the sentence's loudest moment.
+  - It steps through the curve in time with the player, holding still while playback is paused.
+  - The orb reads that level each frame. It jumps up at once and falls away by 0.92 a frame, like an audio meter.
+  - It's a single shared value, because the executor is created before the orb and is rebuilt if it crashes.
+- **What moves the orb:** MAVIS's voice while it speaks or asks, the microphone only while listening, nothing otherwise. Before, the microphone stirred every state, so a noisy room would have moved the idle orb.
+
+**Evidence:**
+- **Proven:** 301 + 303 tests pass, including:
+  - the size staying fixed across 40 frames in five states;
+  - the pulse growing with the voice;
+  - speaking and asking drawing the same;
+  - the loudness of a test WAV (silence, then a tone) read every 20 ms;
+  - which sound each state follows.
+- Clippy shows the same 25 warnings.
+- **Measured:** the Rust renderer's frames were dumped and match the preview. A frame takes about 2.2 ms in a debug build.
+- **Not known yet:**
+  - how it looks on the user's screen;
+  - whether the orb runs slightly ahead of the voice, since the player takes a moment to start.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
