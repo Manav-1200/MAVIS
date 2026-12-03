@@ -34,9 +34,25 @@ fn voice_level() -> f32 {
     f32::from_bits(VOICE_LEVEL.load(Ordering::Relaxed))
 }
 
-/// Rises at once, falls away smoothly, like an audio meter.
-fn follow(current: f32, input: f32) -> f32 {
-    input.max(current * 0.92)
+/// Rises at once, falls away smoothly, like an audio meter: by 0.92 every
+/// 60th of a second, whatever the frame rate.
+fn follow(current: f32, input: f32, dt: f32) -> f32 {
+    input.max(current * fade(dt))
+}
+
+fn fade(dt: f32) -> f32 {
+    0.92f32.powf(dt * 60.0)
+}
+
+/// How long between frames. The marble turns slowly, so 30 a second looks
+/// the same as the screen's 120–144 and costs a quarter; asleep, 10. While
+/// it's being dragged, it follows the pointer at full speed.
+fn frame_interval(state: OrbState, dragging: bool) -> Duration {
+    match (dragging, state) {
+        (true, _) => Duration::ZERO,
+        (false, OrbState::Asleep) => Duration::from_millis(100),
+        (false, _) => Duration::from_millis(33),
+    }
 }
 
 /// What the orb reacts to: MAVIS's voice while it talks, the microphone
@@ -143,13 +159,13 @@ impl Orb {
                 }
             }
 
-            window.limit_update_rate(Some(Duration::from_millis(16))); // ~60 FPS
 
             let mut buffer: Vec<u32> = vec![0; BUFFER_LEN];
             let mut current_state = OrbState::Idle;
             let mut current_energy = 0.0f32;
             let mut voice = 0.0f32;
             let start = Instant::now();
+            let mut last_frame = Instant::now();
 
             let mut is_dragging = false;
             let mut was_mouse_down = false;
@@ -169,8 +185,10 @@ impl Orb {
                     // Peak-hold: new energy replaces only if louder
                     current_energy = current_energy.max(e);
                 }
-                // Exponential decay so the LED trails off smoothly
-                current_energy *= 0.92;
+                let dt = last_frame.elapsed().as_secs_f32();
+                last_frame = Instant::now();
+                // Exponential decay so the level trails off smoothly
+                current_energy *= fade(dt);
 
                 // Graceful shutdown
                 if shutdown_rx.try_recv().is_ok() {
@@ -221,7 +239,8 @@ impl Orb {
                     }
                 }
 
-                voice = follow(voice, voice_level());
+                voice = follow(voice, voice_level(), dt);
+                window.limit_update_rate(Some(frame_interval(current_state, is_dragging).max(Duration::from_millis(16))));
                 let elapsed = start.elapsed().as_secs_f32();
                 render_orb(&mut buffer, elapsed, current_state, level(current_state, current_energy, voice));
 
@@ -272,7 +291,7 @@ fn premultiplied(p: u32) -> u32 {
 
 #[cfg(target_os = "linux")]
 mod overlay {
-    use super::{follow, is_tap, level, premultiplied, render_orb, voice_level, OrbState, BUFFER_LEN, ORB_SIZE};
+    use super::{fade, follow, frame_interval, is_tap, level, premultiplied, render_orb, voice_level, OrbState, BUFFER_LEN, ORB_SIZE};
     use smithay_client_toolkit::{
         compositor::{CompositorHandler, CompositorState, FrameCallbackData},
         delegate_registry,
@@ -382,6 +401,7 @@ mod overlay {
         energy: f32,
         voice: f32,
         start: Instant,
+        last_frame: Instant,
         pixels: Vec<u32>,
     }
 
@@ -433,6 +453,7 @@ mod overlay {
             energy: 0.0,
             voice: 0.0,
             start: Instant::now(),
+            last_frame: Instant::now(),
             pixels: vec![0; BUFFER_LEN],
         };
         orb.apply_margins();
@@ -483,13 +504,15 @@ mod overlay {
             while let Ok(e) = self.energy_rx.try_recv() {
                 self.energy = self.energy.max(e);
             }
-            self.energy *= 0.92;
+            let dt = self.last_frame.elapsed().as_secs_f32();
+            self.last_frame = Instant::now();
+            self.energy *= fade(dt);
             if self.shutdown_rx.try_recv().is_ok() {
                 self.exit = true;
                 return;
             }
 
-            self.voice = follow(self.voice, voice_level());
+            self.voice = follow(self.voice, voice_level(), dt);
             let level = level(self.state, self.energy, self.voice);
             render_orb(&mut self.pixels, self.start.elapsed().as_secs_f32(), self.state, level);
             let Ok((buffer, canvas)) = self.pool.create_buffer(SIZE, SIZE, SIZE * 4, wl_shm::Format::Argb8888)
@@ -558,6 +581,12 @@ mod overlay {
         fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
         fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
         fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+            // The screen asks at its refresh rate; wait out the rest of the
+            // orb's own frame time first. This thread only draws the orb.
+            let wait = frame_interval(self.state, self.press.is_some()).saturating_sub(self.last_frame.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
             self.draw(qh);
         }
         fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
@@ -687,9 +716,24 @@ mod tests {
 
     #[test]
     fn the_level_jumps_up_and_falls_away() {
-        assert_eq!(follow(0.2, 0.9), 0.9);
-        let after = follow(0.9, 0.0);
-        assert!(after < 0.9 && after > 0.8);
+        assert_eq!(follow(0.2, 0.9, 1.0 / 60.0), 0.9);
+        let after = follow(0.9, 0.0, 1.0 / 60.0);
+        assert!((after - 0.9 * 0.92).abs() < 1e-4);
+    }
+
+    #[test]
+    fn it_fades_at_the_same_speed_at_any_frame_rate() {
+        let at_60 = (0..60).fold(1.0, |l, _| follow(l, 0.0, 1.0 / 60.0));
+        let at_30 = (0..30).fold(1.0, |l, _| follow(l, 0.0, 1.0 / 30.0));
+        assert!((at_60 - at_30).abs() < 1e-4, "{} vs {}", at_60, at_30);
+    }
+
+    #[test]
+    fn it_draws_less_often_when_it_can() {
+        assert_eq!(frame_interval(OrbState::Idle, false), Duration::from_millis(33));
+        assert_eq!(frame_interval(OrbState::Speaking, false), Duration::from_millis(33));
+        assert_eq!(frame_interval(OrbState::Asleep, false), Duration::from_millis(100));
+        assert_eq!(frame_interval(OrbState::Asleep, true), Duration::ZERO, "dragged: follow the pointer");
     }
 
     #[test]
