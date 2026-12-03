@@ -2980,6 +2980,37 @@ The user asked for a thorough check of everything before the next run. Tests, cl
   - how long reading the state takes on the user's machine (bluetoothctl is the slowest);
   - whether replies drag in the state unasked. "Thanks, that's all" got "I'll keep the screen brightness at 70% and the volume at 40%…" in the checks.
 
+## 76. Resources: use what the job needs
+
+**Request:** don't run the machine at 80–100% for long. Startup and project work may use more, about 60–70% for projects. Everyday answers should be effortless, "rather than pushing resources just because its available", because MAVIS is always on and spikes after every answer add up.
+
+**What was found:**
+- **The orb redrew at the screen's refresh rate**, 120–144 times a second on the Wayland overlay. A frame takes 0.8 ms in a release build (measured) and about 2.2 ms in the debug build `cargo run` makes. That's up to a third of a core, all the time.
+- **Whisper, Kokoro on the processor, and any model layers on the processor used every core.**
+- **Models unloaded after 5 minutes,** so speaking after a break reloaded 2.5 GB first.
+
+**Decision:**
+- **Everyday work uses at most half the cores** (`[worker] cpu_share = 0.5`, in `resources.py`): Whisper's `cpu_threads`, the language model's `n_threads`, and Kokoro's torch threads.
+- **The orb draws 30 frames a second, 10 asleep,** and at the screen's rate only while being dragged.
+  - The overlay waits out the rest of the frame before drawing; the window uses its update limit.
+  - The voice and microphone levels fade by time, 0.92 per 60th of a second, so they look the same at any rate.
+- **Models stay loaded for 30 minutes unused.** Loaded and idle costs memory only; reloading is a spike.
+- **Each request logs its processor use** ("chat: 1.2s, 0.9 cores on average (11% of the processor)"), so the next run shows where the load is.
+- **Planned, recorded in PHASES 8.7.6:** project work at about 60–70% at most, paced, watching temperatures. While a project holds the language model, simple tasks go to a small model on the processor.
+- **The README recommends `cargo run --release` for everyday use.**
+
+**Also corrected:** a small model for simple tasks, suggested before this, would move work from the graphics card onto the processor on machines that have a graphics card. So it's for machines without one, and for when the 4B is busy with a project.
+
+**Evidence:**
+- **Measured:** the orb's frame costs above.
+- **Proven:**
+  - 310 + 313 tests pass, including the frame rates and the fade being the same at 30 and 60 frames a second;
+  - the thread share and the usage log, run in the worker with a stand-in model.
+- Clippy shows the same 25 warnings; ruff is clean.
+- **Not known yet:**
+  - the processor use on the user's machine per answer, which the new log will show;
+  - whether half the cores slows hearing noticeably. Speech to text on the graphics card, next, takes it off the processor altogether.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
