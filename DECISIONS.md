@@ -2890,6 +2890,51 @@ The user asked for a thorough check of everything before the next run. Tests, cl
   - how it looks on the user's screen;
   - whether the orb runs slightly ahead of the voice, since the player takes a moment to start.
 
+## 74. A short run to see the orb (2026-12-03)
+
+**What happened:** about 1.5 minutes from a terminal copy of the log, which is missing the session's start. The user found replies slow.
+
+1. **Where the time went**, for "Close the active window.":
+
+   | Step | Time |
+   |---|---|
+   | Speech to text (CPU) | 2.0 s |
+   | Check of who it was said to | 0.7 s |
+   | Decide | 0.1 s |
+   | Thought | 3.2 s |
+   | Answer | 1.0 s |
+
+   Thoughts before a function ran into their 192-token cap in five of seven cases, at about 4.1 s each.
+2. **A decided function often ended in words:**
+   - It decided "function" 7 times. 3 called one; 4 replied in words only.
+   - "Close the active window" got "I'll close the active window for you" and nothing ran. The next request copied that reply word for word.
+   - "Could you please repeat it?" got "I've closed the active window for you. It was Kitty." That's false: nothing was closed, and the question had just expired.
+3. **Answers were ignored:**
+   - "Yes, close it for me, please.", "Yes, it's a cutie terminal…" and "I'm sorry, I didn't catch that" were each judged said to someone else. Each came 4–5 s after MAVIS stopped speaking.
+   - "Open right now." was dropped as outside the conversation. The 20 s were counted from when MAVIS's reply was queued, and the reply took 11 s to say.
+4. **"kitty" was heard as "QD", "cutie" and "kiddie".** Whisper's prompt lists the installed apps alphabetically up to 250 characters, which stops before "kitty"; the open apps weren't put first.
+5. **One sentence was split in two** at a pause: "It's kitty terminal that is" / "open right now".
+6. **"Close Kitty on workspace 2" only switched workspace.** It then said it would close the window there; there's no action for one particular window.
+7. **The history held a raw `sudo pacman -Syu` tool call** inside a reply to "System Update", from before the log starts. Whether it asked or ran can't be told from this log.
+
+**Decision:**
+- **The conversation is timed from when MAVIS finishes speaking.** Each sentence is re-timed when its playback ends.
+- **Speech in the first 8 s after MAVIS finishes is an answer to it.** The model isn't asked who it was said to. While MAVIS is still speaking, it still is, so someone talking over MAVIS doesn't cut it off unchecked. Calls are ruled out before either.
+- **Whisper expects the apps open right now first,** read from the window list for each utterance, then the installed apps.
+- **Points 2 and the thought length go to a check first,** because they change what the model does. `check_function.py` runs twelve requests (the log's, plus controls) four ways: 192- or 96-token thoughts, each ending in a reply or a call, or in a call only.
+
+**Evidence:**
+- **Measured:** the run's log.
+- **Proven:** 305 + 308 tests pass, including:
+  - the re-timing;
+  - when speech counts as a reply, a conversation or neither;
+  - open apps leading Whisper's list.
+- Clippy shows the same 25 warnings.
+- **Reasoned, not measured:** that 8 s after MAVIS finishes is short enough not to take someone nearby for an answer.
+- **Not known yet:**
+  - the check's results;
+  - points 5 to 7.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
