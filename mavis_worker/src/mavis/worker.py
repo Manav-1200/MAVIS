@@ -26,6 +26,7 @@ from mavis.inference import (
     user_name,
     with_tools,
 )
+from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
 from mavis.tts.engine import TTSEngine
 
@@ -81,11 +82,15 @@ class WorkerServer:
     def __init__(self, socket_path: str = "/tmp/mavis_worker.sock"):
         self.socket_path = socket_path
         self.config = load_config()
+        # Everyday work uses a share of the processor, not all of it.
+        share = threads(self.config.get("worker.cpu_share", DEFAULT_SHARE))
+        print(f"[worker] Using up to {share} processor threads for everyday work", flush=True)
         self.engine = LlamaEngine(
             model_path=self.config.get("model.path"),
             n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
             n_ctx=self.config.get("model.n_ctx", 4096),
             think=self.config.get("model.think", True),
+            threads=share,
         )
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
@@ -96,8 +101,11 @@ class WorkerServer:
             device=self.config.get("stt.device", "cpu"),
             compute_type=self.config.get("stt.compute_type", "int8"),
             confidence_threshold=0.45,
+            threads=share,
         )
-        self.tts_engine = TTSEngine(device=self.config.get("voice_out.device", "auto"))
+        self.tts_engine = TTSEngine(
+            device=self.config.get("voice_out.device", "auto"), threads=share
+        )
 
         # Separate executors so STT never blocks behind TTS warm-up or LLM inference.
         self.llm_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llm")
@@ -105,7 +113,8 @@ class WorkerServer:
         self.tts_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
 
         self.last_activity = time.time()
-        self.idle_timeout = self.config.get("worker", {}).get("idle_timeout", 300)
+        # Reloading a model is a spike; keeping one loaded costs only memory.
+        self.idle_timeout = self.config.get("worker", {}).get("idle_timeout", 1800)
         # The user's name is said in the first reply of a run at most.
         self.replied_once = False
         # The prompt the last reply used, actions included: what warm-up primes.
@@ -185,16 +194,10 @@ class WorkerServer:
 
         if req_type == "health":
             return await self._health()
-        elif req_type == "chat":
-            return await self._chat(payload)
-        elif req_type == "summarise":
-            return await self._summarise(payload)
-        elif req_type == "generate":
-            return await self._generate(payload)
-        elif req_type == "stt":
-            return await self._stt(payload)
-        elif req_type == "tts":
-            return await self._tts(payload)
+        elif req_type in ("chat", "summarise", "generate", "stt", "tts"):
+            # Each logs how much of the processor it took.
+            with Usage(req_type):
+                return await getattr(self, f"_{req_type}")(payload)
         elif req_type == "warmup":
             return await self._warmup()
         elif req_type == "unload":
