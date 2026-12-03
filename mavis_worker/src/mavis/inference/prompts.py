@@ -307,7 +307,9 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
 # it will act instead of acting, or calls the wrong function; anything that
 # isn't just words is thought through first.
 DECIDE_CHOICES = {
-    "words": "words: a reply in your own words is enough.",
+    # "including…": without it, questions the facts answer (the battery, the
+    # volume) went to a function, and a forced call then set them.
+    "words": "words: a reply in your own words is enough, including any question the facts above already answer.",
     "function": (
         "function: one of your functions does what they ask (doing, changing, playing,"
         " searching, remembering, looking something up), or they ask about this computer"
@@ -315,6 +317,34 @@ DECIDE_CHOICES = {
     ),
     "think": "think: only for working out a sum, a date or time, or a plan of several steps.",
 }
+
+# Functions picked straight away need no thought: they're named actions.
+# These are commands and look-ups, which do: a quick pick of one is
+# thought through before it's used.
+THINK_FIRST = {
+    "run_command",
+    "system_changes",
+    "update_details",
+    "user_history",
+    "remember",
+    "user_name",
+}
+
+
+def calls_only(grammar: str) -> str:
+    """A tool grammar that allows a call and nothing else."""
+    return grammar.replace("root ::= reply | call", "root ::= call", 1)
+
+
+# Asked first while MAVIS waits for an answer to its question: a yes needs
+# nothing more. In checks it caught every yes and never took anything else
+# for one, but never answered "no", so a no goes on to the usual flow.
+AGREED_PROMPT = (
+    '[Not from the user. You asked: "{question}" They said: "{said}" Is that yes, no,'
+    " or something else (a question, a different request, unsure)? Answer in one word:"
+    " yes, no or other.]"
+)
+AGREED_GRAMMAR = 'root ::= "yes" | "no" | "other"\n'
 
 # While MAVIS waits for a yes or no, answering it is a function (confirm or
 # cancel), not words.
