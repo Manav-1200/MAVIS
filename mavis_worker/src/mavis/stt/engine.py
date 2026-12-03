@@ -68,8 +68,11 @@ class STTEngine:
         device: str = "cpu",
         compute_type: str = "int8",
         confidence_threshold: float = 0.45,
+        threads: int = 0,
     ) -> None:
         self.model_size = model_size
+        # Processor threads for recognition; 0 lets it pick (all cores).
+        self.threads = threads
         self.device = device
         self.compute_type = compute_type
         self.confidence_threshold = confidence_threshold
@@ -112,6 +115,7 @@ class STTEngine:
                 self.model_size,
                 device=self.device,
                 compute_type=self.compute_type,
+                cpu_threads=self.threads,
             )
         # Any failure, not only the offline ones: a download cut off midway
         # raises the HTTP library's own errors.
@@ -126,6 +130,7 @@ class STTEngine:
                         other,
                         device=self.device,
                         compute_type=self.compute_type,
+                        cpu_threads=self.threads,
                         local_files_only=True,
                     )
                 except (OSError, ValueError):
