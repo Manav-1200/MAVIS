@@ -122,7 +122,16 @@ curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.
 
 Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
 
-**Deciding, then thinking.** Before answering, the model decides in one word whether a reply is enough. Small talk and questions it can answer from what it knows get an immediate reply (about a second). Anything that needs one of its functions, or a sum, a time or a plan, is thought through first: two to three seconds for an action, four to five for something it has to look up (thoughts before a function are capped, and wrapped up when they run long). In checks, its quick choices alone set the volume to 0 when asked what the volume was; after thinking it got 16 of 18 requests right. The thought is written to the log, never spoken, and isn't kept in the conversation. `think = false` under `[model]` turns it off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
+**Deciding, then acting.** Before answering, the model decides in one word how to handle what you said:
+- **A reply:** small talk, and questions it can answer from what it knows or from the facts it's given, about a second. Those facts include the battery, volume, brightness, Wi-Fi and Bluetooth, read each time, so "what's the battery at?" needs no command.
+- **One of its actions** (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…): picked straight away and done in under a second of model time. A command or a look-up is thought through first.
+- **Thinking**, for a sum, a time or a plan: two to five seconds, then a reply or an action.
+
+More details:
+- Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
+- A plain yes to one of its questions is recognised first and goes straight ahead.
+- The thought is written to the log, never spoken, and isn't kept in the conversation.
+- `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
