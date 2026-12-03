@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Simple tasks in under a second of model time:** opening and closing apps, volume, brightness, Bluetooth, Wi-Fi, workspaces, locking and media are picked straight away instead of being thought through first; commands and look-ups still are. Questions about the battery, volume, brightness, Wi-Fi and Bluetooth are answered from facts read each time, with no command. In checks, the actions took 0.6–0.9 s instead of 2–4.5 s, with the same choices.
+- **"Already on":** setting something to what it already is doesn't run; MAVIS says so.
+- **A plain yes to MAVIS's question** goes straight ahead, without deciding or thinking.
 - **A new orb:** a glass marble with rings of light inside, turning in every direction, in new colours. It no longer changes size, except for a slight pulse while MAVIS speaks or asks, when it moves with MAVIS's own voice. It follows the microphone only while listening, so background noise doesn't stir it.
 - **Listening on and off:** in always-listening mode, the hotkey (or a tap on the orb) switches listening off, and on again. While it's off MAVIS hears nothing and the orb sleeps.
 - **Roadmap:** Phase 8.7, the work engine. MAVIS builds projects over hours or days, pauses and resumes them on request, and backs every completion claim with evidence.
