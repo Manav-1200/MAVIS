@@ -8,7 +8,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .prompts import ADDRESSED_GRAMMAR, ADDRESSED_PROMPT, REPLY_GRAMMAR, decide_prompt
+from .prompts import (
+    ADDRESSED_GRAMMAR,
+    ADDRESSED_PROMPT,
+    AGREED_GRAMMAR,
+    AGREED_PROMPT,
+    REPLY_GRAMMAR,
+    THINK_FIRST,
+    calls_only,
+    decide_prompt,
+)
 
 try:
     from llama_cpp import Llama
@@ -525,6 +534,29 @@ class LlamaEngine:
         print(f"[engine] Said to: {heard} in {time.perf_counter() - started:.2f}s", flush=True)
         return heard != "someone"
 
+    def _agreed(self, messages: list[dict[str, str]]) -> bool:
+        """Whether the last message says yes to the question MAVIS just asked."""
+        asked = next(
+            (m["content"] for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
+        )
+        if not asked.strip():
+            return False
+        question = AGREED_PROMPT.format(
+            question=asked.strip(), said=messages[-1]["content"].strip()
+        )
+        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
+        started = time.perf_counter()
+        out = self._llm(
+            prompt=prompt,
+            max_tokens=4,
+            temperature=0.0,
+            stop=self._get_stop_tokens(),
+            grammar=self._grammar(AGREED_GRAMMAR),
+        )
+        answer = out["choices"][0]["text"].strip()
+        print(f"[engine] Answer: {answer} in {time.perf_counter() - started:.2f}s", flush=True)
+        return answer == "yes"
+
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
         question, grammar = decide_prompt(self._think, answering)
@@ -573,14 +605,34 @@ class LlamaEngine:
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
             if check_addressed and not self._said_to_me(messages):
                 return {"ignored": True}
+            if answering and deciding and self._agreed(messages):
+                return self._confirmed(started)
             decision = self._decide(messages, answering) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
-            elif decision in ("function", "think") and self._think:
-                # Every function call is thought through: in checks, the
-                # quick choice alone picked wrong ones (setting the volume
-                # when asked what it was); after thinking it didn't.
-                manual_prompt, _ = self._think_through(manual_prompt, self.think_budget[decision])
+            elif decision == "think" and self._think:
+                # Sums and plans: thought through, then a reply or a call.
+                manual_prompt, _ = self._think_through(manual_prompt, self.think_budget["think"])
+            elif decision == "function" and grammar:
+                # A named action is picked straight away; a command or a
+                # look-up is thought through first. With the system's state
+                # in the facts, checks found the quick picks as right as
+                # thought-through ones, in under a second instead of 2-5.
+                grammar = calls_only(grammar)
+                if self._think:
+                    quick = self._complete(
+                        manual_prompt,
+                        max_tokens,
+                        temperature,
+                        {"grammar": self._grammar(grammar)},
+                        early=False,
+                    )
+                    picked = re.search(r'"name": "(\w+)"', quick[0])
+                    if picked and picked.group(1) not in THINK_FIRST:
+                        return self._result(quick, started)
+                    manual_prompt, _ = self._think_through(
+                        manual_prompt, self.think_budget["function"]
+                    )
             extra = {"grammar": self._grammar(grammar)} if grammar else {}
             raw_text, finish_reason, tokens, ttft = self._complete(
                 manual_prompt, max_tokens, temperature, extra, early=not raw
@@ -600,6 +652,13 @@ class LlamaEngine:
                 chunks, lambda c: c.get("delta", {}).get("content", ""), early=not raw
             )
 
+        return self._result((raw_text, finish_reason, tokens, ttft), started, raw)
+
+    def _result(
+        self, completion: tuple[str, str, int, float | None], started: float, raw: bool = False
+    ) -> dict[str, Any]:
+        """A finished completion as chat() returns it: a reply, or a call."""
+        raw_text, finish_reason, tokens, ttft = completion
         elapsed = time.perf_counter() - started
         # The one number that says where a slow reply went: time to first
         # token is prompt processing, the rest is generation.
@@ -635,3 +694,8 @@ class LlamaEngine:
             ],
             "usage": {"completion_tokens": tokens, "elapsed_s": round(elapsed, 3)},
         }
+
+    def _confirmed(self, started: float) -> dict[str, Any]:
+        """Yes to MAVIS's question, as the confirm call the model would make."""
+        call = '<tool_call>\n{"name": "confirm", "arguments": {}}\n</tool_call>'
+        return self._result((call, "stop", 0, None), started)
