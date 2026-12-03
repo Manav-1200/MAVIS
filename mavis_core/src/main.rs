@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
     let bus_for_planner = Arc::clone(&bus);
     let installed_apps = platform.installed_apps();
     // The names of this machine's apps, so Whisper expects them.
-    let stt_hints = speech_hints(&installed_apps);
+    let apps_for_stt = installed_apps.clone();
     // The planner's own sentinel.db connection, only when the Sentinel is on.
     let sentinel_for_planner = if sentinel::enabled() {
         match sentinel::store::SentinelStore::new(&data_dir.join("sentinel.db")) {
@@ -418,6 +418,7 @@ async fn main() -> Result<()> {
 
     let tts_active_for_stt = tts_active.clone();
     let listen_for_stt = Arc::clone(&listen);
+    let platform_for_stt = Arc::clone(&platform);
     // When hearing failed and what MAVIS said about it, so it's said once.
     let mut told_about_failure: Option<(&'static str, std::time::Instant)> = None;
     // When the user last named MAVIS: with when it last spoke, that keeps a
@@ -448,6 +449,21 @@ async fn main() -> Result<()> {
 
             // Asked for (push to talk): the worker shouldn't discard it as noise.
             let active_listen = listen_for_stt.take_explicit();
+            // The apps open now come first: they're what gets talked about.
+            let platform = Arc::clone(&platform_for_stt);
+            let open_apps: Vec<String> = tokio::task::spawn_blocking(move || {
+                platform
+                    .windows()
+                    .and_then(|t| t.open_windows().ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|w| !is_own_window(w))
+                    .map(|w| w.app_name)
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
+            let stt_hints = speech_hints(&open_apps, &apps_for_stt);
             let request = serde_json::json!({
                 "type": "WorkerRequest",
                 "payload": {
@@ -555,19 +571,17 @@ async fn main() -> Result<()> {
                 // Who it was said to. Its name, or a push to talk, always
                 // counts. Without them: never during a call, and otherwise
                 // only while a conversation with MAVIS is going on.
-                let last_spoke = spoken_for_stt.lock().unwrap_or_else(|p| p.into_inner()).back().map(|(_, at)| *at);
-                let talking = [last_heard, last_spoke]
-                    .into_iter()
-                    .flatten()
-                    .any(|at| at.elapsed() < listen::CONVERSATION_FOR);
+                // Timed from when MAVIS finished its last sentence.
+                let since_spoke = executor::last_spoke(&spoken_for_stt).map(|at| at.elapsed());
+                let since_named = last_heard.map(|at| at.elapsed());
                 let addressed: Result<&str, String> = if active_listen {
                     Ok("asked")
                 } else if planner::says_name(&text) {
                     Ok("named")
                 } else if let Some(app) = listen::other_app_recording().await {
                     Err(format!("{} is using the microphone", app))
-                } else if answering || talking {
-                    Ok("conversation")
+                } else if let Some(why) = listen::without_name(answering, paused_playback, since_spoke, since_named) {
+                    Ok(why)
                 } else {
                     Err("no name, no conversation".to_string())
                 };
@@ -1071,10 +1085,16 @@ async fn wait_for_shutdown() {
 
 /// Installed app names for the speech recogniser's vocabulary, kept short:
 /// Whisper only reads so much of its prompt.
-fn speech_hints(apps: &[context_snapshot::AppEntry]) -> String {
-    let mut names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
+fn speech_hints(open: &[String], apps: &[context_snapshot::AppEntry]) -> String {
+    let mut installed: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+    installed.sort_unstable();
+    // Open apps first, then the installed ones, each name once.
+    let mut names: Vec<&str> = Vec::new();
+    for name in open.iter().map(String::as_str).chain(installed) {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            names.push(name);
+        }
+    }
     let mut out = String::new();
     for name in names {
         // Whisper reads this prompt again on every transcription, so it's
@@ -1094,6 +1114,19 @@ fn speech_hints(apps: &[context_snapshot::AppEntry]) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn open_apps_come_first_in_the_speech_hints() {
+        let apps: Vec<context_snapshot::AppEntry> = (0..40)
+            .map(|i| context_snapshot::AppEntry { name: format!("Application {:02}", i), ..Default::default() })
+            .chain(std::iter::once(context_snapshot::AppEntry { name: "zeta".into(), ..Default::default() }))
+            .collect();
+        let hints = speech_hints(&["zeta".into(), "zeta".into()], &apps);
+        assert!(hints.starts_with("zeta, Application 00"), "{}", hints);
+        assert_eq!(hints.matches("zeta").count(), 1);
+        assert!(hints.len() <= 250);
+        assert!(!speech_hints(&[], &apps).contains("zeta"), "an app that isn't open can fall off the end");
+    }
 
     #[test]
     fn a_hearing_failure_is_explained() {
