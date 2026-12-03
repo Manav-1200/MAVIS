@@ -10,7 +10,8 @@ A persistent desktop-native AI companion. Not a chatbot. Not a web app.
 
 - A **local-first, privacy-first** desktop companion that stays alive forever
 - A **Rust runtime** (~50 MB) that owns the desktop: the orb, the event bus, the context engine
-- A **Python AI worker** that loads only when needed, runs your local LLM, then unloads to reclaim VRAM
+- A **Python AI worker** that loads only when needed, runs your local LLM, then unloads after 30 minutes unused to reclaim VRAM
+- **Light on resources:** everyday work uses at most half the processor's cores ([worker] cpu_share), the orb draws 30 frames a second, and nothing heavy runs while it's idle
 - A **living orb**, a glass marble that shows what MAVIS is doing and moves with its voice
 - A system that **remembers**, **plans**, and **assists** without taking control
 - **Voice-enabled**: speak naturally, MAVIS listens, thinks, and speaks back
@@ -104,7 +105,8 @@ Full roadmap in [`PHASES.md`](PHASES.md). **Why** each thing is built the way it
 ```bash
 # Rust core — run from inside mavis_core/ (memory lives at ../memory, relative to here)
 cd mavis_core
-cargo run
+cargo run --release   # everyday use: about 2–3 times less work for the processor
+cargo run             # while changing the code: builds much faster
 
 # Python worker (in separate terminal, or auto-spawned by bridge)
 cd mavis_worker
