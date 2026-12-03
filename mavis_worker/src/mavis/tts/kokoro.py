@@ -35,7 +35,8 @@ def out_of_memory(error: Exception) -> bool:
 
 
 class KokoroEngine:
-    def __init__(self, device: str = "auto"):
+    def __init__(self, device: str = "auto", threads: int | None = None):
+        self._threads = threads
         self.is_loaded = False
         self.last_activity = 0.0
         self._pipeline = None
@@ -47,6 +48,11 @@ class KokoroEngine:
         if self._pipeline is not None:
             return
         self._device = self._device or pick_device(self._wanted)
+        if self._threads:
+            # On the processor, a share of the cores, not all of them.
+            import torch
+
+            torch.set_num_threads(self._threads)
         try:
             # Loading kokoro prints spaCy download chatter, and building the
             # pipeline trips two harmless torch warnings (LSTM dropout with
