@@ -130,7 +130,7 @@ async fn brightness(args: &[&str], step: Step) -> Result<String> {
 }
 
 /// The first backlight: its name, brightness and maximum.
-fn backlight() -> Option<(String, u64, u64)> {
+pub(crate) fn backlight() -> Option<(String, u64, u64)> {
     let entry = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().next()?;
     let read = |f: &str| std::fs::read_to_string(entry.path().join(f)).ok()?.trim().parse::<u64>().ok();
     Some((entry.file_name().to_string_lossy().to_string(), read("brightness")?, read("max_brightness")?))
