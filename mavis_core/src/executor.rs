@@ -497,6 +497,20 @@ fn mostly_said(heard: &str, said: &str) -> bool {
 /// Whether a transcript heard during playback is MAVIS's own words, picked
 /// up by the mic — often cut short or run together — so it doesn't answer
 /// itself.
+/// Re-time what MAVIS said to when it finished saying it: a conversation
+/// carries on from the end of MAVIS's reply, not its start.
+fn finished_saying(spoken: &SpokenLog, text: &str) {
+    let mut log = spoken.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = log.iter_mut().rev().find(|(said, _)| said == text) {
+        entry.1 = std::time::Instant::now();
+    }
+}
+
+/// When MAVIS last finished speaking (or started, while it still is).
+pub fn last_spoke(spoken: &SpokenLog) -> Option<std::time::Instant> {
+    spoken.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(_, at)| *at).max()
+}
+
 pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
     let words = |s: &str| -> String {
         s.to_lowercase()
@@ -531,7 +545,7 @@ pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
 
 struct TtsQueue {
     spoken: SpokenLog,
-    queue_tx: mpsc::UnboundedSender<String>,
+    queue_tx: mpsc::UnboundedSender<(String, SpokenLog)>,
     kill_tx: mpsc::Sender<()>,
     current_pid: Arc<AtomicU32>,
     queue_depth: Arc<AtomicUsize>,
@@ -545,7 +559,7 @@ struct TtsQueue {
 
 impl TtsQueue {
     fn new(bus: Arc<EventBus>, tts_active: Arc<AtomicBool>) -> Self {
-        let (queue_tx, mut queue_rx) = mpsc::unbounded_channel::<String>();
+        let (queue_tx, mut queue_rx) = mpsc::unbounded_channel::<(String, SpokenLog)>();
         let (kill_tx, mut kill_rx) = mpsc::channel::<()>(1);
         let current_pid = Arc::new(AtomicU32::new(0));
         let pid_for_task = current_pid.clone();
@@ -561,7 +575,7 @@ impl TtsQueue {
         let hands_off_for_task = hands_off.clone();
 
         tokio::spawn(async move {
-            while let Some(text) = queue_rx.recv().await {
+            while let Some((text, spoken)) = queue_rx.recv().await {
                 while kill_rx.try_recv().is_ok() {}
 
                 // Music or a video under MAVIS's voice drowned it out and
@@ -588,6 +602,7 @@ impl TtsQueue {
                 Self::emit_state(&bus_clone, "speaking").await;
 
                 let interrupted = Self::play_text(&text, &pid_for_task, &mut kill_rx, &paused_for_task).await;
+                finished_saying(&spoken, &text);
                 let was_last = queue_depth_for_task.fetch_sub(1, Ordering::SeqCst) == 1;
 
                 if interrupted {
@@ -652,7 +667,7 @@ impl TtsQueue {
             }
         }
         self.queue_depth.fetch_add(1, Ordering::SeqCst);
-        let _ = self.queue_tx.send(text.to_string());
+        let _ = self.queue_tx.send((text.to_string(), self.spoken.clone()));
     }
 
     async fn interrupt(&self) {
@@ -1203,6 +1218,17 @@ mod tests {
     fn loudness_of_something_that_isnt_a_wav_is_nothing() {
         assert!(loudness(b"not audio").is_empty());
         assert!(loudness(&[]).is_empty());
+    }
+
+    #[test]
+    fn what_mavis_said_is_timed_from_when_it_finished() {
+        let log = SpokenLog::default();
+        let started = std::time::Instant::now() - Duration::from_secs(15);
+        log.lock().unwrap().push_back(("A long reply.".into(), started));
+        log.lock().unwrap().push_back(("Another.".into(), started));
+        finished_saying(&log, "A long reply.");
+        assert!(last_spoke(&log).unwrap().elapsed() < Duration::from_secs(1));
+        assert_eq!(log.lock().unwrap()[1].1, started, "only what was said");
     }
 
     #[test]
