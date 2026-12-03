@@ -47,6 +47,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **Lighter on the machine:**
+  - Hearing, the voice on the processor, and the model's processor part use at most half the cores (`cpu_share` under `[worker]`).
+  - The orb draws 30 frames a second, and 10 while asleep, instead of at the screen's 120–144.
+  - Models stay loaded for 30 minutes unused instead of 5, since reloading is the bigger load.
+  - Each request logs how much of the processor it took.
 - **Follow-ups without its name work:** MAVIS no longer takes its own microphone stream (through PipeWire's ALSA plugin) for a call. What MAVIS says is now written to the log next to what it heard.
 - **Fixes before the ninth run:** a follow-up said to someone else no longer cuts off what MAVIS was saying; talking with someone nearby no longer keeps the conversation open indefinitely; checking for a call no longer blocks the core while pactl runs, and the log names the program on the microphone.
 - **Follow-ups work again:** the "said to MAVIS or to someone else?" check now quotes what was said. The first wording dropped every follow-up; the new one judged 11 of 13 lines right in a check.
