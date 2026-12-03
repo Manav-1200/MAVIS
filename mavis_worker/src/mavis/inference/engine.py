@@ -82,8 +82,11 @@ class LlamaEngine:
         n_gpu_layers: int = 20,
         n_ctx: int = 4096,
         think: bool = True,
+        threads: int | None = None,
     ):
         self._model_path = model_path
+        # Processor threads, for any part of the model not on the graphics card.
+        self._threads = threads
         self._think = think
         self.think_budget = {"function": ACT_THINK_TOKENS, "think": THINK_TOKENS}
         self._n_gpu_layers = n_gpu_layers
@@ -151,6 +154,8 @@ class LlamaEngine:
             "type_v": GGML_TYPE_Q8_0,
             "verbose": False,
         }
+        if self._threads:
+            settings["n_threads"] = settings["n_threads_batch"] = self._threads
         try:
             self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
         except ValueError:
