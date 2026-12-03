@@ -1149,6 +1149,11 @@ impl Planner {
             return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", arg));
         }
         if let Some(op) = action.op {
+            // Setting what already is changes nothing; say so instead.
+            let state = crate::system::state::read().await;
+            if let Some(fact) = crate::system::state::already(op, arg.parse::<u64>().ok(), &state) {
+                return Err(fact);
+            }
             return match (arg.parse::<u64>(), action.args) {
                 (Ok(n), "<0-100>") if n <= 100 => Ok(serde_json::json!([{"type": "system", "op": op, "value": n}])),
                 (_, "<0-100>") => Err("Nothing changed: a level has to be between 0 and 100.".into()),
@@ -1589,6 +1594,11 @@ impl Planner {
         // What this computer is, so commands that look things up fit it.
         if let Some(profile) = system_profile() {
             items.push(serde_json::json!({ "source": "system", "content": profile }));
+        }
+        // Battery, sound, screen, Wi-Fi and Bluetooth now: questions about
+        // them are answered from this instead of a command.
+        if let Some(state) = crate::system::state::describe(&crate::system::state::read().await) {
+            items.push(serde_json::json!({ "source": "system", "content": state }));
         }
 
         // The windows on screen, when switched on ([context] active_window).
