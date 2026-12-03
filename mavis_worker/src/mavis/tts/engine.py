@@ -6,8 +6,9 @@ import time
 
 
 class TTSEngine:
-    def __init__(self, device: str = "auto"):
+    def __init__(self, device: str = "auto", threads: int | None = None):
         self._device = device
+        self._threads = threads
         self.is_loaded = False
         self.last_activity = 0.0
         self._kokoro = None
@@ -17,7 +18,7 @@ class TTSEngine:
         if self._kokoro is None:
             from mavis.tts.kokoro import KokoroEngine
 
-            self._kokoro = KokoroEngine(device=self._device)
+            self._kokoro = KokoroEngine(device=self._device, threads=self._threads)
         return self._kokoro
 
     def synthesize(self, text: str, voice=None, speed=1.0) -> str:
