@@ -2935,6 +2935,51 @@ The user asked for a thorough check of everything before the next run. Tests, cl
   - the check's results;
   - points 5 to 7.
 
+## 75. Simple tasks fast
+
+**Request:** "simple tasks like opening and closing apps, brightness, battery, bluetooth, wifi and stuff like those should be instant"; summarising files can take time.
+
+**Why they weren't:**
+- Every function call was thought through first (§66), at 2–4.5 s. That was added because a quick pick, made without thinking, set the volume when asked what it was.
+- The device state wasn't in the facts, so questions about it needed a function.
+
+**Decision:**
+- **The device state is a fact** (`system/state.rs`):
+  - battery from sysfs, volume from wpctl or pactl, brightness from the backlight;
+  - Wi-Fi from nmcli, Bluetooth from bluetoothctl;
+  - read for every request, in parallel, 500 ms each at most; a part that can't be read is left out.
+- **The decide step's "words"** now includes "any question the facts above already answer".
+- **The flow after deciding:**
+  - **words:** a reply.
+  - **function:** a call, picked straight away with a call-only grammar. If it's a command or a look-up (`run_command`, `system_changes`, `update_details`, `user_history`, `remember`, `user_name`), it's thought through (192 tokens) and picked again.
+  - **think:** thought through (384 tokens), then a reply or a call. Forcing a call after thinking set the volume to 40 when asked what it was, even though the thought said no function was needed.
+- **"Already":** `volume_set`, `brightness_set`, and Bluetooth or Wi-Fi on/off to what already is aren't run. The model is told "Nothing was done: Bluetooth is already on" and says so. This also covers "Is Bluetooth on?" when the model calls `bluetooth_on`.
+- **A yes check first:** while MAVIS waits for an answer, a one-word check (yes, no or other) runs first. A yes becomes `confirm` without deciding or thinking. A "no" goes on to the usual flow, because the check never answered "no".
+
+**Evidence:**
+- **Measured,** `check_function.py` on the user's machine, 11 requests:
+  - Ending in a call only fixed "What's my volume?" ending in "Let me run a command…" with nothing run. It changed nothing else.
+  - A 96-token thought cost one look-up its command.
+- **Measured,** `check_instant.py`, 22 requests, with the device state in the facts:
+  - The 14 simple actions took 0.6–0.9 s picked straight away against 2.1–4.5 s thought through, with the same picks in 12. Of the others, one was equally right; the misheard "Mavis calls the Active Window" became `open kitty`.
+  - All 5 questions went to function or think, and the forced call set what was asked about.
+  - The yes check got 8/11: every yes and every "other" right, every no as "other".
+- **Measured,** `check_instant2.py`, 23 requests × 3 decide wordings, the flow above, and 4 yes-check wordings:
+  - The chosen wording answered volume, battery, brightness, workspace and "connected to the internet?" from the facts.
+  - It picked `system_changes` for "What did I install this week?" (the others picked `user_history`).
+  - Only "Is Bluetooth on?" still called `bluetooth_on`, which "already" now answers.
+  - The actions stayed at 0.6–0.9 s.
+  - No yes-check wording ever answered "no"; "go/stop" made more mistakes.
+- **Proven:** 308 + 311 tests pass, including:
+  - the state's fact line and its parsing of wpctl, pactl, nmcli and bluetoothctl output;
+  - "already";
+  - the worker's three paths, in a dry run with a stand-in model.
+- Clippy shows the same 25 warnings; ruff is clean.
+- **Not known yet:**
+  - how a "no" fares in the usual flow;
+  - how long reading the state takes on the user's machine (bluetoothctl is the slowest);
+  - whether replies drag in the state unasked. "Thanks, that's all" got "I'll keep the screen brightness at 70% and the volume at 40%…" in the checks.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
