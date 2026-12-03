@@ -19,7 +19,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Roadmap:** Phase 8.7, the work engine. MAVIS builds projects over hours or days, pauses and resumes them on request, and backs every completion claim with evidence.
 - **Deciding, then doing:** the default model is now Qwen3-4B. Before each answer it decides in one word whether a reply is enough, a function is needed, or there's something to work out first, then does that. It no longer says it will act instead of acting, and it thinks (up to 384 tokens) when a sum, a time or a plan needs it. `think = false` under `[model]` turns it off.
 - **Commands MAVIS works out itself:** for anything its actions and facts don't cover, the model writes a shell command, reads what it prints and answers from it, up to three commands per request. Commands that only read run without asking; anything else asks first, `sudo` goes through `pkexec`, and a command is stopped after 30 seconds. The hand-written volume, brightness, battery, what's-playing and clipboard lookups are gone. Volume, brightness, Bluetooth, Wi-Fi, media and workspace changes don't ask either.
-- **"Close whatever you just opened"** closes the app MAVIS last opened. "Close the active window" works without the model.
+- **"Close whatever you just opened"** closes the app MAVIS last opened.
 - **Requests in your own words:** when no rule knows a request ("it's way too loud", "kill the browser", "go to my third desktop"), the model picks one of MAVIS's commands, or none. The pick goes through the same rules and confirmations as a spoken command; with none, MAVIS replies as before. Questions go straight to the reply.
 - **Window and system controls by voice:** switch workspace, full screen, volume and brightness to a level, Bluetooth and Wi-Fi on or off, lock, log out, suspend, shut down and restart. The last four ask first.
 - **Apps by what they are:** "open the terminal", "close the browser". MAVIS asks which when several fit.
@@ -75,6 +75,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Answers to MAVIS were ignored:**
+  - The 20-second conversation was timed from when MAVIS started a reply, so a long reply used most of it up. It's now timed from when MAVIS finishes.
+  - Anything said in the first 8 seconds after that is taken as an answer, without the model's "who was that said to?" check. That check had taken three answers in a row for someone else.
+- **Open apps' names were missing from what Whisper expects,** so "kitty" was heard as "QD", "cutie" and "kiddie". The apps open right now now come first, then the installed ones.
 - **Replies no longer narrate or echo you,** questions are answered instead of acted on, and an action can't be read out loud.
 - **The model's actions were loose.** It wrote `volume_set <80>`, invented `volume_down 20`, and once produced `workspace 2. SAY "Thunar is now open…"`. The grammar now holds each argument to its kind: a level is a number from 0 to 100, a workspace a number, an app one of the installed or open apps, and a website a domain. `open_website` is separate from `open`. Choosing an action runs at temperature 0.4, and the instructions say questions get a SAY and requests get a DO.
 - **MAVIS sat deaf without saying so** when the mic was too quiet. Bursts of sound that stay above the room but below the speech threshold, four times in 30 seconds with no speech, now get one spoken warning.
