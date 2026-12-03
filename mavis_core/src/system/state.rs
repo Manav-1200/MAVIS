@@ -1,0 +1,208 @@
+// mavis_core/src/system/state.rs
+// What the computer's battery, sound, screen, Wi-Fi and Bluetooth are at,
+// read when the model is asked something, so questions about them are
+// answered from the facts instead of a command.
+
+use std::time::Duration;
+
+use tokio::process::Command;
+
+/// Each reading gets this long; a tool that hangs (bluetoothctl with no
+/// daemon) is left out rather than slowing the reply.
+const READ_FOR: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct State {
+    /// Percent, and "charging", "discharging", "full" or "not charging".
+    pub battery: Option<(u8, String)>,
+    /// Percent, and whether muted.
+    pub volume: Option<(u8, bool)>,
+    pub brightness: Option<u8>,
+    /// Radio on, and connected.
+    pub wifi: Option<(bool, bool)>,
+    /// Powered, and the names of connected devices.
+    pub bluetooth: Option<(bool, Vec<String>)>,
+}
+
+/// Everything at once; each part is missing if it couldn't be read.
+pub async fn read() -> State {
+    let (volume, wifi, bluetooth) = tokio::join!(volume(), wifi(), bluetooth());
+    State { battery: battery(), volume, brightness: brightness(), wifi, bluetooth }
+}
+
+/// One fact line for the model, or None when nothing could be read.
+pub fn describe(state: &State) -> Option<String> {
+    let on = |b: bool| if b { "on" } else { "off" };
+    let mut parts = Vec::new();
+    if let Some((pct, status)) = &state.battery {
+        parts.push(format!("Battery: {}%, {}.", pct, status));
+    }
+    if let Some((pct, muted)) = state.volume {
+        parts.push(format!("Speaker volume: {}%, {}.", pct, if muted { "muted" } else { "not muted" }));
+    }
+    if let Some(pct) = state.brightness {
+        parts.push(format!("Screen brightness: {}%.", pct));
+    }
+    if let Some((radio, connected)) = state.wifi {
+        let link = if !radio { "" } else if connected { ", connected" } else { ", not connected" };
+        parts.push(format!("Wi-Fi: {}{}.", on(radio), link));
+    }
+    if let Some((powered, devices)) = &state.bluetooth {
+        let link = match (powered, devices.is_empty()) {
+            (false, _) => String::new(),
+            (true, true) => ", nothing connected".to_string(),
+            (true, false) => format!(", connected to {}", devices.join(", ")),
+        };
+        parts.push(format!("Bluetooth: {}{}.", on(*powered), link));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// Why an action would change nothing, if it wouldn't: setting what
+/// already is. Asked "is Bluetooth on?", the model sometimes calls
+/// bluetooth_on; this answers that too.
+pub fn already(op: &str, value: Option<u64>, state: &State) -> Option<String> {
+    let same = |now: u8| value.is_some_and(|v| v == now as u64);
+    let fact = match op {
+        "bluetooth_on" if state.bluetooth.as_ref().is_some_and(|b| b.0) => "Bluetooth is already on".to_string(),
+        "bluetooth_off" if state.bluetooth.as_ref().is_some_and(|b| !b.0) => "Bluetooth is already off".to_string(),
+        "wifi_on" if state.wifi.is_some_and(|w| w.0) => "Wi-Fi is already on".to_string(),
+        "wifi_off" if state.wifi.is_some_and(|w| !w.0) => "Wi-Fi is already off".to_string(),
+        "volume_set" if state.volume.is_some_and(|v| same(v.0)) => format!("the volume is already at {}%", value?),
+        "brightness_set" if state.brightness.is_some_and(same) => format!("the brightness is already at {}%", value?),
+        _ => return None,
+    };
+    Some(format!("Nothing was done: {}.", fact))
+}
+
+async fn output(program: &str, args: &[&str]) -> Option<String> {
+    let mut command = Command::new(program);
+    command.args(args).kill_on_drop(true);
+    let out = tokio::time::timeout(READ_FOR, command.output()).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn battery() -> Option<(u8, String)> {
+    for entry in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let read = |f: &str| std::fs::read_to_string(entry.path().join(f)).ok().map(|s| s.trim().to_string());
+        if read("type").as_deref() != Some("Battery") {
+            continue;
+        }
+        let pct = read("capacity")?.parse().ok()?;
+        return Some((pct, read("status").unwrap_or_default().to_lowercase()));
+    }
+    None
+}
+
+fn brightness() -> Option<u8> {
+    let (_, now, max) = super::dbus::backlight()?;
+    (max > 0).then(|| ((now * 100 + max / 2) / max) as u8)
+}
+
+async fn volume() -> Option<(u8, bool)> {
+    if let Some(out) = output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).await {
+        return parse_wpctl(&out);
+    }
+    let level = output("pactl", &["get-sink-volume", "@DEFAULT_SINK@"]).await?;
+    let mute = output("pactl", &["get-sink-mute", "@DEFAULT_SINK@"]).await.unwrap_or_default();
+    Some((parse_pactl(&level)?, mute.contains("yes")))
+}
+
+/// "Volume: 0.40 [MUTED]" -> (40, true)
+fn parse_wpctl(out: &str) -> Option<(u8, bool)> {
+    let level: f32 = out.split_whitespace().nth(1)?.parse().ok()?;
+    Some(((level * 100.0).round() as u8, out.contains("[MUTED]")))
+}
+
+/// The first "40%" in pactl's volume line.
+fn parse_pactl(out: &str) -> Option<u8> {
+    out.split_whitespace().find_map(|w| w.strip_suffix('%')?.parse().ok())
+}
+
+async fn wifi() -> Option<(bool, bool)> {
+    parse_nmcli(&output("nmcli", &["-t", "-f", "WIFI,STATE", "general"]).await?)
+}
+
+/// "enabled:connected" -> (true, true)
+fn parse_nmcli(out: &str) -> Option<(bool, bool)> {
+    let (radio, state) = out.trim().split_once(':')?;
+    Some((radio == "enabled", state.starts_with("connected")))
+}
+
+async fn bluetooth() -> Option<(bool, Vec<String>)> {
+    let show = output("bluetoothctl", &["show"]).await?;
+    let powered = parse_powered(&show)?;
+    let devices = if powered {
+        output("bluetoothctl", &["devices", "Connected"]).await.map(|o| parse_devices(&o)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Some((powered, devices))
+}
+
+/// "\tPowered: yes" -> true; None without a controller.
+fn parse_powered(out: &str) -> Option<bool> {
+    out.lines().find_map(|l| l.trim().strip_prefix("Powered:")).map(|v| v.trim() == "yes")
+}
+
+/// "Device AA:BB:CC:DD:EE:FF Headphones" -> "Headphones"
+fn parse_devices(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("Device ")?.split_once(' ').map(|(_, name)| name.trim().to_string()))
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        State {
+            battery: Some((64, "discharging".into())),
+            volume: Some((40, false)),
+            brightness: Some(70),
+            wifi: Some((true, true)),
+            bluetooth: Some((true, vec![])),
+        }
+    }
+
+    #[test]
+    fn the_state_reads_as_one_fact() {
+        assert_eq!(
+            describe(&state()).unwrap(),
+            "Battery: 64%, discharging. Speaker volume: 40%, not muted. Screen brightness: 70%. Wi-Fi: on, connected. Bluetooth: on, nothing connected."
+        );
+        let off = State { wifi: Some((false, false)), bluetooth: Some((true, vec!["Headphones".into()])), ..Default::default() };
+        assert_eq!(describe(&off).unwrap(), "Wi-Fi: off. Bluetooth: on, connected to Headphones.");
+        assert_eq!(describe(&State::default()), None);
+    }
+
+    #[test]
+    fn setting_what_already_is_does_nothing() {
+        let s = state();
+        assert_eq!(already("bluetooth_on", None, &s).unwrap(), "Nothing was done: Bluetooth is already on.");
+        assert_eq!(already("bluetooth_off", None, &s), None);
+        assert_eq!(already("wifi_on", None, &s).unwrap(), "Nothing was done: Wi-Fi is already on.");
+        assert_eq!(already("volume_set", Some(40), &s).unwrap(), "Nothing was done: the volume is already at 40%.");
+        assert_eq!(already("volume_set", Some(30), &s), None);
+        assert_eq!(already("brightness_set", Some(70), &s).unwrap(), "Nothing was done: the brightness is already at 70%.");
+        // Unknown state: go ahead.
+        assert_eq!(already("bluetooth_on", None, &State::default()), None);
+        // A toggle or a step always changes something.
+        assert_eq!(already("volume_mute", None, &s), None);
+    }
+
+    #[test]
+    fn tool_output_is_read() {
+        assert_eq!(parse_wpctl("Volume: 0.40\n"), Some((40, false)));
+        assert_eq!(parse_wpctl("Volume: 0.55 [MUTED]\n"), Some((55, true)));
+        assert_eq!(parse_pactl("Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB"), Some(40));
+        assert_eq!(parse_nmcli("enabled:connected\n"), Some((true, true)));
+        assert_eq!(parse_nmcli("enabled:connected (site only)\n"), Some((true, true)));
+        assert_eq!(parse_nmcli("disabled:disconnected\n"), Some((false, false)));
+        assert_eq!(parse_powered("Controller AA:BB Laptop [default]\n\tPowered: yes\n\tDiscoverable: no\n"), Some(true));
+        assert_eq!(parse_powered("No default controller available\n"), None);
+        assert_eq!(parse_devices("Device AA:BB:CC:DD:EE:FF Headphones\nDevice 11:22:33:44:55:66 My Mouse\n"), vec!["Headphones", "My Mouse"]);
+    }
+}
