@@ -715,6 +715,16 @@ fn grounded(target: &str, said: &str, apps: &[AppEntry]) -> bool {
 }
 
 /// Open an app (by name, or by kind when only one fits) or a website.
+/// "Open Brave" sometimes comes back as the website brave.com: when the
+/// user didn't say the website and an installed app has its name, the app.
+fn app_for_website<'a>(target: &str, said: &str, apps: &'a [AppEntry]) -> Option<&'a str> {
+    if !looks_like_domain(target) || said.to_lowercase().contains(&target.to_lowercase()) {
+        return None;
+    }
+    let host = target.split('/').next()?.trim_start_matches("www.");
+    find_named_app(host.split('.').next()?, apps).map(|a| a.name.as_str())
+}
+
 fn open_plan(target: &str, apps: &[AppEntry]) -> Step {
     let open = |target: String, args: Vec<String>| Ok(serde_json::json!([{"type": "app", "target": target, "args": args}]));
     if target.contains("://") {
@@ -1089,9 +1099,6 @@ impl Planner {
             payload: serde_json::json!({
                 "request_type": "chat",
                 "text": intent,
-                // Heard without its name, in a conversation: the model first
-                // judges whether it was said to MAVIS at all.
-                "check_addressed": event.payload["addressed"] == "conversation",
                 "intent_id": event.id.to_string(),
                 "messages": [{"role": "user", "content": user_message}],
                 // Replies are cut to three sentences after generation; this
@@ -1166,7 +1173,8 @@ impl Planner {
         };
         match name {
             "open" | "open_website" => {
-                let plan = open_plan(arg, &self.apps)?;
+                let target = app_for_website(arg, said, &self.apps).unwrap_or(arg);
+                let plan = open_plan(target, &self.apps)?;
                 if let Some(app) = launched_app(&plan, &self.apps) {
                     if let Ok(mut last) = self.last_opened.lock() {
                         *last = Some(app);
@@ -1181,6 +1189,9 @@ impl Planner {
                 None => Err("Nothing was closed: you haven't opened anything yet.".into()),
             },
             "workspace" => match arg.parse::<u64>() {
+                Ok(n) if self.working.read().await.active_workspace == Some(n) => {
+                    Err(format!("Nothing was done: the user is already on workspace {}.", n))
+                }
                 Ok(n) if n >= 1 => Ok(serde_json::json!([{"type": "workspace", "index": n}])),
                 _ => Err("Nothing changed: no workspace number was given. Ask which one.".into()),
             },
@@ -1801,18 +1812,6 @@ impl Planner {
         let payload = &event.payload;
         let response_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
 
-        // Heard without the name and judged said to MAVIS: the reply it was
-        // giving, paused when the user spoke, makes way for the new one.
-        if payload["heard"] == true {
-            self.bus.publish(Event {
-                id: uuid::Uuid::new_v4(),
-                timestamp: chrono::Utc::now(),
-                source: "planner".to_string(),
-                event_type: EventType::TtsInterrupt,
-                payload: serde_json::json!({}),
-            });
-        }
-
         match response_type {
             "response" => {
                 let content = payload
@@ -1855,27 +1854,6 @@ impl Planner {
                     let folded = sent.min(wm.earlier.len());
                     wm.earlier.drain(..folded);
                     info!("Planner: conversation summary updated ({} lines folded in)", folded);
-                }
-            }
-            // Said to someone else after all: dropped from the conversation
-            // as if never heard, and anything MAVIS was saying carries on.
-            "ignored" => {
-                if let Some(id) = payload["intent_id"].as_str().and_then(|i| uuid::Uuid::parse_str(i).ok()) {
-                    let mut wm = self.working.write().await;
-                    wm.events.retain(|e| e.id != id);
-                    wm.clear_intent();
-                }
-                info!("Planner: that wasn't said to MAVIS — dropped");
-                for (event_type, payload) in
-                    [(EventType::UiStateChange, serde_json::json!({"state": "idle"})), (EventType::TtsResume, serde_json::json!({}))]
-                {
-                    self.bus.publish(Event {
-                        id: uuid::Uuid::new_v4(),
-                        timestamp: chrono::Utc::now(),
-                        source: "planner".to_string(),
-                        event_type,
-                        payload,
-                    });
                 }
             }
             "summary_failed" => {
@@ -2319,34 +2297,6 @@ mod tests {
         assert!(!says_name("mavisalpha beta"));
     }
 
-    /// Something heard in a conversation without the name is checked by the
-    /// model first; when it was said to someone else it's dropped as if
-    /// never heard.
-    #[tokio::test]
-    async fn what_was_said_to_someone_else_is_dropped() {
-        let (planner, mut rx, dir) = planner_with_pending_change("addressed");
-        let mut heard = utterance("aaa bbb");
-        heard.payload["addressed"] = serde_json::json!("conversation");
-        planner.working.write().await.push_event(heard.clone());
-        planner.handle_event(heard.clone()).await.unwrap();
-        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        assert_eq!(asked.payload["check_addressed"], true);
-        assert_eq!(asked.payload["intent_id"], heard.id.to_string());
-        planner
-            .handle_event(Event {
-                id: uuid::Uuid::new_v4(),
-                timestamp: chrono::Utc::now(),
-                source: "worker".into(),
-                event_type: EventType::WorkerResponse,
-                payload: serde_json::json!({"type": "ignored", "intent_id": heard.id.to_string()}),
-            })
-            .await
-            .unwrap();
-        assert!(planner.working.read().await.events.iter().all(|e| e.id != heard.id), "forgotten");
-        assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::TtsResume));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[test]
     fn strip_address_leaves_unaddressed_text_alone() {
         assert_eq!(strip_address("open webby"), "open webby");
@@ -2706,25 +2656,25 @@ mod tests {
         assert_eq!(earlier_in_conversation("", &[]), None);
     }
 
-    /// Heard without the name and judged said to MAVIS: the paused reply
-    /// is ended before the new one.
+    #[test]
+    fn a_website_named_like_an_installed_app_opens_the_app() {
+        let apps = vec![AppEntry { name: "Surfy".into(), exec: "surfy".into(), ..Default::default() }];
+        assert_eq!(app_for_website("surfy.com", "Open Surfy.", &apps), Some("Surfy"));
+        assert_eq!(app_for_website("www.surfy.com", "open surfy please", &apps), Some("Surfy"));
+        assert_eq!(app_for_website("surfy.com", "go to surfy.com", &apps), None, "the website was asked for");
+        assert_eq!(app_for_website("news.example", "open the news", &apps), None);
+        assert_eq!(app_for_website("Surfy", "open surfy", &apps), None, "not a website");
+    }
+
     #[tokio::test]
-    async fn a_checked_follow_up_ends_the_paused_reply() {
-        let (planner, mut rx, dir) = planner_with_pending_change("heard");
-        for heard in [true, false] {
-            planner
-                .handle_event(Event {
-                    id: uuid::Uuid::new_v4(),
-                    timestamp: chrono::Utc::now(),
-                    source: "worker".into(),
-                    event_type: EventType::WorkerResponse,
-                    payload: serde_json::json!({"type": "response", "result": {"content": "aaa"}, "heard": heard}),
-                })
-                .await
-                .unwrap();
-            let ended = drain(&mut rx).iter().any(|e| e.event_type == EventType::TtsInterrupt);
-            assert_eq!(ended, heard);
-        }
+    async fn switching_to_the_workspace_youre_on_says_so() {
+        let (planner, _rx, dir) = planner_with_pending_change("workspace");
+        planner.working.write().await.active_workspace = Some(2);
+        assert_eq!(
+            planner.action_plan("workspace 2", "switch to workspace two").await.unwrap_err(),
+            "Nothing was done: the user is already on workspace 2."
+        );
+        assert!(planner.action_plan("workspace 1", "switch to workspace one").await.is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
