@@ -3011,6 +3011,52 @@ The user asked for a thorough check of everything before the next run. Tests, cl
   - the processor use on the user's machine per answer, which the new log will show;
   - whether half the cores slows hearing noticeably. Speech to text on the graphics card, next, takes it off the processor altogether.
 
+## 77. A built-in model and a work model
+
+**Request:** "smaller tasks uses built in llm and heavier tasks such as end to end projects use models", so the work model is kept for real work. MAVIS should also run for everyone, "not just people with graphics card".
+
+**Decision:**
+- **The built-in model is Qwen3-1.7B** (`[builtin]`), always loaded, on the graphics card if there is one and otherwise the processor. It:
+  - decides;
+  - replies;
+  - picks named actions;
+  - does the yes check;
+  - folds the conversation summary.
+- **The work model is Qwen3-4B** (`[model]`). The built-in model hands it what needs thinking, and any command or look-up it picks. The work model thinks it through (192 tokens before a call, 384 for a plan) and answers.
+  - It's loaded only then and unloaded 5 minutes after its last job (`work_idle_timeout`).
+  - Loading steps down from all layers on the graphics card to 20, then none, if memory is short.
+- **Without the 1.7B file,** the 4B does everything as before.
+- **The "was that said to me?" check is gone.** Speech without MAVIS's name counts:
+  - while its question is open;
+  - within 8 s after it finished speaking or was called by name, unless MAVIS is still talking.
+  
+  Otherwise its name is needed. Calls are still ruled out first.
+- **Two fixes made for small models, which help any model:**
+  - When the model picks the website "brave.com" and the user didn't say it, the installed app of that name opens.
+  - Switching to the workspace the user is on says so instead of doing nothing.
+
+**Considered:**
+- **Qwen3-0.6B:** it made up an answer for "What did I install this week?" and refused disk space instead of handing them over.
+- **A simpler decision wording** (change, answer, or a bigger job): it made both small models worse.
+- **Keeping the 4B loaded for the "said to me?" check alone:** that would hold it in memory all day.
+
+**Evidence:**
+- **Measured,** `check_small.py` and `check_builtin.py`, on the user's machine, 23 requests, with the 1.7B and the current wording:
+  - 14 of 15 actions right on both the graphics card and the processor. The misses were safe: a spoken "Call the wifi_off function…" on the processor, and "dim the screen" handed over on the graphics card.
+  - All 4 heavier jobs handed over.
+  - Questions answered, handed over, or answered by "already" (now also for workspaces); none set anything.
+  - About 0.5 s a request on the graphics card and 2.2 s on the processor, using about 1.7 GB.
+  - The yes check caught 6 of 12 and never took anything else for a yes.
+  - Every small model and wording got 4–6 of 11 on "said to me?".
+  - Chat was natural.
+- **Proven:**
+  - 310 + 313 tests pass, including when speech without the name counts, the website-to-app fix, and the workspace fix.
+  - A dry run with stand-in models: a named action stays on the built-in model, and a command goes to the work model and is thought through.
+- Clippy shows the same 25 warnings; ruff is clean.
+- **Not known yet:**
+  - how the two models share the user's 6 GB graphics card with the voice;
+  - how follow-ups feel with 8 seconds.
+
 ---
 
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
