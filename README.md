@@ -118,8 +118,8 @@ python -m mavis
 
 MAVIS uses two language models, downloaded once:
 
-- **The built-in model, Qwen3-1.7B** (about 1.3 GB): everyday things such as actions, questions about the computer, chat, and the yes check. Always loaded; on the graphics card if there is one, otherwise the processor, so MAVIS runs on any computer.
-- **The work model, Qwen3-4B** (about 2.5 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, and unloaded 5 minutes after (`work_idle_timeout` under `[worker]`).
+- **The built-in model, Qwen3-1.7B** (about 1.3 GB): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor, so MAVIS runs on any computer.
+- **The work model, Qwen3-4B** (about 2.5 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and answering everything until it's unloaded 5 idle minutes later (`work_idle_timeout` under `[worker]`).
 
 ```bash
 curl -L -o ~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen_Qwen3-1.7B-Q4_K_M.gguf
