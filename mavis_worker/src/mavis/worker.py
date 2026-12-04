@@ -21,6 +21,8 @@ from mavis.inference import (
     build_chat_messages,
     drop_name,
     parse_action,
+    report_messages,
+    spoken,
     summary_messages,
     tool_grammar,
     user_name,
@@ -275,10 +277,12 @@ class WorkerServer:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
         self.system_prompt = system_prompt
-        chat_messages = build_chat_messages(
-            user_messages=messages,
-            working_memory=working_memory,
-            system_prompt=system_prompt,
+        chat_messages = report_messages(
+            build_chat_messages(
+                user_messages=messages,
+                working_memory=working_memory,
+                system_prompt=system_prompt,
+            )
         )
 
         try:
@@ -324,9 +328,21 @@ class WorkerServer:
                 }
             )
 
+    def _everyday(self) -> LlamaEngine:
+        """The model for everyday things: the built-in one, unless the work
+        model is loaded. One language model on the graphics card at a time:
+        with both and the voice, most of the work model ended up on the
+        processor, at about a token a second."""
+        if self.builtin is None or self.engine.is_loaded:
+            return self.engine
+        return self.builtin
+
     def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
         """The built-in model answers; what it hands over goes to the work model."""
-        everyday = self.builtin or self.engine
+        everyday = self._everyday()
+        if everyday is self.engine and self.builtin is not None:
+            # In use: the work model stays until it's been idle a while.
+            self.work_last_used = time.time()
         result = everyday.chat(
             messages=messages,
             max_tokens=max_tokens,
@@ -334,12 +350,29 @@ class WorkerServer:
             grammar=grammar,
             decide=bool(actions),
             answering=answering,
-            hand_over=self.builtin is not None,
+            hand_over=everyday is self.builtin,
         )
         kind = result.get("hand_over")
         if not kind:
-            return result
+            said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if everyday is not self.builtin or result.get("action") or spoken(said):
+                return result
+            # The built-in model read out words meant for it.
+            print("[worker] Reply not fit to say — the work model words it", flush=True)
+            self.builtin.unload()
+            self.work_last_used = time.time()
+            with Usage("work model"):
+                return self.engine.chat(
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    grammar=grammar,
+                    decide=bool(actions),
+                    answering=answering,
+                )
         print(f"[worker] Handed to the work model ({kind})", flush=True)
+        # Its room on the graphics card goes to the work model.
+        self.builtin.unload()
         self.work_last_used = time.time()
         with Usage("work model"):
             return self.engine.work(messages, grammar, kind, max_tokens, temperature)
@@ -351,7 +384,7 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
-                lambda: (self.builtin or self.engine).chat(
+                lambda: self._everyday().chat(
                     messages=messages, max_tokens=200, temperature=0.2, raw=True
                 ),
             )
@@ -501,7 +534,7 @@ class WorkerServer:
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(
             self.llm_executor,
-            lambda: (self.builtin or self.engine).warm_up(self.system_prompt),
+            lambda: self._everyday().warm_up(self.system_prompt),
         )
         print("[worker] LLM warm-up complete", flush=True)
         return _make_event(
@@ -549,7 +582,7 @@ class WorkerServer:
             ):
                 print("[worker] Work model unused; unloading it.", flush=True)
                 self.engine.unload()
-            everyday = self.builtin or self.engine
+            everyday = self.builtin if self.builtin and not self.engine.is_loaded else self.engine
             # STT model stays permanently loaded (Phase 5 latency fix).
             llm_idle = now - self.last_activity > self.idle_timeout
             tts_idle = now - self.tts_engine.last_activity > self.idle_timeout
