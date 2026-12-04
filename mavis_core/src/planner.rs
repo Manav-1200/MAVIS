@@ -1072,6 +1072,8 @@ impl Planner {
         };
         *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
+        // It may answer an open question: kept open while it's worked out.
+        self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).heard();
 
         let source = event
             .payload
@@ -1400,6 +1402,11 @@ impl Planner {
         names
     }
 
+    /// What was said while a question was open wasn't its answer.
+    fn settled(&self) {
+        self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).settled();
+    }
+
     /// Whether the permission gate is waiting for an answer.
     fn question_open(&self) -> bool {
         self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open()
@@ -1516,11 +1523,23 @@ impl Planner {
         let mut items = Vec::new();
 
         // A question MAVIS asked is still open: what's said next may answer it.
-        let question = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).question();
+        let (question, lapsed) = {
+            let awaiting = self.awaiting.lock().unwrap_or_else(|p| p.into_inner());
+            (awaiting.question(), awaiting.lapsed())
+        };
         if let Some(question) = question {
             items.push(serde_json::json!({
                 "source": "waiting",
                 "content": format!("You just asked the user {}. Their answer decides it.", question),
+            }));
+        } else if let Some(question) = lapsed {
+            // A late "yes" is told so, not taken for something else.
+            items.push(serde_json::json!({
+                "source": "waiting",
+                "content": format!(
+                    "You asked the user {}, but no answer came in time, so nothing ran. If they answer it now, tell them it timed out and they can ask again.",
+                    question
+                ),
             }));
         }
 
@@ -1839,6 +1858,7 @@ impl Planner {
                     payload: serde_json::json!({ "plan": plan }),
                 };
                 self.bus.publish(plan_event);
+                self.settled();
                 self.maybe_summarise().await;
             }
             "command" => {
@@ -1847,6 +1867,11 @@ impl Planner {
                 let call = payload.get("call").and_then(|v| v.as_str()).unwrap_or(action);
                 info!("Planner: model chose \"{}\" for \"{}\"", action, text);
                 self.carry_out(action, text, call).await;
+                // A yes or no closes the question at the gate; anything else
+                // wasn't the answer.
+                if !matches!(action.trim(), "confirm" | "cancel") {
+                    self.settled();
+                }
                 self.maybe_summarise().await;
             }
             "summary" => {
@@ -1879,6 +1904,7 @@ impl Planner {
                     }),
                 };
                 self.bus.publish(plan_event);
+                self.settled();
             }
             other => {
                 info!("Planner: unhandled WorkerResponse type '{}'", other);
