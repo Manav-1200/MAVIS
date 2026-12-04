@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Two models:** a built-in Qwen3-1.7B for everyday things (actions, questions about the computer, chat, the yes check), always loaded and running on any computer; and the Qwen3-4B as the work model, loaded only for what the built-in model hands over (thinking, commands, look-ups) and unloaded 5 minutes after. Without the 1.7B file, the 4B does everything as before.
+- **"Open Brave" opens the app** when the model picks the website brave.com and an installed app has that name.
+- **Switching to the workspace you're on** says so instead of doing nothing.
 - **Simple tasks in under a second of model time:** opening and closing apps, volume, brightness, Bluetooth, Wi-Fi, workspaces, locking and media are picked straight away instead of being thought through first; commands and look-ups still are. Questions about the battery, volume, brightness, Wi-Fi and Bluetooth are answered from facts read each time, with no command. In checks, the actions took 0.6–0.9 s instead of 2–4.5 s, with the same choices.
 - **"Already on":** setting something to what it already is doesn't run; MAVIS says so.
 - **A plain yes to MAVIS's question** goes straight ahead, without deciding or thinking.
@@ -47,6 +50,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - `MAVIS_ORB=off` and `MAVIS_ORB_POS=x,y`.
 
 ### Changed
+- **Replies without MAVIS's name count for 8 seconds** after it finished speaking or was called, and while its question is open; after that, its name is needed. The model's "was that said to me?" check is gone: no small model did it reliably.
 - **Lighter on the machine:**
   - Hearing, the voice on the processor, and the model's processor part use at most half the cores (`cpu_share` under `[worker]`).
   - The orb draws 30 frames a second, and 10 while asleep, instead of at the screen's 120–144.
