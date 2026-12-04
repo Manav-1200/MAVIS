@@ -87,6 +87,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **MAVIS read out its own notes** ("Ask the user whether you should…"). Outcomes now come with worked examples, and a reply that still holds words meant for the model is worded by the work model instead.
+- **The work model was slow beside the built-in one:** both and the voice didn't fit on a 6 GB card. Only one language model is on the card at a time now.
+- **Questions turned into actions:** "What's the active window?" offered to close it, and "How many workspaces?" switched to workspace 3. A question answered with an action is now thought through, and the work model can always just reply.
+- **A yes after MAVIS's question timed out** now says so instead of nothing.
 - **Answers to MAVIS were ignored:**
   - The 20-second conversation was timed from when MAVIS started a reply, so a long reply used most of it up. It's now timed from when MAVIS finishes.
   - Anything said in the first 8 seconds after that is taken as an answer, without the model's "who was that said to?" check. That check had taken three answers in a row for someone else.
