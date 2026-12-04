@@ -337,8 +337,9 @@ def calls_only(grammar: str) -> str:
 
 
 # Asked first while MAVIS waits for an answer to its question: a yes needs
-# nothing more. In checks it caught every yes and never took anything else
-# for one, but never answered "no", so a no goes on to the usual flow.
+# nothing more. In checks (Qwen3-4B, then the built-in 1.7B) it never took
+# anything else for a yes, but missed most "no"s and some yeses, which go
+# on to the usual flow.
 AGREED_PROMPT = (
     '[Not from the user. You asked: "{question}" They said: "{said}" Is that yes, no,'
     " or something else (a question, a different request, unsure)? Answer in one word:"
@@ -363,18 +364,6 @@ def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
         + "]"
     )
     return question, "root ::= " + " | ".join(literal(c) for c in choices) + "\n"
-
-
-# Asked first when something was heard without MAVIS's name during a
-# conversation: people talk to others, and on calls, with MAVIS listening.
-# What they said is quoted: asked about "their last message", the model
-# took the question itself for it and answered "other" every time.
-ADDRESSED_PROMPT = (
-    '[Not from the user. They just said: "{said}" Who was that said to? Answer in'
-    " one word: mavis (you, carrying on your conversation) or someone (a person nearby,"
-    " someone on a phone call, or themselves).]"
-)
-ADDRESSED_GRAMMAR = 'root ::= "mavis" | "someone"\n'
 
 
 # A spoken reply only: telling a result, or answering from memory.
