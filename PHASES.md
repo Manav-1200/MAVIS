@@ -929,6 +929,7 @@ Next, in order:
   - [x] A short run to see the orb ([§74](DECISIONS.md#74-a-short-run-to-see-the-orb-2026-12-03)): answers ignored, "kitty" misheard, and a decided function often ending in words, once claiming a window was closed. The first two fixed; the third is being checked.
   - [x] Simple tasks fast ([§75](DECISIONS.md#75-simple-tasks-fast)): named actions picked without thinking, the device state in the facts, "already" instead of a no-op, a yes check. From two checks on the user's machine.
   - [x] Resources ([§76](DECISIONS.md#76-resources-use-what-the-job-needs)): everyday work uses at most half the processor's threads; the orb draws 30 times a second (10 asleep) instead of at the screen's rate; models stay loaded 30 minutes; each request logs its processor use.
+  - [x] Two models ([§77](DECISIONS.md#77-a-built-in-model-and-a-work-model)): a built-in Qwen3-1.7B for everyday things, the Qwen3-4B loaded only for what it hands over; no "said to me?" check.
   - [ ] Tenth hardware run, the whole list.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
@@ -1015,7 +1016,7 @@ Models by machine (chosen by the install script, changeable in `config/config.to
 ### 8.7.6 Resources while working
 - [ ] **Project work uses at most about 60–70% of the machine** ([§76](DECISIONS.md#76-resources-use-what-the-job-needs)): a share of the processor's threads, steps paced rather than back to back, never flat out for hours.
 - [ ] **Watch the temperatures** of the processor and graphics card, and take a break when they run hot.
-- [ ] **While a project holds the language model, simple tasks go to a small model on the processor,** so MAVIS still answers at once (`check_small.py` decides which).
+- [x] **Simple tasks have their own model** ([§77](DECISIONS.md#77-a-built-in-model-and-a-work-model)): the built-in model keeps answering while the work model is busy.
 
 ### Open question
 - Offline by default, going online only when the user asks for something that needs it (research, downloads, online services)? To be decided by the user.
@@ -1226,4 +1227,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-03*
+*Last updated: 2026-12-04*
