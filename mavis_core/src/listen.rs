@@ -11,31 +11,23 @@ use std::time::{Duration, Instant};
 /// How long an opened window waits for you to start speaking.
 pub const OPEN_FOR: Duration = Duration::from_secs(8);
 
-/// How long after MAVIS last spoke, or was last spoken to, a reply without
-/// its name still counts as said to it.
-pub const CONVERSATION_FOR: Duration = Duration::from_secs(20);
-
-/// Said this soon after MAVIS finished speaking, it's an answer to MAVIS:
-/// the model isn't asked who it was said to.
+/// Said this soon after MAVIS finished speaking, or after it was last
+/// called by name, speech without its name is a reply to it. Later on,
+/// its name is needed: small models couldn't tell reliably who speech
+/// was meant for, so no model is asked.
 pub const REPLY_FOR: Duration = Duration::from_secs(8);
 
-/// Why speech without MAVIS's name counts as said to it, if it does:
-/// "reply" right after MAVIS spoke, "conversation" (for the model to
-/// confirm) while one is going on. Calls are ruled out before this.
+/// Whether speech without MAVIS's name counts as said to it: while its
+/// question waits for an answer, or just after it spoke or was called.
+/// Talking over MAVIS needs its name. Calls are ruled out before this.
 pub fn without_name(
     answering: bool,
     speaking_now: bool,
     since_spoke: Option<Duration>,
     since_named: Option<Duration>,
-) -> Option<&'static str> {
-    let within = |d: Option<Duration>, limit: Duration| d.is_some_and(|d| d < limit);
-    if !speaking_now && within(since_spoke, REPLY_FOR) {
-        Some("reply")
-    } else if answering || speaking_now || within(since_spoke, CONVERSATION_FOR) || within(since_named, CONVERSATION_FOR) {
-        Some("conversation")
-    } else {
-        None
-    }
+) -> bool {
+    let within = |d: Option<Duration>| d.is_some_and(|d| d < REPLY_FOR);
+    answering || (!speaking_now && (within(since_spoke) || within(since_named)))
 }
 
 /// The program recording from a microphone, if another one is: on a call,
@@ -246,23 +238,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn right_after_mavis_speaks_it_is_a_reply() {
+    fn right_after_mavis_speaks_or_is_called_it_is_a_reply() {
         let secs = |n| Some(Duration::from_secs(n));
-        assert_eq!(without_name(false, false, secs(4), None), Some("reply"));
-        assert_eq!(without_name(false, false, secs(12), None), Some("conversation"));
-        assert_eq!(without_name(false, false, None, secs(12)), Some("conversation"));
-        assert_eq!(without_name(false, false, secs(25), secs(25)), None);
+        assert!(without_name(false, false, secs(4), None));
+        assert!(without_name(false, false, None, secs(4)));
+        assert!(!without_name(false, false, secs(12), secs(12)), "later on, its name is needed");
+        assert!(!without_name(false, false, None, None));
     }
 
     #[test]
-    fn while_mavis_speaks_the_model_still_checks() {
-        // Someone else talking over MAVIS shouldn't cut it off unchecked.
-        assert_eq!(without_name(false, true, Some(Duration::from_secs(2)), None), Some("conversation"));
+    fn talking_over_mavis_needs_its_name() {
+        assert!(!without_name(false, true, Some(Duration::from_secs(2)), None));
     }
 
     #[test]
-    fn an_open_question_keeps_the_conversation() {
-        assert_eq!(without_name(true, false, None, None), Some("conversation"));
+    fn an_open_question_takes_an_answer_without_its_name() {
+        assert!(without_name(true, false, None, None));
+        assert!(without_name(true, true, None, None));
     }
 
     /// A call app recording the microphone counts; MAVIS itself, a paused
