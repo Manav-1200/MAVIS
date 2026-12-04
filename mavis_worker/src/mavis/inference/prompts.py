@@ -336,16 +336,85 @@ def calls_only(grammar: str) -> str:
     return grammar.replace("root ::= reply | call", "root ::= call", 1)
 
 
-# Asked first while MAVIS waits for an answer to its question: a yes needs
-# nothing more. In checks (Qwen3-4B, then the built-in 1.7B) it never took
-# anything else for a yes, but missed most "no"s and some yeses, which go
-# on to the usual flow.
+# Asked first while MAVIS waits for an answer to its question. "no" cancels;
+# "other" (a question, a new request, a complaint) can't confirm. Without
+# examples the 1.7B called "Sure." and "Nope." something else.
 AGREED_PROMPT = (
-    '[Not from the user. You asked: "{question}" They said: "{said}" Is that yes, no,'
-    " or something else (a question, a different request, unsure)? Answer in one word:"
-    " yes, no or other.]"
+    '[Not from the user. You asked them {question}. They said: "{said}" Is that yes, no,'
+    " or something else (a question, a different request, a complaint, unsure)? Answer in"
+    " one word: yes, no or other.]"
 )
 AGREED_GRAMMAR = 'root ::= "yes" | "no" | "other"\n'
+AGREED_EXAMPLES = [
+    ("whether you should close kitty, since it may lose anything unsaved", "Yeah, do it.", "yes"),
+    ("whether you should close kitty, since it may lose anything unsaved", "No thanks.", "no"),
+    ("whether you should log out, since it closes everything", "Which apps are open?", "other"),
+    ("whether you should close Files, since it may lose anything unsaved", "Okay.", "yes"),
+    (
+        "whether you should close Files, since it may lose anything unsaved",
+        "That's not what I said, I meant the music player.",
+        "other",
+    ),
+    ("whether you should log out, since it closes everything", "Leave it.", "no"),
+]
+
+
+def agreed_messages(question: str, said: str) -> list[dict[str, str]]:
+    """The yes check, after worked examples, as the last messages."""
+    turns: list[dict[str, str]] = []
+    for asked, reply, answer in AGREED_EXAMPLES:
+        turns.append({"role": "user", "content": AGREED_PROMPT.format(question=asked, said=reply)})
+        turns.append({"role": "assistant", "content": answer})
+    turns.append({"role": "user", "content": AGREED_PROMPT.format(question=question, said=said)})
+    return turns
+
+
+# The open question, as the core puts it in the facts.
+WAITING = re.compile(r"You just asked the user (.+?)\. Their answer decides it\.")
+
+
+def open_question(working_memory: list[dict[str, Any]] | None) -> str:
+    """What MAVIS asked and is waiting on: "whether you should close X, since…"."""
+    for item in working_memory or []:
+        if item.get("source") == "waiting":
+            found = WAITING.search(item.get("content", ""))
+            if found:
+                return found.group(1)
+    return ""
+
+
+def without_answers(grammar: str) -> str:
+    """A tool grammar that can't confirm or cancel: what was said wasn't a yes or no."""
+    head, sep, rest = grammar.partition("fn ::= ")
+    line, newline, tail = rest.partition("\n")
+    kept = [b for b in line.split(" | ") if not re.match(r'"(confirm|cancel)\\"', b)]
+    return head + sep + " | ".join(kept) + newline + tail
+
+
+# Asked when a question was answered with an action: "what's the active
+# window?" picked close_focused, "how many workspaces?" switched to one.
+WANTS_PROMPT = (
+    '[Not from the user. Their last message: "{said}" Do they want you to do something,'
+    " or to tell them something? Answer in one word: do or tell.]"
+)
+WANTS_GRAMMAR = 'root ::= "do" | "tell"\n'
+WANTS_EXAMPLES = [
+    ("Can you turn the volume down a bit?", "do"),
+    ("Is Bluetooth on?", "tell"),
+    ("Could you open the file manager?", "do"),
+    ("Which workspace am I on?", "tell"),
+]
+
+
+def wants_messages(said: str) -> list[dict[str, str]]:
+    """The do-or-tell check, after worked examples, as the last messages."""
+    turns: list[dict[str, str]] = []
+    for example, answer in WANTS_EXAMPLES:
+        turns.append({"role": "user", "content": WANTS_PROMPT.format(said=example)})
+        turns.append({"role": "assistant", "content": answer})
+    turns.append({"role": "user", "content": WANTS_PROMPT.format(said=said)})
+    return turns
+
 
 # While MAVIS waits for a yes or no, answering it is a function (confirm or
 # cancel), not words.
