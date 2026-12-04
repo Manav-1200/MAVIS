@@ -3059,4 +3059,31 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 
 ---
 
+## 78. The tenth run (2026-12-04): words meant for the model, read out
+
+**What happened:** about 4 minutes. The built-in model was quick (0.2–0.6 s to decide, under 0.9 s to reply), but around it:
+
+1. **MAVIS read out its own notes.** Outcomes reach the model as notes to put in its own words. The 1.7B copied them, so the user heard "Ask the user whether you should close … It hasn't run, so don't say it has." and "Nothing was done: the user is already on workspace 1."
+2. **The work model crawled.** With the 1.7B and the voice already on the 6 GB graphics card, the 4B failed to load whole and fell back to 20 layers on the card; one thought took 19 s for 193 tokens.
+3. **Questions became actions.** "What's the active window?" was answered with closing that window (MAVIS asked first). "How many workspaces do I have open?" switched to workspace 3: handed over as a function, the work model worked out the answer was 3, then had to pick a call.
+4. **A yes after the question had timed out did nothing,** without a word.
+
+**Decision:**
+- **Outcomes are set as a task with two worked examples** (`report_messages`): the note, then "speak to the user about it in one short sentence of your own, talking to them as 'you'". A reply that still holds words meant for the model ("the user", "don't say", "nothing was done") isn't said: the work model words it instead.
+- **One language model on the graphics card at a time.** When something is handed over, the built-in model is unloaded first. While the work model is loaded it answers everything, and once it's unloaded after 5 idle minutes the built-in model comes back.
+- **The work model always may reply** after thinking, never only call.
+- **A question the built-in model answers with an action is handed over** to be thought through, instead of acted on. A question is what Whisper wrote with a question mark.
+- **Yes or no with no question open** says the question had timed out.
+
+**Considered:**
+- **Rewriting every outcome as a sentence fit to say as it is:** they're also how the work model learns what happened, and it worded them well; the guard catches what the examples miss.
+- **Turning the voice volume of the microphone down** is the user's: the input was clipping (`wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 10%-`).
+
+**Evidence:**
+- **Measured,** from the run's log: the replies and timings above, and the work model's fallback to 20 layers.
+- **Proven:** 311 + 314 tests pass, including a yes with no question waiting. Clippy shows the same 25 warnings; ruff is clean.
+- **Reasoned, not run:** whether the examples stop the 1.7B copying. The model can't be loaded here; the guard is there for when they don't.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
