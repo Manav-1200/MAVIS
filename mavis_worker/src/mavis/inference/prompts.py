@@ -368,3 +368,44 @@ def decide_prompt(think: bool, answering: bool = False) -> tuple[str, str]:
 
 # A spoken reply only: telling a result, or answering from memory.
 REPLY_GRAMMAR = "root ::= [^<]+\n"
+
+# How MAVIS hands the model an outcome to tell (planner.rs report_with).
+REPORT_MARK = "[Not from the user. Tell them, in your own words: "
+
+# Words meant for the model, not for the user's ears.
+NOT_SPOKEN = re.compile(
+    r"\bthe user\b|\bfor them\b|\bdon't say\b|\bnothing was done\b|\bnot from the user\b",
+    re.IGNORECASE,
+)
+
+
+def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """An outcome to tell, set as a task with worked examples: the small
+    model otherwise read the outcome out word for word, instructions and all."""
+    last = messages[-1]["content"]
+    if not last.startswith(REPORT_MARK):
+        return messages
+    fact = last[len(REPORT_MARK) :].rstrip("]")
+
+    def task(what: str) -> dict[str, str]:
+        return {
+            "role": "user",
+            "content": f"[Not from the user. Your note: {what}\n"
+            'Now speak to the user about it in one short sentence of your own, talking to them as "you".]',
+        }
+
+    example = [
+        task("Nothing was done: the user's speaker is already at 40 percent."),
+        {"role": "assistant", "content": "Your volume's already at 40 percent."},
+        task(
+            "Ask the user whether you should close Firefox, since it may lose anything unsaved. "
+            "It hasn't run, so don't say it has."
+        ),
+        {"role": "assistant", "content": "Should I close Firefox? Anything unsaved might be lost."},
+    ]
+    return messages[:-1] + example + [task(fact)]
+
+
+def spoken(reply: str) -> bool:
+    """Whether a reply is fit to say out loud."""
+    return not NOT_SPOKEN.search(reply)
