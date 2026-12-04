@@ -361,10 +361,7 @@ async fn main() -> Result<()> {
     let router_handle = tokio::spawn(async move {
         let mut rx = bus_for_router.subscribe();
         while let Ok(event) = rx.recv().await {
-            // Heard without its name, it may have been said to someone
-            // else: playback stays paused until the model has judged it.
-            let unconfirmed = event.payload["addressed"] == "conversation";
-            if event.event_type == EventType::UserIntent && !unconfirmed {
+            if event.event_type == EventType::UserIntent {
                 if tts_active_for_router.load(Ordering::SeqCst) {
                     info!("IntentRouter: user spoke during TTS — interrupting");
                     let _ = bus_for_router.publish(Event {
@@ -570,8 +567,8 @@ async fn main() -> Result<()> {
                 let answering = awaiting_for_stt.lock().unwrap_or_else(|p| p.into_inner()).is_open();
                 // Who it was said to. Its name, or a push to talk, always
                 // counts. Without them: never during a call, and otherwise
-                // only while a conversation with MAVIS is going on.
-                // Timed from when MAVIS finished its last sentence.
+                // only as an answer to its question, or just after it spoke
+                // (timed from when it finished) or was called.
                 let since_spoke = executor::last_spoke(&spoken_for_stt).map(|at| at.elapsed());
                 let since_named = last_heard.map(|at| at.elapsed());
                 let addressed: Result<&str, String> = if active_listen {
@@ -580,10 +577,10 @@ async fn main() -> Result<()> {
                     Ok("named")
                 } else if let Some(app) = listen::other_app_recording().await {
                     Err(format!("{} is using the microphone", app))
-                } else if let Some(why) = listen::without_name(answering, paused_playback, since_spoke, since_named) {
-                    Ok(why)
+                } else if listen::without_name(answering, paused_playback, since_spoke, since_named) {
+                    Ok("reply")
                 } else {
-                    Err("no name, no conversation".to_string())
+                    Err("no name, and not a reply".to_string())
                 };
                 if matches!(addressed, Ok("asked" | "named")) {
                     last_heard = Some(std::time::Instant::now());
