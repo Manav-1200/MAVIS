@@ -163,7 +163,7 @@ Set `listen_mode` under `[voice]` in `config/config.toml`:
 
 - **Always** (the default) — MAVIS hears everything but answers only what's said to it:
   - **Its name counts anywhere:** "Mavis, what's the battery at?" or "…, Mavis?".
-  - **Replies without its name count for 8 seconds** after MAVIS finished speaking or was last called, and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS needs its name too.
+  - **Replies without its name count for 8 seconds** after MAVIS finished speaking or was last called, while it's still working on what you asked (up to 45 seconds), and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS needs its name too.
   - **During a call, only its name counts.** A call means another program is recording from your microphone (a browser call, Discord, a phone-link app), as PipeWire reports it.
   - **Speech not said to MAVIS is dropped:** not answered, not kept in the conversation, and not written to the log.
   - **Your hotkey (or a tap on the orb) switches listening off,** and on again. While it's off, MAVIS hears nothing at all and the orb sleeps. Use it for calls, meetings, or whenever you want quiet.
@@ -260,7 +260,7 @@ Every plan is scored for risk before anything runs:
 | Risk | What happens |
 |------|--------------|
 | 0–2 | Runs silently — speaking, notifications, volume, launching an app |
-| 3–7 | Asks first, saying what it would do, and waits up to 20 seconds for your answer, or a tap on the orb |
+| 3–7 | Asks first, saying what it would do, and waits up to 20 seconds for your answer, or a tap on the orb. An answer you gave in time still counts while MAVIS works it out; a late one is told the question timed out |
 | 8+ | Asked twice, the second time saying it can't be undone. Only a spoken answer counts; a tap is not enough |
 | Irreversible | Refused, whatever you say |
 
