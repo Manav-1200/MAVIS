@@ -17,9 +17,15 @@ pub const OPEN_FOR: Duration = Duration::from_secs(8);
 /// was meant for, so no model is asked.
 pub const REPLY_FOR: Duration = Duration::from_secs(8);
 
+/// Called by name and not answered yet: MAVIS is still on it, and what's
+/// said meanwhile is about it ("I asked you what the window was"), up to
+/// this long.
+pub const WORKING_FOR: Duration = Duration::from_secs(45);
+
 /// Whether speech without MAVIS's name counts as said to it: while its
-/// question waits for an answer, or just after it spoke or was called.
-/// Talking over MAVIS needs its name. Calls are ruled out before this.
+/// question waits for an answer, just after it spoke or was called, or
+/// while it hasn't answered since it was called. Talking over MAVIS needs
+/// its name. Calls are ruled out before this.
 pub fn without_name(
     answering: bool,
     speaking_now: bool,
@@ -27,7 +33,8 @@ pub fn without_name(
     since_named: Option<Duration>,
 ) -> bool {
     let within = |d: Option<Duration>| d.is_some_and(|d| d < REPLY_FOR);
-    answering || (!speaking_now && (within(since_spoke) || within(since_named)))
+    let working = since_named.is_some_and(|named| named < WORKING_FOR && since_spoke.is_none_or(|spoke| spoke > named));
+    answering || (!speaking_now && (within(since_spoke) || within(since_named) || working))
 }
 
 /// The program recording from a microphone, if another one is: on a call,
@@ -244,6 +251,15 @@ mod tests {
         assert!(without_name(false, false, None, secs(4)));
         assert!(!without_name(false, false, secs(12), secs(12)), "later on, its name is needed");
         assert!(!without_name(false, false, None, None));
+    }
+
+    #[test]
+    fn while_mavis_is_still_on_a_request_it_is_a_reply() {
+        let secs = |n| Some(Duration::from_secs(n));
+        assert!(without_name(false, false, secs(30), secs(15)), "called, not answered yet");
+        assert!(without_name(false, false, None, secs(15)));
+        assert!(!without_name(false, false, secs(10), secs(15)), "answered since: its name again");
+        assert!(!without_name(false, false, None, secs(50)), "not forever");
     }
 
     #[test]
