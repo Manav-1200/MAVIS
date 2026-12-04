@@ -20,6 +20,7 @@ from mavis.inference import (
     LlamaEngine,
     build_chat_messages,
     drop_name,
+    open_question,
     parse_action,
     report_messages,
     spoken,
@@ -90,7 +91,7 @@ def _builtin_engine(config, threads: int) -> LlamaEngine | None:
     return LlamaEngine(
         model_path=path,
         n_gpu_layers=config.get("builtin.n_gpu_layers", -1),
-        n_ctx=config.get("builtin.n_ctx", 4096),
+        n_ctx=config.get("builtin.n_ctx", 8192),
         think=config.get("model.think", True),
         threads=threads,
     )
@@ -266,13 +267,16 @@ class WorkerServer:
         # With actions, a reply or one tool call; without, a reply only. The
         # system prompt is the same either way, so the model's cache of it
         # (the tool list is most of it) carries from one call to the next.
-        answering = False
+        answering = ""
         if actions:
             targets = payload.get("targets") or []
             self.tools = (actions, payload.get("apps") or [])
             grammar = tool_grammar(actions, targets)
-            # A yes-or-no question is open while confirm is on offer.
-            answering = any(parse_action(a)[0] == "confirm" for a in actions)
+            # A yes-or-no question is open while confirm is on offer; an
+            # outcome to tell (a note, not the user) is never the answer.
+            note = str(messages[-1].get("content", "")).startswith("[Not from the user")
+            if not note and any(parse_action(a)[0] == "confirm" for a in actions):
+                answering = open_question(working_memory) or " "
         else:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
@@ -375,7 +379,9 @@ class WorkerServer:
         self.builtin.unload()
         self.work_last_used = time.time()
         with Usage("work model"):
-            return self.engine.work(messages, grammar, kind, max_tokens, temperature)
+            # Narrowed by the built-in model: not a yes or no can't confirm.
+            narrowed = result.get("grammar") or grammar
+            return self.engine.work(messages, narrowed, kind, max_tokens, temperature)
 
     async def _summarise(self, payload: dict) -> dict:
         """Fold new lines of the conversation into the running summary."""
@@ -411,7 +417,7 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
-                lambda: self.engine.generate(
+                lambda: self._everyday().generate(
                     prompt=prompt,
                     max_tokens=max_tokens,
                     temperature=temperature,
@@ -647,6 +653,8 @@ class WorkerServer:
         print("[worker] Shutting down...", flush=True)
         self.running = False
         self.engine.unload()
+        if self.builtin:
+            self.builtin.unload()
         self.stt_engine.unload()
         self.tts_engine.unload()
         self.llm_executor.shutdown(wait=False)
