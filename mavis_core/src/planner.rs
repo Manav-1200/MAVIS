@@ -1222,6 +1222,10 @@ impl Planner {
                 self.stop();
                 Ok(serde_json::Value::Null)
             }
+            // The question may have timed out while the answer was worked out.
+            "confirm" | "cancel" if !self.question_open() => {
+                Err("Nothing was done: there was no question waiting for an answer, it had timed out.".into())
+            }
             "confirm" | "cancel" => {
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
@@ -2654,6 +2658,14 @@ mod tests {
         );
         assert_eq!(earlier_in_conversation("aaa.", &[]).unwrap(), "Earlier in this conversation: aaa.");
         assert_eq!(earlier_in_conversation("", &[]), None);
+    }
+
+    #[tokio::test]
+    async fn a_yes_with_no_question_waiting_says_so() {
+        let (planner, _rx, dir) = planner_with_pending_change("late-yes");
+        let err = planner.action_plan("confirm", "yes go ahead").await.unwrap_err();
+        assert!(err.contains("no question waiting"), "{}", err);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
