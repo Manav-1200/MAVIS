@@ -37,6 +37,10 @@ struct Pending {
 /// something the user has moved on from is worse than making them repeat it.
 pub const CONFIRMATION_WINDOW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 
+/// How long an answer heard in time may take to be worked out. A "yes"
+/// said within the window once lapsed while the model was still on it.
+pub const ANSWER_GRACE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 60 });
+
 /// Whether a question is open, shared with the planner. The utterance
 /// that answers "Shall I?" belongs to the gate; without this the planner
 /// answered it too, as if "yes" were a question.
@@ -45,14 +49,49 @@ pub struct Awaiting {
     asked_at: Option<Instant>,
     /// The question as MAVIS asked it, for the model to see.
     question: Option<String>,
+    /// When something was said while it was open, until that's dealt with.
+    heard_at: Option<Instant>,
+    /// The last question that lapsed unanswered, and when.
+    lapsed: Option<(Instant, String)>,
 }
+
+/// How long a lapsed question is remembered, so a late "yes" is told it
+/// timed out instead of being taken for something else.
+pub const LAPSED_FOR: Duration = Duration::from_secs(120);
 
 pub type SharedAwaiting = Arc<std::sync::Mutex<Awaiting>>;
 
 impl Awaiting {
     /// A question is open and still answerable.
     pub fn is_open(&self) -> bool {
-        self.asked_at.is_some_and(|at| at.elapsed() <= CONFIRMATION_WINDOW)
+        self.deadline().is_some_and(|lapses| Instant::now() <= lapses)
+    }
+
+    /// When the question lapses: the window, or longer while an answer
+    /// heard in time is being worked out.
+    fn deadline(&self) -> Option<Instant> {
+        let asked = self.asked_at? + CONFIRMATION_WINDOW;
+        Some(self.heard_at.map_or(asked, |heard| asked.max(heard + ANSWER_GRACE)))
+    }
+
+    /// Something was said while the question is open: it may be the answer.
+    pub fn heard(&mut self) {
+        if self.is_open() {
+            self.heard_at = Some(Instant::now());
+        }
+    }
+
+    /// What was heard turned out not to be the answer.
+    pub fn settled(&mut self) {
+        self.heard_at = None;
+    }
+
+    /// A question that lapsed unanswered a moment ago, if none is open.
+    pub fn lapsed(&self) -> Option<String> {
+        match &self.lapsed {
+            Some((at, question)) if !self.is_open() && at.elapsed() < LAPSED_FOR => Some(question.clone()),
+            _ => None,
+        }
     }
 
     /// The open question, while it can still be answered.
@@ -78,7 +117,10 @@ impl PermissionGate {
         info!("PermissionGate: listening for plans");
         loop {
             // A held action lapses on time, not whenever the user next speaks.
-            let lapse = self.pending.as_ref().map(|p| p.asked_at + CONFIRMATION_WINDOW);
+            let lapse = match self.pending {
+                Some(_) => self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).deadline(),
+                None => None,
+            };
             let event = match lapse {
                 Some(deadline) => {
                     match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx.recv()).await {
@@ -196,10 +238,18 @@ impl PermissionGate {
 
     /// Nobody answered in time.
     async fn expire(&mut self) {
+        // An answer heard in time is still being worked out.
+        if self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open() {
+            return;
+        }
         if let Some(pending) = self.pending.take() {
             info!("PermissionGate: confirmation window expired, discarding");
             self.record(&pending, "expired", "no answer in time").await;
+            let question = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).question.take();
             self.set_awaiting(None, None);
+            if let Some(question) = question {
+                self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).lapsed = Some((Instant::now(), question));
+            }
             self.show("answered");
         }
     }
@@ -208,12 +258,11 @@ impl PermissionGate {
     /// High-risk actions need two yeses, the second after being told it
     /// can't be undone.
     async fn answered(&mut self, approved: bool) {
-        let Some(mut pending) = self.pending.take() else { return };
-        if pending.asked_at.elapsed() > CONFIRMATION_WINDOW {
-            self.pending = Some(pending);
+        if !self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open() {
             self.expire().await;
             return;
         }
+        let Some(mut pending) = self.pending.take() else { return };
         if !approved {
             info!("PermissionGate: not confirmed, discarding held action");
             self.set_awaiting(None, None);
@@ -287,6 +336,8 @@ impl PermissionGate {
         let mut awaiting = self.awaiting.lock().unwrap_or_else(|p| p.into_inner());
         awaiting.asked_at = asked_at;
         awaiting.question = question.map(String::from);
+        awaiting.heard_at = None;
+        awaiting.lapsed = None;
     }
 
     /// Tell the orb a question is open ("asking") or closed ("answered").
@@ -543,7 +594,32 @@ mod tests {
         assert_eq!(shown, ["asking", "answered"]);
         assert_eq!(outcomes(&audit).await, ["held_for_confirmation", "expired"]);
         assert!(awaiting.lock().unwrap().question().is_none(), "no question left open");
+        assert!(awaiting.lock().unwrap().lapsed().unwrap().contains("run rm notes.txt"), "remembered as lapsed");
         running.abort();
+    }
+
+    /// A yes heard in time still counts after the window, while it's
+    /// worked out; once settled as something else, the question lapses.
+    #[tokio::test]
+    async fn an_answer_heard_in_time_is_still_taken() {
+        let mut r = rig("heard");
+        r.gate.review(plan_ready("rm notes.txt")).await;
+        published(&mut r.rx);
+        tokio::time::sleep(CONFIRMATION_WINDOW - Duration::from_millis(500)).await;
+        r.awaiting.lock().unwrap().heard();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert!(r.awaiting.lock().unwrap().is_open(), "past the window, still being answered");
+        r.gate.answered(true).await;
+        assert_eq!(published(&mut r.rx).1, ["rm notes.txt"]);
+
+        r.gate.review(plan_ready("rm other.txt")).await;
+        published(&mut r.rx);
+        r.awaiting.lock().unwrap().heard();
+        tokio::time::sleep(CONFIRMATION_WINDOW + Duration::from_millis(300)).await;
+        r.awaiting.lock().unwrap().settled();
+        assert!(!r.awaiting.lock().unwrap().is_open(), "settled: the window alone counts");
+        r.gate.answered(true).await;
+        assert!(published(&mut r.rx).1.is_empty(), "lapsed");
     }
 
     /// The whole path on one bus: ask, wait, run on a yes, undo.
