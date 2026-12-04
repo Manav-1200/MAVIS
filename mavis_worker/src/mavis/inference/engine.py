@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from .prompts import (
-    ADDRESSED_GRAMMAR,
-    ADDRESSED_PROMPT,
     AGREED_GRAMMAR,
     AGREED_PROMPT,
     REPLY_GRAMMAR,
@@ -156,18 +154,18 @@ class LlamaEngine:
         }
         if self._threads:
             settings["n_threads"] = settings["n_threads_batch"] = self._threads
-        try:
-            self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
-        except ValueError:
-            if self._n_gpu_layers < 0 or self._n_gpu_layers > FALLBACK_GPU_LAYERS:
-                # Didn't fit on the graphics card whole: keep part on the processor.
-                print(
-                    f"[engine] Loading failed; retrying with {FALLBACK_GPU_LAYERS} layers on the GPU"
-                )
-                self._n_gpu_layers = FALLBACK_GPU_LAYERS
-                self._llm = Llama(n_gpu_layers=self._n_gpu_layers, **settings)
-            else:
-                raise
+        # Whole on the graphics card if it fits; if not (the built-in model
+        # and the voice may be there too), part of it, then none.
+        wanted = self._n_gpu_layers
+        ladder = [wanted] + [n for n in (FALLBACK_GPU_LAYERS, 0) if wanted < 0 or n < wanted]
+        for i, layers in enumerate(ladder):
+            try:
+                self._llm = Llama(n_gpu_layers=layers, **settings)
+                break
+            except ValueError:
+                if i + 1 == len(ladder):
+                    raise
+                print(f"[engine] Loading failed; retrying with {ladder[i + 1]} layers on the GPU")
         print("[engine] Model loaded.")
 
     def unload(self):
@@ -523,22 +521,6 @@ class LlamaEngine:
             thought += WRAP_UP
         return before + thought + "\n" + THINK_CLOSE, thought
 
-    def _said_to_me(self, messages: list[dict[str, str]]) -> bool:
-        """Whether the last message was said to MAVIS, not to someone else."""
-        question = ADDRESSED_PROMPT.format(said=messages[-1]["content"].strip())
-        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
-        started = time.perf_counter()
-        out = self._llm(
-            prompt=prompt,
-            max_tokens=4,
-            temperature=0.0,
-            stop=self._get_stop_tokens(),
-            grammar=self._grammar(ADDRESSED_GRAMMAR),
-        )
-        heard = out["choices"][0]["text"].strip()
-        print(f"[engine] Said to: {heard} in {time.perf_counter() - started:.2f}s", flush=True)
-        return heard != "someone"
-
     def _agreed(self, messages: list[dict[str, str]]) -> bool:
         """Whether the last message says yes to the question MAVIS just asked."""
         asked = next(
@@ -588,7 +570,7 @@ class LlamaEngine:
         raw: bool = False,
         decide: bool = False,
         answering: bool = False,
-        check_addressed: bool = False,
+        hand_over: bool = False,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
@@ -596,8 +578,9 @@ class LlamaEngine:
         than speech. With `decide` (functions on offer), a model that
         decides first replies in words straight away, or thinks it through
         and then replies or calls. `answering`: a yes-or-no question is open.
-        With `check_addressed`, something said to someone else comes back as
-        {"ignored": True}."""
+        With `hand_over` (this is the built-in model), what needs thinking,
+        a command or a look-up comes back as {"hand_over": "think" or
+        "function"} for the work model, instead of being thought through."""
         self.load_model()
         started = time.perf_counter()
         deciding = decide and self.decides
@@ -608,13 +591,13 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
-            if check_addressed and not self._said_to_me(messages):
-                return {"ignored": True}
             if answering and deciding and self._agreed(messages):
                 return self._confirmed(started)
             decision = self._decide(messages, answering) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
+            elif decision == "think" and hand_over:
+                return {"hand_over": "think"}
             elif decision == "think" and self._think:
                 # Sums and plans: thought through, then a reply or a call.
                 manual_prompt, _ = self._think_through(manual_prompt, self.think_budget["think"])
@@ -635,6 +618,8 @@ class LlamaEngine:
                     picked = re.search(r'"name": "(\w+)"', quick[0])
                     if picked and picked.group(1) not in THINK_FIRST:
                         return self._result(quick, started)
+                    if hand_over:
+                        return {"hand_over": "function"}
                     manual_prompt, _ = self._think_through(
                         manual_prompt, self.think_budget["function"]
                     )
@@ -658,6 +643,31 @@ class LlamaEngine:
             )
 
         return self._result((raw_text, finish_reason, tokens, ttft), started, raw)
+
+    def work(
+        self,
+        messages: list[dict[str, str]],
+        grammar: str,
+        kind: str,
+        max_tokens: int = 256,
+        temperature: float = 0.3,
+    ) -> dict[str, Any]:
+        """A job the built-in model handed over: thought through, then a call
+        ("function": a command or a look-up) or a reply or a call ("think")."""
+        self.load_model()
+        started = time.perf_counter()
+        messages = self._fit(messages, max_tokens + THINK_TOKENS)
+        prompt = self._format_chat_prompt(messages)
+        if prompt is None:
+            return self.chat(messages, max_tokens, temperature, grammar)
+        if kind == "function":
+            grammar = calls_only(grammar)
+        if self._think:
+            prompt, _ = self._think_through(prompt, self.think_budget.get(kind, THINK_TOKENS))
+        completion = self._complete(
+            prompt, max_tokens, temperature, {"grammar": self._grammar(grammar)}, early=True
+        )
+        return self._result(completion, started)
 
     def _result(
         self, completion: tuple[str, str, int, float | None], started: float, raw: bool = False
