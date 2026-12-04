@@ -10,11 +10,14 @@ from typing import Any
 
 from .prompts import (
     AGREED_GRAMMAR,
-    AGREED_PROMPT,
     REPLY_GRAMMAR,
     THINK_FIRST,
+    WANTS_GRAMMAR,
+    agreed_messages,
     calls_only,
     decide_prompt,
+    wants_messages,
+    without_answers,
 )
 
 try:
@@ -521,28 +524,35 @@ class LlamaEngine:
             thought += WRAP_UP
         return before + thought + "\n" + THINK_CLOSE, thought
 
-    def _agreed(self, messages: list[dict[str, str]]) -> bool:
-        """Whether the last message says yes to the question MAVIS just asked."""
-        asked = next(
-            (m["content"] for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
-        )
-        if not asked.strip():
-            return False
-        question = AGREED_PROMPT.format(
-            question=asked.strip(), said=messages[-1]["content"].strip()
-        )
-        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
+    def _one_word(self, messages: list[dict[str, str]], grammar: str, label: str) -> str:
+        """A one-word answer to a check put as the last messages."""
+        prompt = self._format_chat_prompt(messages)
         started = time.perf_counter()
         out = self._llm(
             prompt=prompt,
             max_tokens=4,
             temperature=0.0,
             stop=self._get_stop_tokens(),
-            grammar=self._grammar(AGREED_GRAMMAR),
+            grammar=self._grammar(grammar),
         )
-        answer = out["choices"][0]["text"].strip()
-        print(f"[engine] Answer: {answer} in {time.perf_counter() - started:.2f}s", flush=True)
-        return answer == "yes"
+        word = out["choices"][0]["text"].strip()
+        print(f"[engine] {label}: {word} in {time.perf_counter() - started:.2f}s", flush=True)
+        return word
+
+    def _agreed(self, messages: list[dict[str, str]], question: str) -> str:
+        """yes, no or other: what the last message says to MAVIS's question."""
+        if not question.strip():
+            asked = next(
+                (m["content"] for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
+            )
+            question = f'"{asked.strip()}"' if asked.strip() else "a yes-or-no question"
+        check = agreed_messages(question.strip(), messages[-1]["content"].strip())
+        return self._one_word([*messages[:-1], *check], AGREED_GRAMMAR, "Answer")
+
+    def _wants(self, messages: list[dict[str, str]]) -> str:
+        """do or tell: whether a question asks for an action or an answer."""
+        check = wants_messages(messages[-1]["content"].strip())
+        return self._one_word([*messages[:-1], *check], WANTS_GRAMMAR, "Wants")
 
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
@@ -569,7 +579,7 @@ class LlamaEngine:
         grammar: str | None = None,
         raw: bool = False,
         decide: bool = False,
-        answering: bool = False,
+        answering: str = "",
         hand_over: bool = False,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
@@ -577,10 +587,12 @@ class LlamaEngine:
         the model wrote it). `raw` keeps the text whole, for notes rather
         than speech. With `decide` (functions on offer), a model that
         decides first replies in words straight away, or thinks it through
-        and then replies or calls. `answering`: a yes-or-no question is open.
+        and then replies or calls. `answering`: the yes-or-no question that is
+        open ("whether you should close X, since..."), if any.
         With `hand_over` (this is the built-in model), what needs thinking,
         a command or a look-up comes back as {"hand_over": "think" or
-        "function"} for the work model, instead of being thought through."""
+        "function", "grammar": what the answer may be} for the work model,
+        instead of being thought through."""
         self.load_model()
         started = time.perf_counter()
         deciding = decide and self.decides
@@ -591,13 +603,18 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
-            if answering and deciding and self._agreed(messages):
-                return self._confirmed(started)
-            decision = self._decide(messages, answering) if deciding else None
+            if answering and deciding and grammar:
+                answer = self._agreed(messages, answering)
+                if answer in ("yes", "no"):
+                    return self._answered(answer == "yes", started)
+                # Not a yes or no: it mustn't be taken for one.
+                grammar = without_answers(grammar)
+                answering = ""
+            decision = self._decide(messages, bool(answering)) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
             elif decision == "think" and hand_over:
-                return {"hand_over": "think"}
+                return {"hand_over": "think", "grammar": grammar}
             elif decision == "think" and self._think:
                 # Sums and plans: thought through, then a reply or a call.
                 manual_prompt, _ = self._think_through(manual_prompt, self.think_budget["think"])
@@ -606,27 +623,35 @@ class LlamaEngine:
                 # look-up is thought through first. With the system's state
                 # in the facts, checks found the quick picks as right as
                 # thought-through ones, in under a second instead of 2-5.
-                grammar = calls_only(grammar)
-                if self._think:
+                # After thinking, a reply is allowed again: a forced call
+                # once acted on an answer it had already worked out.
+                if not self._think:
+                    grammar = calls_only(grammar)
+                else:
                     quick = self._complete(
                         manual_prompt,
                         max_tokens,
                         temperature,
-                        {"grammar": self._grammar(grammar)},
+                        {"grammar": self._grammar(calls_only(grammar))},
                         early=False,
                     )
                     picked = re.search(r'"name": "(\w+)"', quick[0])
-                    # A question answered with an action is thought through
-                    # first: "what's the active window?" picked close_focused.
-                    question = messages[-1]["content"].rstrip().endswith("?")
-                    if (
-                        picked
-                        and picked.group(1) not in THINK_FIRST
-                        and not (hand_over and question)
-                    ):
-                        return self._result(quick, started)
+                    if picked and picked.group(1) not in THINK_FIRST:
+                        # A question answered with an action: asked whether
+                        # it wants one, or an answer from the facts.
+                        question = messages[-1]["content"].rstrip().endswith("?")
+                        if not question or self._wants(messages) == "do":
+                            return self._result(quick, started)
+                        reply = self._complete(
+                            manual_prompt,
+                            max_tokens,
+                            temperature,
+                            {"grammar": self._grammar(REPLY_GRAMMAR)},
+                            early=True,
+                        )
+                        return self._result(reply, started)
                     if hand_over:
-                        return {"hand_over": "think" if question else "function"}
+                        return {"hand_over": "function", "grammar": grammar}
                     manual_prompt, _ = self._think_through(
                         manual_prompt, self.think_budget["function"]
                     )
@@ -716,7 +741,8 @@ class LlamaEngine:
             "usage": {"completion_tokens": tokens, "elapsed_s": round(elapsed, 3)},
         }
 
-    def _confirmed(self, started: float) -> dict[str, Any]:
-        """Yes to MAVIS's question, as the confirm call the model would make."""
-        call = '<tool_call>\n{"name": "confirm", "arguments": {}}\n</tool_call>'
+    def _answered(self, yes: bool, started: float) -> dict[str, Any]:
+        """Yes or no to MAVIS's question, as the call the model would make."""
+        name = "confirm" if yes else "cancel"
+        call = f'<tool_call>\n{{"name": "{name}", "arguments": {{}}}}\n</tool_call>'
         return self._result((call, "stop", 0, None), started)
