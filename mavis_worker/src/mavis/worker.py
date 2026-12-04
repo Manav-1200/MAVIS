@@ -78,6 +78,22 @@ def _prefer_local_models(whisper_model: str) -> None:
         hub.HF_HUB_OFFLINE = True
 
 
+def _builtin_engine(config, threads: int) -> LlamaEngine | None:
+    """The built-in model ([builtin] in config.toml), or None when it isn't
+    set or its file is missing: then the work model does everything."""
+    path = config.get("builtin.path")
+    if not path or not Path(path).expanduser().exists():
+        print("[worker] No built-in model; the work model does everything.", flush=True)
+        return None
+    return LlamaEngine(
+        model_path=path,
+        n_gpu_layers=config.get("builtin.n_gpu_layers", -1),
+        n_ctx=config.get("builtin.n_ctx", 4096),
+        think=config.get("model.think", True),
+        threads=threads,
+    )
+
+
 class WorkerServer:
     def __init__(self, socket_path: str = "/tmp/mavis_worker.sock"):
         self.socket_path = socket_path
@@ -85,6 +101,9 @@ class WorkerServer:
         # Everyday work uses a share of the processor, not all of it.
         share = threads(self.config.get("worker.cpu_share", DEFAULT_SHARE))
         print(f"[worker] Using up to {share} processor threads for everyday work", flush=True)
+        # Two models: the built-in one for everyday things, always loaded;
+        # the work model for what it hands over, loaded only then.
+        self.builtin = _builtin_engine(self.config, share)
         self.engine = LlamaEngine(
             model_path=self.config.get("model.path"),
             n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
@@ -115,6 +134,9 @@ class WorkerServer:
         self.last_activity = time.time()
         # Reloading a model is a spike; keeping one loaded costs only memory.
         self.idle_timeout = self.config.get("worker", {}).get("idle_timeout", 1800)
+        # The work model is only for heavier jobs: unloaded sooner after one.
+        self.work_idle_timeout = self.config.get("worker.work_idle_timeout", 300)
+        self.work_last_used = 0.0
         # The user's name is said in the first reply of a run at most.
         self.replied_once = False
         # The prompt the last reply used, actions included: what warm-up primes.
@@ -263,20 +285,10 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
-                lambda: self.engine.chat(
-                    messages=chat_messages,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    grammar=grammar,
-                    decide=bool(actions),
-                    answering=answering,
-                    check_addressed=bool(payload.get("check_addressed")),
+                lambda: self._answer(
+                    chat_messages, grammar, actions, answering, max_tokens, temperature
                 ),
             )
-            if result.get("ignored"):
-                return _make_event({"type": "ignored", "intent_id": payload.get("intent_id")})
-            # Checked and found said to MAVIS: what it was saying can stop.
-            heard = bool(payload.get("check_addressed"))
             if result.get("action"):
                 return _make_event(
                     {
@@ -284,7 +296,6 @@ class WorkerServer:
                         "command": result["action"],
                         "call": result.get("call", ""),
                         "text": payload.get("text", ""),
-                        "heard": heard,
                     }
                 )
 
@@ -303,7 +314,6 @@ class WorkerServer:
                         "finish_reason": finish_reason,
                         "usage": usage,
                     },
-                    "heard": heard,
                 }
             )
         except (RuntimeError, OSError, ValueError) as e:
@@ -314,6 +324,26 @@ class WorkerServer:
                 }
             )
 
+    def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
+        """The built-in model answers; what it hands over goes to the work model."""
+        everyday = self.builtin or self.engine
+        result = everyday.chat(
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            grammar=grammar,
+            decide=bool(actions),
+            answering=answering,
+            hand_over=self.builtin is not None,
+        )
+        kind = result.get("hand_over")
+        if not kind:
+            return result
+        print(f"[worker] Handed to the work model ({kind})", flush=True)
+        self.work_last_used = time.time()
+        with Usage("work model"):
+            return self.engine.work(messages, grammar, kind, max_tokens, temperature)
+
     async def _summarise(self, payload: dict) -> dict:
         """Fold new lines of the conversation into the running summary."""
         messages = summary_messages(payload.get("summary", ""), payload.get("lines") or [])
@@ -321,7 +351,7 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
-                lambda: self.engine.chat(
+                lambda: (self.builtin or self.engine).chat(
                     messages=messages, max_tokens=200, temperature=0.2, raw=True
                 ),
             )
@@ -471,7 +501,7 @@ class WorkerServer:
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(
             self.llm_executor,
-            lambda: self.engine.warm_up(self.system_prompt),
+            lambda: (self.builtin or self.engine).warm_up(self.system_prompt),
         )
         print("[worker] LLM warm-up complete", flush=True)
         return _make_event(
@@ -483,6 +513,8 @@ class WorkerServer:
 
     async def _unload(self) -> dict:
         self.engine.unload()
+        if self.builtin:
+            self.builtin.unload()
         self.stt_engine.unload()
         self.tts_engine.unload()
         return _make_event(
@@ -508,12 +540,21 @@ class WorkerServer:
             if self.in_flight:
                 continue
             now = time.time()
+            # The work model goes soon after its job; with no built-in
+            # model, it's the everyday model and stays as long as the rest.
+            if (
+                self.builtin
+                and self.engine.is_loaded
+                and now - self.work_last_used > self.work_idle_timeout
+            ):
+                print("[worker] Work model unused; unloading it.", flush=True)
+                self.engine.unload()
+            everyday = self.builtin or self.engine
             # STT model stays permanently loaded (Phase 5 latency fix).
-            # Only LLM and TTS are eligible for idle unload.
             llm_idle = now - self.last_activity > self.idle_timeout
             tts_idle = now - self.tts_engine.last_activity > self.idle_timeout
 
-            any_loaded = self.engine.is_loaded or self.tts_engine.is_loaded
+            any_loaded = everyday.is_loaded or self.tts_engine.is_loaded
             all_idle = llm_idle and tts_idle
 
             if any_loaded and all_idle:
@@ -521,6 +562,7 @@ class WorkerServer:
                     "[worker] Idle timeout reached. Unloading models (STT stays resident).",
                     flush=True,
                 )
+                everyday.unload()
                 self.engine.unload()
                 # Intentionally do NOT unload STT
                 self.tts_engine.unload()
