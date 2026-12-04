@@ -92,7 +92,7 @@ Full roadmap in [`PHASES.md`](PHASES.md). **Why** each thing is built the way it
 | Runtime | Rust, tokio, serde, rusqlite |
 | UI | minifb |
 | System | DBus, inotify, global hotkeys |
-| AI | Python, llama-cpp-python, Qwen3-4B (Q4_K_M) |
+| AI | Python, llama-cpp-python, Qwen3-1.7B built in, Qwen3-4B for heavier work (Q4_K_M) |
 | STT | faster-whisper `small.en` (CPU int8) |
 | TTS | piper, kokoro |
 | Audio | cpal |
@@ -116,24 +116,28 @@ pip install -e .
 python -m mavis
 ```
 
-The language model is Qwen3-4B. Download it once (about 2.5 GB):
+MAVIS uses two language models, downloaded once:
+
+- **The built-in model, Qwen3-1.7B** (about 1.3 GB): everyday things such as actions, questions about the computer, chat, and the yes check. Always loaded; on the graphics card if there is one, otherwise the processor, so MAVIS runs on any computer.
+- **The work model, Qwen3-4B** (about 2.5 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, and unloaded 5 minutes after (`work_idle_timeout` under `[worker]`).
 
 ```bash
+curl -L -o ~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen_Qwen3-1.7B-Q4_K_M.gguf
 curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
 ```
 
-Without it, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
+Without the built-in model, the work model does everything. Without the work model, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
 
-**Deciding, then acting.** Before answering, the model decides in one word how to handle what you said:
-- **A reply:** small talk, and questions it can answer from what it knows or from the facts it's given, about a second. Those facts include the battery, volume, brightness, Wi-Fi and Bluetooth, read each time, so "what's the battery at?" needs no command.
-- **One of its actions** (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…): picked straight away and done in under a second of model time. A command or a look-up is thought through first.
-- **Thinking**, for a sum, a time or a plan: two to five seconds, then a reply or an action.
+**Deciding, then acting.** Before answering, the built-in model decides in one word how to handle what you said:
+- **A reply:** small talk, and questions it can answer from what it knows or from the facts it's given. Those facts include the battery, volume, brightness, Wi-Fi and Bluetooth, read each time, so "what's the battery at?" needs no command.
+- **One of its actions** (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…): picked straight away, about half a second on a graphics card and two seconds on the processor.
+- **Thinking**, a command or a look-up (a sum, a plan, disk space, a file): handed to the work model, which thinks it through, then replies or acts.
 
 More details:
 - Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
 - A plain yes to one of its questions is recognised first and goes straight ahead.
 - The thought is written to the log, never spoken, and isn't kept in the conversation.
-- `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[model]` set how much conversation the model sees and how much of it runs on the graphics card.
+- `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[builtin]` and `[model]` set how much conversation each model sees and how much of it runs on the graphics card.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
@@ -159,9 +163,7 @@ Set `listen_mode` under `[voice]` in `config/config.toml`:
 
 - **Always** (the default) — MAVIS hears everything but answers only what's said to it:
   - **Its name counts anywhere:** "Mavis, what's the battery at?" or "…, Mavis?".
-  - **Replies without its name count for 20 seconds** after MAVIS finished speaking or was last spoken to, so follow-ups like "and the brightness?" work:
-    - In the first 8 seconds after MAVIS finishes, they're taken as answers to it.
-    - After that, the model first checks, in one word, whether they were said to it or to someone else in the room, on a call, or to yourself.
+  - **Replies without its name count for 8 seconds** after MAVIS finished speaking or was last called, and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS needs its name too.
   - **During a call, only its name counts.** A call means another program is recording from your microphone (a browser call, Discord, a phone-link app), as PipeWire reports it.
   - **Speech not said to MAVIS is dropped:** not answered, not kept in the conversation, and not written to the log.
   - **Your hotkey (or a tap on the orb) switches listening off,** and on again. While it's off, MAVIS hears nothing at all and the orb sleeps. Use it for calls, meetings, or whenever you want quiet.
