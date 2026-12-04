@@ -3086,4 +3086,40 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 
 ---
 
+## 79. Audit after the tenth run
+
+**Request:** a full audit of everything so far, "I would rather see some results on test then be everything buggy like last test".
+
+**Found, from the tenth run's log and the code:**
+1. **The built-in model saw almost no conversation.** It was set to 4096 tokens, but the instructions and actions take about 3,500 and room is kept for the reply, so the oldest turns were cut, and with them MAVIS's own question. The checks behind §77 had run at 8192. With no question in view the yes check never ran, and "Mavis?" was handed over and taken as a yes.
+2. **Anything but a clear yes could still confirm.** The yes check only told yes from not-yes, and the model could then pick confirm anyway: the work model confirmed closing Brave on "I asked you to close time, see if Mavis", a complaint. Only the timeout saved it.
+3. **An answer said in time lapsed while it was worked out.** The 20 seconds ran from when the action was held, and the work model took 20 more on the answer.
+4. **A follow-up while MAVIS was thinking was dropped** as not said to it ("I asked you what the active window was"), 15 seconds after it was called by name, with no reply yet.
+5. **Questions answered with an action** would all have gone to the work model under §78's fix, polite requests ("Can you turn the volume down?") too.
+6. **A late yes** found no question open and nothing to tell it so; and after thinking, the model in its everyday role still had to make a call.
+7. Smaller: a tools report with a question open would have run the yes check on a note; the worker didn't unload the built-in model on shutdown; `generate` used the work model.
+
+**Decision:**
+- **The built-in model sees 8192 tokens,** as checked. Only one model is on the graphics card, so there's room.
+- **The yes check answers yes, no or other, after worked examples.** Yes confirms and no cancels straight away. Other takes confirm and cancel off what the model may pick, for the built-in model and for the work model it may hand over to. The open question comes from the facts, not from whatever MAVIS said last.
+- **What's said while a question is open keeps it open** for up to 60 seconds while it's worked out, then the usual window applies. A question that lapsed is in the facts for 2 minutes, so a late yes is told it timed out.
+- **Called by name and not answered yet,** speech without the name counts, for up to 45 seconds.
+- **A question answered with an action gets a one-word check,** do or tell, on the same model; "tell" is answered from the facts. Requests are acted on as before.
+- **After thinking, a reply is always allowed.**
+- Reports are never taken for an answer; the built-in model unloads on shutdown; `generate` uses the model in use.
+
+**Considered:**
+- **Taking confirm off whenever the yes check isn't sure, without examples:** the 1.7B called "Sure." and "Go for it." "other" in §77's check, so half the yeses would never confirm.
+- **Keeping questions with the work model (§78):** right, but a polite request would wait several seconds for a 4B load.
+- **Starting the 20 seconds when MAVIS finishes asking:** it needs the voice and the gate tied together; holding the question while an answer is worked out covers the case that failed.
+
+**Evidence:**
+- **Measured,** from the tenth run's log: two and four oldest turns cut on most requests; no yes check logged on two answers; the confirm picked for "Mavis?" and for the complaint; the window expiring 5 seconds before the answer came back; the follow-up dropped 15 seconds after "Mavis?".
+- **Proven:**
+  - 313 + 316 tests pass, including an answer heard in time, a lapsed question remembered, and follow-ups while MAVIS is on a request. Clippy shows the same 25 warnings; ruff is clean.
+  - A dry run of the engine with a scripted stand-in: yes confirms and no cancels with one check; a complaint can't confirm, and the grammar handed to the work model has no confirm; a question picked as an action is answered after "tell"; a polite request is acted on after "do"; a plain request takes no extra step; the work model may reply after thinking.
+- **Reasoned, not run:** how well the 1.7B does the two checks and the wording with examples. `check_eleven.py` measures that on the user's machine before the next run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
