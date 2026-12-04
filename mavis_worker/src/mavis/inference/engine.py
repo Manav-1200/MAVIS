@@ -616,10 +616,17 @@ class LlamaEngine:
                         early=False,
                     )
                     picked = re.search(r'"name": "(\w+)"', quick[0])
-                    if picked and picked.group(1) not in THINK_FIRST:
+                    # A question answered with an action is thought through
+                    # first: "what's the active window?" picked close_focused.
+                    question = messages[-1]["content"].rstrip().endswith("?")
+                    if (
+                        picked
+                        and picked.group(1) not in THINK_FIRST
+                        and not (hand_over and question)
+                    ):
                         return self._result(quick, started)
                     if hand_over:
-                        return {"hand_over": "function"}
+                        return {"hand_over": "think" if question else "function"}
                     manual_prompt, _ = self._think_through(
                         manual_prompt, self.think_budget["function"]
                     )
@@ -652,16 +659,15 @@ class LlamaEngine:
         max_tokens: int = 256,
         temperature: float = 0.3,
     ) -> dict[str, Any]:
-        """A job the built-in model handed over: thought through, then a call
-        ("function": a command or a look-up) or a reply or a call ("think")."""
+        """A job the built-in model handed over: thought through, then a reply
+        or a call. Never a call only: after "the answer is 3, no function is
+        needed", a forced call switched to workspace 3."""
         self.load_model()
         started = time.perf_counter()
         messages = self._fit(messages, max_tokens + THINK_TOKENS)
         prompt = self._format_chat_prompt(messages)
         if prompt is None:
             return self.chat(messages, max_tokens, temperature, grammar)
-        if kind == "function":
-            grammar = calls_only(grammar)
         if self._think:
             prompt, _ = self._think_through(prompt, self.think_budget.get(kind, THINK_TOKENS))
         completion = self._complete(
