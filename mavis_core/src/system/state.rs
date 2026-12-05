@@ -22,12 +22,15 @@ pub struct State {
     pub wifi: Option<(bool, bool)>,
     /// Powered, and the names of connected devices.
     pub bluetooth: Option<(bool, Vec<String>)>,
+    /// Names of paired devices, which can be connected by name.
+    pub paired: Vec<String>,
 }
 
 /// Everything at once; each part is missing if it couldn't be read.
 pub async fn read() -> State {
-    let (volume, wifi, bluetooth) = tokio::join!(volume(), wifi(), bluetooth());
-    State { battery: battery(), volume, brightness: brightness(), wifi, bluetooth }
+    let (volume, wifi, bluetooth, paired) = tokio::join!(volume(), wifi(), bluetooth(), paired_devices());
+    let paired = paired.into_iter().map(|(_, name)| name).collect();
+    State { battery: battery(), volume, brightness: brightness(), wifi, bluetooth, paired }
 }
 
 /// One fact line for the model, or None when nothing could be read.
@@ -53,7 +56,8 @@ pub fn describe(state: &State) -> Option<String> {
             (true, true) => ", nothing connected".to_string(),
             (true, false) => format!(", connected to {}", devices.join(", ")),
         };
-        parts.push(format!("Bluetooth: {}{}.", on(*powered), link));
+        let paired = if state.paired.is_empty() { String::new() } else { format!("; paired with {}", state.paired.join(", ")) };
+        parts.push(format!("Bluetooth: {}{}{}.", on(*powered), link, paired));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -140,6 +144,40 @@ async fn bluetooth() -> Option<(bool, Vec<String>)> {
     Some((powered, devices))
 }
 
+/// Paired devices: (address, name). Older bluetoothctl has paired-devices.
+pub async fn paired_devices() -> Vec<(String, String)> {
+    let out = match output("bluetoothctl", &["devices", "Paired"]).await {
+        Some(out) => out,
+        None => output("bluetoothctl", &["paired-devices"]).await.unwrap_or_default(),
+    };
+    parse_addressed(&out)
+}
+
+/// "Device AA:BB:CC:DD:EE:FF Headphones" -> ("AA:BB:CC:DD:EE:FF", "Headphones")
+fn parse_addressed(out: &str) -> Vec<(String, String)> {
+    out.lines()
+        .filter_map(|l| {
+            let (address, name) = l.strip_prefix("Device ")?.split_once(' ')?;
+            let name = name.trim();
+            (!name.is_empty()).then(|| (address.to_string(), name.to_string()))
+        })
+        .collect()
+}
+
+/// The paired device a spoken name means: the same name, or one name
+/// inside the other ("X2" for "Earbuds X2"), ignoring case and spaces.
+pub fn device_named<'a>(said: &str, devices: &'a [(String, String)]) -> Option<&'a (String, String)> {
+    let squash = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let said = squash(said);
+    if said.is_empty() {
+        return None;
+    }
+    devices
+        .iter()
+        .find(|(_, n)| squash(n) == said)
+        .or_else(|| devices.iter().find(|(_, n)| squash(n).contains(&said) || said.contains(&squash(n))))
+}
+
 /// "\tPowered: yes" -> true; None without a controller.
 fn parse_powered(out: &str) -> Option<bool> {
     out.lines().find_map(|l| l.trim().strip_prefix("Powered:")).map(|v| v.trim() == "yes")
@@ -164,7 +202,19 @@ mod tests {
             brightness: Some(70),
             wifi: Some((true, true)),
             bluetooth: Some((true, vec![])),
+            paired: vec![],
         }
+    }
+
+    #[test]
+    fn paired_devices_are_found_by_what_was_said() {
+        let devices = parse_addressed("Device AA:BB:CC:DD:EE:01 Earbuds X2\nDevice AA:BB:CC:DD:EE:02 Desk Keyboard\n");
+        assert_eq!(devices.len(), 2);
+        assert_eq!(device_named("X2", &devices).unwrap().0, "AA:BB:CC:DD:EE:01");
+        assert_eq!(device_named("desk keyboard", &devices).unwrap().1, "Desk Keyboard");
+        assert_eq!(device_named("the earbuds x2", &devices).unwrap().1, "Earbuds X2");
+        assert!(device_named("mouse", &devices).is_none());
+        assert!(device_named("", &devices).is_none());
     }
 
     #[test]
@@ -175,6 +225,8 @@ mod tests {
         );
         let off = State { wifi: Some((false, false)), bluetooth: Some((true, vec!["Headphones".into()])), ..Default::default() };
         assert_eq!(describe(&off).unwrap(), "Wi-Fi: off. Bluetooth: on, connected to Headphones.");
+        let paired = State { bluetooth: Some((false, vec![])), paired: vec!["Headphones".into()], ..Default::default() };
+        assert_eq!(describe(&paired).unwrap(), "Bluetooth: off; paired with Headphones.");
         assert_eq!(describe(&State::default()), None);
     }
 
