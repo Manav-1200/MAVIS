@@ -330,6 +330,10 @@ THINK_FIRST = {
     "user_name",
 }
 
+# Actions that are how a question gets answered, so a question picking one
+# isn't asked do-or-tell: its answer isn't in the facts yet.
+LOOKUPS = {"system_usage"}
+
 
 def calls_only(grammar: str) -> str:
     """A tool grammar that allows a call and nothing else."""
