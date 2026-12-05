@@ -648,7 +648,7 @@ const ACTIONS: &[Action] = &[
     act("bluetooth_off", "", "turn Bluetooth off", Some("bluetooth_off"), false),
     act("bluetooth_connect", "<device>", "connect a paired Bluetooth device by its name, turning Bluetooth on first", None, false),
     act("bluetooth_disconnect", "<device>", "disconnect a connected Bluetooth device", None, false),
-    act("system_usage", "", "look up right now how busy the processor, memory and graphics card are, which apps use them most, and how hot they are", None, false),
+    act("system_usage", "", "look up what the facts don't have: how busy the processor, memory and graphics card are right now, which apps use the most of them, and temperatures", None, false),
     act("wifi_on", "", "turn Wi-Fi on", Some("wifi_on"), false),
     act("wifi_off", "", "turn Wi-Fi off", Some("wifi_off"), false),
     act("lock", "", "lock the screen", Some("lock"), false),
@@ -1220,9 +1220,15 @@ impl Planner {
                     _ => Ok(serde_json::json!([{"type": "system", "op": name, "address": address, "device": device}])),
                 }
             }
+            // The question goes with the reading, so just it is answered
+            // rather than every number read out.
             "system_usage" => {
                 let usage = crate::system::usage::read().await;
-                Err(format!("Right now: {}", crate::system::usage::describe(&usage)))
+                Err(format!(
+                    "They asked \"{}\". Answer just that, in a sentence or two, from the facts and this reading of the computer right now: {}",
+                    said.trim(),
+                    crate::system::usage::describe(&usage)
+                ))
             }
             "close_focused" => close_plan(close_app(None, &windows, &self.apps, &self.spared)),
             "close_last_opened" => match self.last_opened.lock().ok().and_then(|n| n.clone()) {
@@ -3065,7 +3071,7 @@ mod tests {
     async fn usage_is_read_and_unknown_devices_are_named() {
         let (planner, _rx, dir) = planner_with_pending_change("usage");
         let usage = planner.action_plan("system_usage", "what's using my memory?").await;
-        assert!(format!("{:?}", usage).contains("Right now: "), "{:?}", usage);
+        assert!(format!("{:?}", usage).contains("They asked \\\"what's using my memory?\\\". Answer just that"), "{:?}", usage);
         let device = planner.action_plan("bluetooth_connect Gadget Nine", "connect to gadget nine").await;
         assert!(format!("{:?}", device).contains("no paired Bluetooth device is called"), "{:?}", device);
         let _ = std::fs::remove_dir_all(&dir);
