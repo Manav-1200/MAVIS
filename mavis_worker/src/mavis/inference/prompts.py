@@ -406,21 +406,27 @@ def without_confirm(grammar: str) -> str:
 
 # Asked when a question was answered with an action: "what's the active
 # window?" picked close_focused, "how many workspaces?" switched to one.
+# Asked of every action picked for what the user said: thanks or an
+# apology can otherwise end up as an action.
 WANTS_PROMPT = (
     '[Not from the user. Their last message: "{said}" Do they want you to do something,'
-    " or to tell them something? Answer in one word: do or tell.]"
+    " to tell them something, or are they just talking (thanks, a remark, an apology)?"
+    " Answer in one word: do, tell or chat.]"
 )
-WANTS_GRAMMAR = 'root ::= "do" | "tell"\n'
+WANTS_GRAMMAR = 'root ::= "do" | "tell" | "chat"\n'
 WANTS_EXAMPLES = [
     ("Can you turn the volume down a bit?", "do"),
     ("Is Bluetooth on?", "tell"),
-    ("Could you open the file manager?", "do"),
+    ("Thanks, that's all for now.", "chat"),
+    ("Mute it.", "do"),
     ("Which workspace am I on?", "tell"),
+    ("Oops, never mind.", "chat"),
+    ("I want the file manager open.", "do"),
 ]
 
 
 def wants_messages(said: str) -> list[dict[str, str]]:
-    """The do-or-tell check, after worked examples, as the last messages."""
+    """The do, tell or chat check, after worked examples, as the last messages."""
     turns: list[dict[str, str]] = []
     for example, answer in WANTS_EXAMPLES:
         turns.append({"role": "user", "content": WANTS_PROMPT.format(said=example)})
@@ -476,7 +482,10 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
             'Now speak to the user about it in one short sentence of your own, talking to them as "you".]',
         }
 
+    # Without a done example, it was worded from the user's side ("for me").
     example = [
+        task("You have just done this for them: open an installed app (Files)."),
+        {"role": "assistant", "content": "I've opened Files."},
         task("Nothing was done: the user's speaker is already at 40 percent."),
         {"role": "assistant", "content": "Your volume's already at 40 percent."},
         task(
