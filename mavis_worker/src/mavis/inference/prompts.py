@@ -336,9 +336,10 @@ def calls_only(grammar: str) -> str:
     return grammar.replace("root ::= reply | call", "root ::= call", 1)
 
 
-# Asked first while MAVIS waits for an answer to its question. "no" cancels;
-# "other" (a question, a new request, a complaint) can't confirm. Without
-# examples the 1.7B called "Sure." and "Nope." something else.
+# Asked first while MAVIS waits for an answer to its question, in two
+# wordings: yes/no/other caught every yes and never took a no for one;
+# agree/refuse/other caught the noes ("Nope.", "Not now.") but once took
+# "Leave it open." for agreeing. Yes needs both; either may say no.
 AGREED_PROMPT = (
     '[Not from the user. You asked them {question}. They said: "{said}" Is that yes, no,'
     " or something else (a question, a different request, a complaint, unsure)? Answer in"
@@ -359,13 +360,24 @@ AGREED_EXAMPLES = [
 ]
 
 
-def agreed_messages(question: str, said: str) -> list[dict[str, str]]:
-    """The yes check, after worked examples, as the last messages."""
+REFUSED_PROMPT = (
+    '[Not from the user. You asked them {question}. They said: "{said}" Do they agree,'
+    " refuse, or something else (a question, a different request, a complaint, unsure)?"
+    " Answer in one word: agree, refuse or other.]"
+)
+REFUSED_GRAMMAR = 'root ::= "agree" | "refuse" | "other"\n'
+REFUSED_WORDS = {"yes": "agree", "no": "refuse", "other": "other"}
+
+
+def agreed_messages(question: str, said: str, refused: bool = False) -> list[dict[str, str]]:
+    """The yes check (or with `refused`, the agree/refuse wording), after
+    worked examples, as the last messages."""
+    template = REFUSED_PROMPT if refused else AGREED_PROMPT
     turns: list[dict[str, str]] = []
     for asked, reply, answer in AGREED_EXAMPLES:
-        turns.append({"role": "user", "content": AGREED_PROMPT.format(question=asked, said=reply)})
-        turns.append({"role": "assistant", "content": answer})
-    turns.append({"role": "user", "content": AGREED_PROMPT.format(question=question, said=said)})
+        turns.append({"role": "user", "content": template.format(question=asked, said=reply)})
+        turns.append({"role": "assistant", "content": REFUSED_WORDS[answer] if refused else answer})
+    turns.append({"role": "user", "content": template.format(question=question, said=said)})
     return turns
 
 
@@ -383,11 +395,12 @@ def open_question(working_memory: list[dict[str, Any]] | None) -> str:
     return ""
 
 
-def without_answers(grammar: str) -> str:
-    """A tool grammar that can't confirm or cancel: what was said wasn't a yes or no."""
+def without_confirm(grammar: str) -> str:
+    """A tool grammar that can't confirm: what was said wasn't a yes.
+    Cancel stays; dropping something is always safe."""
     head, sep, rest = grammar.partition("fn ::= ")
     line, newline, tail = rest.partition("\n")
-    kept = [b for b in line.split(" | ") if not re.match(r'"(confirm|cancel)\\"', b)]
+    kept = [b for b in line.split(" | ") if not re.match(r'"confirm\\"', b)]
     return head + sep + " | ".join(kept) + newline + tail
 
 
