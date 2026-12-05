@@ -87,6 +87,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **MAVIS spoke from your side** ("You've opened it for me"). It now says "I've opened it."
+- **Thanks and apologies could trigger actions** (locking the screen on "thank you"). Every action is now checked: do, tell, or just talk.
+- **MAVIS promised instead of doing** ("I'll start the update"). Asked to do something, it now acts.
+- **"Stop" after talking over MAVIS** no longer tries to pause music.
+- **"Nothing to update" was reported as a failure.**
+- **Follow-ups without the name** now count for 15 seconds after MAVIS speaks, up from 8.
+- **"Close what you just opened"** works.
+- **"Yesterday" in system changes** now includes yesterday, and package names can be looked up.
 - **A no was taken for something else,** and the built-in model then picked closing a window. The yes check now asks in two wordings: a yes needs both, a no from either cancels. Anything else goes to the work model, which can cancel but not confirm.
 - **The built-in model forgot the conversation,** MAVIS's own question included: it now sees 8192 tokens instead of 4096.
 - **Something other than a yes could confirm,** "Mavis?" and a complaint among them. The yes check now tells yes, no and anything else apart, after worked examples; anything else can't confirm or cancel.
