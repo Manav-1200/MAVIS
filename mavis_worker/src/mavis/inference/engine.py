@@ -77,6 +77,22 @@ WRAP_UP = (
 QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
 
 
+def note(messages: list[dict[str, str]]) -> bool:
+    """Whether the last message is a note from MAVIS, not the user."""
+    return str(messages[-1].get("content", "")).startswith("[Not from the user")
+
+
+def after_thinking(grammar: str, messages: list[dict[str, str]]) -> str:
+    """What may follow thinking about something to do. Asked to do
+    something, a call: a reply could promise it and do nothing. Asked a
+    question, or told a result, a reply too: a forced call could act on an
+    answer already worked out."""
+    said = str(messages[-1].get("content", "")).rstrip()
+    if note(messages) or said.endswith("?"):
+        return grammar
+    return calls_only(grammar)
+
+
 class LlamaEngine:
     def __init__(
         self,
@@ -654,10 +670,9 @@ class LlamaEngine:
                     )
                     picked = re.search(r'"name": "(\w+)"', quick[0])
                     if picked and picked.group(1) not in THINK_FIRST:
-                        # A question answered with an action: asked whether
-                        # it wants one, or an answer from the facts.
-                        question = messages[-1]["content"].rstrip().endswith("?")
-                        if not question or self._wants(messages) == "do":
+                        # Asked whether it wants an action at all, or an
+                        # answer, or was just talk; a note is never asked.
+                        if note(messages) or self._wants(messages) == "do":
                             return self._result(quick, started)
                         reply = self._complete(
                             manual_prompt,
@@ -672,6 +687,7 @@ class LlamaEngine:
                     manual_prompt, _ = self._think_through(
                         manual_prompt, self.think_budget["function"]
                     )
+                    grammar = after_thinking(grammar, messages)
             extra = {"grammar": self._grammar(grammar)} if grammar else {}
             raw_text, finish_reason, tokens, ttft = self._complete(
                 manual_prompt, max_tokens, temperature, extra, early=not raw
@@ -702,8 +718,7 @@ class LlamaEngine:
         temperature: float = 0.3,
     ) -> dict[str, Any]:
         """A job the built-in model handed over: thought through, then a reply
-        or a call. Never a call only: after "the answer is 3, no function is
-        needed", a forced call switched to workspace 3."""
+        or a call (or, for something to do, a call)."""
         self.load_model()
         started = time.perf_counter()
         messages = self._fit(messages, max_tokens + THINK_TOKENS)
@@ -712,6 +727,8 @@ class LlamaEngine:
             return self.chat(messages, max_tokens, temperature, grammar)
         if self._think:
             prompt, _ = self._think_through(prompt, self.think_budget.get(kind, THINK_TOKENS))
+        if kind == "function":
+            grammar = after_thinking(grammar, messages)
         completion = self._complete(
             prompt, max_tokens, temperature, {"grammar": self._grammar(grammar)}, early=True
         )
