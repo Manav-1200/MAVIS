@@ -3222,7 +3222,8 @@ The work model, given the answers that are neither with confirm taken away, said
 **Evidence:**
 - **Measured:** `check_thirteen.py` as above, on the user's machine.
 - **Proven:** 325 + 328 tests pass. Clippy shows the same 25 warnings; ruff is clean.
-- **Reasoned, not run:** that the question-first wording answers just the question, and that the narrower description draws fewer questions. `check_fourteen.py` measures both.
+- **Measured, after** (`check_fourteen.py`): the narrower description changed nothing; the same four questions still picked the look-up. Worded from the question-first reading, RAM, CPU heat, GPU and battery questions were answered (Firefox 3.1 GB; 67°C; python3 2.2 GB; 64%), but "What's the active window?" got processor numbers: the window facts weren't in the note, and the small model answered from the note alone.
+- **So the note now carries the device and window facts as well** ("Battery…", "The focused window is…", the open windows), not just the reading. `check_fifteen.py` measures it, with workspaces and the internet added.
 
 ---
 
