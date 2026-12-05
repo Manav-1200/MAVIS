@@ -14,6 +14,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Connect or disconnect a paired Bluetooth device by name:** "connect my earbuds".
+- **System usage on request:** how busy the processor, memory and graphics cards are, which apps use the most, and how hot everything is.
 - **Two models:** a built-in Qwen3-1.7B for everyday things (actions, questions about the computer, chat, the yes check), always loaded and running on any computer; and the Qwen3-4B as the work model, loaded only for what the built-in model hands over (thinking, commands, look-ups) and unloaded 5 minutes after. Without the 1.7B file, the 4B does everything as before.
 - **"Open Brave" opens the app** when the model picks the website brave.com and an installed app has that name.
 - **Switching to the workspace you're on** says so instead of doing nothing.
@@ -87,6 +89,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **"Thank you" could go to the work model** and come back as an action. Talk is now answered straight away.
 - **MAVIS spoke from your side** ("You've opened it for me"). It now says "I've opened it."
 - **Thanks and apologies could trigger actions** (locking the screen on "thank you"). Every action is now checked: do, tell, or just talk.
 - **MAVIS promised instead of doing** ("I'll start the update"). Asked to do something, it now acts.
