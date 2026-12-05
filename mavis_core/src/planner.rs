@@ -422,6 +422,9 @@ const SUMMARISE_AT: usize = 8;
 /// Commands one request may run before MAVIS has to answer.
 const MAX_STEPS: usize = 3;
 
+/// How long after MAVIS was talked over a "stop" means that, not the music.
+const STOPPED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How much of a command's output the model is given.
 const COMMAND_OUTPUT_BYTES: usize = 1500;
 
@@ -661,8 +664,8 @@ const ACTIONS: &[Action] = &[
     act("stop", "", "stop talking, or pause what's playing if you're quiet", None, false),
     act("confirm", "", "yes to the question you just asked", None, false),
     act("cancel", "", "no to the question you just asked", None, false),
-    act("system_changes", "<number>", "look up what changed on the system (updates, installs, removals) over that many days, to answer a question about it", None, false),
-    act("update_details", "", "look up the details of the system update you last mentioned, or the latest one, to answer a question about it", None, false),
+    act("system_changes", "<number>", "look up what changed on the system (updates, installs, removals) over that many days counting today (1 is today only; yesterday needs 2), to answer a question about it", None, false),
+    act("update_details", "", "look up the details of the system update you last mentioned, or the latest one, with the names of the packages, to answer a question about it", None, false),
     act("user_history", "<number>", "look up what the user did over that many days, to answer a question about their past", None, false),
     act("remember", "<fact>", "keep a lasting fact the user told you about themselves", None, false),
     act("user_name", "<name>", "the user tells you their name or what to call them", None, false),
@@ -959,6 +962,8 @@ pub struct Planner {
     spared: std::collections::HashSet<u32>,
     /// The app MAVIS last opened, for "close what you just opened".
     last_opened: std::sync::Mutex<Option<String>>,
+    /// When MAVIS's speech was last cut off by the user talking over it.
+    interrupted_at: std::sync::Mutex<Option<std::time::Instant>>,
     /// What the user said last, for telling how its actions went.
     last_said: std::sync::Mutex<String>,
     /// Lines of conversation sent to be summarised, while that's under way.
@@ -994,6 +999,7 @@ impl Planner {
             media: Media::default(),
             spared: own_process_tree(),
             last_opened: std::sync::Mutex::new(None),
+            interrupted_at: std::sync::Mutex::new(None),
             last_said: std::sync::Mutex::new(String::new()),
             summarising: std::sync::Mutex::new(None),
             steps: std::sync::atomic::AtomicUsize::new(0),
@@ -1048,6 +1054,10 @@ impl Planner {
                 self.handle_worker_response(event).await?;
             }
             EventType::ActionComplete => self.action_done(&event).await,
+            // Talking over MAVIS already stopped it; "stop" then means that.
+            EventType::TtsInterrupt if event.source != "planner" && event.payload["pause"] != true => {
+                *self.interrupted_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+            }
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -1152,8 +1162,15 @@ impl Planner {
         if action.args.is_empty() != arg.is_empty() {
             return Err(format!("Nothing was done: \"{}\" isn't a form your actions take. Ask what they want.", line));
         }
-        // An app or site the user never mentioned is the model's invention.
-        if action.names_target && !grounded(arg, said, &self.apps) {
+        // An app or site the user never mentioned is the model's invention,
+        // unless it's the one MAVIS just opened ("close what you opened").
+        let just_opened = self
+            .last_opened
+            .lock()
+            .ok()
+            .and_then(|n| n.clone())
+            .is_some_and(|name| name.eq_ignore_ascii_case(arg));
+        if action.names_target && !just_opened && !grounded(arg, said, &self.apps) {
             info!("Planner: model chose \"{}\", naming something never said — ignored", line);
             return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", arg));
         }
@@ -1308,7 +1325,13 @@ impl Planner {
                 let command = p["description"].as_str().unwrap_or_default();
                 let printed = if ok { p["output"].as_str() } else { p["error"].as_str() }.unwrap_or_default();
                 let printed = crate::util::truncate_bytes(printed.trim(), COMMAND_OUTPUT_BYTES);
+                // grep and pacman -Qu end with 1 when there's nothing to list.
+                let found_nothing = !ok && printed.strip_prefix("exit ").is_some_and(|rest| rest.trim_end_matches(':').trim().parse::<u8>().is_ok());
                 let fact = match (ok, printed.is_empty()) {
+                    _ if found_nothing => format!(
+                        "The command `{}` printed nothing and ended with {}. For a search or a list, that means nothing matched.",
+                        command, printed.trim_end_matches(':')
+                    ),
                     (true, true) => format!("The command `{}` ran and printed nothing.", command),
                     (true, false) => format!("The command `{}` printed:\n{}", command, printed),
                     (false, _) => format!("The command `{}` failed: {}", command, printed),
@@ -1415,6 +1438,15 @@ impl Planner {
     /// Go quiet: drop MAVIS's speech, or with MAVIS silent, pause media.
     fn stop(&self) {
         let speaking = self.speaking.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
+        let cut_off = self
+            .interrupted_at
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|at| at.elapsed() < STOPPED_FOR);
+        if cut_off && !speaking {
+            info!("Planner: MAVIS was already cut off — nothing more to stop");
+            return;
+        }
         if !speaking {
             info!("Planner: nothing of MAVIS's to stop — pausing media");
             self.bus.publish(Event {
@@ -2961,6 +2993,59 @@ mod tests {
             let can_act = asked.payload["actions"].as_array().is_some_and(|a| !a.is_empty());
             assert_eq!(can_act, step < MAX_STEPS, "step {}", step);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A search or list that found nothing ends with 1 and prints nothing:
+    /// told as nothing matching, not as a failure.
+    #[tokio::test]
+    async fn exit_one_with_nothing_printed_is_nothing_found() {
+        let (planner, mut rx, dir) = planner_with_pending_change("found_nothing");
+        planner.handle_event(model_did("run_command alpha -Qu", "anything to update?")).await.unwrap();
+        drain(&mut rx);
+        planner
+            .handle_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "executor".into(),
+                event_type: EventType::ActionComplete,
+                payload: serde_json::json!({"action_type": "shell", "description": "alpha -Qu", "success": false, "error": "exit 1: "}),
+            })
+            .await
+            .unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        let fact = &told(&asked)[0];
+        assert!(fact.contains("nothing matched") && !fact.contains("failed"), "{}", fact);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Right after MAVIS was talked over, "stop" means that: nothing more
+    /// is stopped, and no music is paused.
+    #[tokio::test]
+    async fn stop_right_after_being_talked_over_does_nothing_more() {
+        let (planner, mut rx, dir) = planner_with_pending_change("cut_off");
+        let interrupt = Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "intent_router".into(),
+            event_type: EventType::TtsInterrupt,
+            payload: serde_json::json!({"reason": "user_spoke"}),
+        };
+        planner.handle_event(interrupt).await.unwrap();
+        planner.handle_event(model_did("stop", "MAVIS, stop.")).await.unwrap();
+        assert!(!drain(&mut rx).iter().any(|e| e.payload.to_string().contains("media_pause")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app MAVIS just opened can be closed without naming it again.
+    #[tokio::test]
+    async fn the_app_just_opened_needs_no_name() {
+        let (planner, _rx, dir) = planner_with_pending_change("just_opened");
+        *planner.last_opened.lock().unwrap() = Some("Webby".into());
+        let step = planner.action_plan("close Webby", "close whatever you just opened").await;
+        assert!(!format!("{:?}", step).contains("never named"), "{:?}", step);
+        let step = planner.action_plan("close Surfy", "close whatever you just opened").await;
+        assert!(format!("{:?}", step).contains("never named"), "{:?}", step);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
