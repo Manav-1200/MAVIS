@@ -3153,4 +3153,36 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 81. The eleventh run (2026-12-05)
+
+**What happened:** about 17 minutes, free-form. The yes check, the timeouts and one model on the graphics card held up: "Let's close it", "Yes, close it" and "Yeah, sure, run it" confirmed; "Closet Mavis" didn't close anything it wasn't asked to; the disk, the time, sums and jokes were answered. The first request went to the work model, which then stayed loaded for the whole session as it was in use. What went wrong:
+
+1. **Worded from the user's side:** "You've opened Timeshift for me", "You've locked the screen for me", "That kitty window is the one you run in".
+2. **Talk taken for actions:** "I think this should be it for today, thank you" and "Thank you, Mavis" locked the screen; "Oh, wait, sorry" turned Bluetooth on (it was already on).
+3. **Promises without doing:** "Update my system" got "I'll start the system update", "Try it again" got "Let me run the command", and nothing ran. Allowing a reply after thinking (§79) let the model say it would act instead of acting.
+4. **"Stop" after talking over MAVIS** paused nothing (no player was open) and said so, though the speech had already stopped.
+5. **Nothing found taken for a failure:** `pacman -Qu` ends with 1 when there's nothing to update; MAVIS said the command failed, three times.
+6. **Follow-ups dropped:** three, said 10 to 14 seconds after MAVIS finished, without its name.
+7. **"Close whatever window you just opened"** was refused as naming something never said.
+8. **"Packages updated yesterday"** looked up today only (`system_changes 1`), and the package names were never looked up.
+
+**Decision:**
+- **A worked example of a done action** ("I've opened Files.") in the outcome examples.
+- **Every action picked for what the user said gets the one-word check, now do, tell or chat** ("tell" and "chat" are answered in words). It was asked only of questions; thanks and apologies are statements.
+- **After thinking about something to do, a statement gets a call, a question or a result may get a reply.** That keeps §79's fix for "how many workspaces?" without promises in place of actions.
+- **"Stop" within 10 seconds of MAVIS being talked over** does nothing more.
+- **A command that prints nothing and ends with a small number** is told as nothing matching.
+- **Replies without the name count for 15 seconds** instead of 8.
+- **The app MAVIS just opened** counts as named.
+- **`system_changes` says 1 is today only and yesterday needs 2; `update_details` says it has the package names.**
+
+**Not yet:** connecting a Bluetooth device ("connect to U5"), looking up a release date online, counting pending updates. They're new abilities, on the list after this.
+
+**Evidence:**
+- **Measured,** from the run's log: the cases above, with their timings; 4–6 s for requests the work model thought through, 0.4–1.3 s for the rest.
+- **Proven:** 316 + 319 tests pass, including "stop" right after being talked over, an empty result with exit 1, and the app just opened. Clippy shows the same 25 warnings; ruff is clean. A dry run with a stand-in model: thanks picked as an action is answered after "chat"; a statement thought through ends in a call, on both models; questions keep the reply.
+- **Reasoned, not run:** how well the built-in model tells "do" from "chat" on statements, and the wording with the new example. `check_twelve.py` measures both on the user's machine.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
