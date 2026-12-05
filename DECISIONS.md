@@ -3185,4 +3185,27 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 82. Bluetooth devices, system usage, and thanks that went to the work model
+
+**Request:** after the eleventh run, the user wanted "connect to U5" to work, and MAVIS to say what's using the processor, memory and graphics card, and how hot things are, exactly.
+
+**`check_twelve.py`:** requests 21/22, outcomes 9/9, answers 19/19. The one miss: "Thank you, Mavis." went to the work model (the built-in model's quick pick was a look-up that gets thought through), and after thinking a statement now has to end in a call (§81), so it picked `remember`. MAVIS wouldn't have stored it ("User thanked Mavis" isn't what was said), but it's the wrong answer. "Update my system" picked `system_changes`, an action but the wrong one; updating comes with the installer.
+
+**Decision:**
+- **The do, tell or chat check runs before a job is handed over** or thought through too. "chat" is answered straight away; a question for a command still goes on.
+- **Look-ups skip the check:** a question whose answer is the action (`system_usage`) would otherwise be answered from facts that don't have it.
+- **`bluetooth_connect <device>` and `bluetooth_disconnect <device>`.** The name is matched against the paired devices (same name, or one inside the other, ignoring case and spaces), never guessed: an unknown name is told with the paired ones. Connecting turns Bluetooth on first and gives up after 20 seconds. bluetoothctl's own words are read, since some versions end with 0 after a failure. The facts list the paired devices.
+- **`system_usage`:** read when asked, in about half a second: processor busy over 0.5 s, load, memory and swap, the five apps using the most processor and the most memory (an app's processes added together, named by program or by script for interpreters), temperatures by kind (processor, built-in graphics, SSD, laptop body, Wi-Fi card, battery), NVIDIA cards through `nvidia-smi` with the apps using them, and AMD graphics from the driver's files. One fact, worded by the model for the question asked.
+
+**Considered:**
+- **Usage in every request's facts:** half a second added to every request, and a lot of numbers for questions that don't need them.
+- **Letting the model run `top`:** it ran `top -c`, which needs a terminal, and failed.
+
+**Evidence:**
+- **Measured:** `check_twelve.py` as above; `system_usage` read in 0.51 s on a test machine.
+- **Proven:** 325 + 328 tests pass, including the processor and process readings, app names, memory, `nvidia-smi` lines, the description, paired devices by spoken name, and both actions in the planner. Clippy shows the same 25 warnings; ruff is clean. A dry run with a stand-in model: thanks whose quick pick was a look-up is answered without handing over; a usage question goes to the look-up without the check.
+- **Reasoned, not run:** whether the built-in model picks `system_usage` and `bluetooth_connect` for these questions, and words the usage well. `check_thirteen.py` measures that. Connecting a real device needs the hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
