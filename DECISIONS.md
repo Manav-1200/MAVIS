@@ -3122,4 +3122,35 @@ The user asked for a thorough check of everything before the next run. Tests, cl
 
 ---
 
+## 80. The yes check, measured on the built-in model
+
+**What happened:** `check_eleven.py` on the user's machine scored 8/12 on answers, 10/12 on requests and 6/6 on outcomes. Every yes was caught. Every no ("No, leave it.", "Nope.", "Don't.") came back as something else, and the built-in model then picked closing a window. "I asked you to close the terminal, not the browser" picked closing Brave. The two misses on requests were in the check, not MAVIS: "Open Brave" picked the website, which MAVIS turns into the app (§74), and the check's window list left out the line counting workspaces.
+
+`check_yesno.py` tried four wordings on 19 answers:
+
+| Wording | Right | Wrong |
+|---|---|---|
+| yes / no / other | 13 | 6 noes as other |
+| the same, capitals allowed | 13 | the same |
+| agree / refuse / other | 17 | "Leave it open." as **agree**; one no as other |
+| two questions (yes? no?) | 12 | noes as other, "Leave it open." as yes |
+
+The work model, given the answers that are neither with confirm taken away, said it would leave Brave open for all seven noes (none ran), closed kitty for "close kitty instead" and for "the terminal, not the browser", explained the question for "What did you say?", held off for "I'm not sure", and picked closing Brave for "Mavis?", which asks the question again.
+
+**Decision:**
+- **Both wordings are asked.** Yes needs yes from the first and agree from the second; no from either cancels. Scored on the same 19, that's every yes, five of the seven noes, and nothing wrong taken for a yes.
+- **Anything else goes to the work model,** with confirm taken away and cancel kept. The built-in model picked closing something for the noes it missed.
+
+**Considered:**
+- **agree / refuse / other alone:** the best score, but it took "Leave it open." for a yes, and that would have closed Brave.
+- **Capitals:** changed nothing.
+
+**Evidence:**
+- **Measured:** the two checks above, on the user's RTX 4050: 0.06–0.15 s per one-word check on the built-in model; 4–9 s on the work model, loading included.
+- **Proven:** a dry run with a stand-in model: yes confirms after both checks, a refusal cancels, "agree" without "yes" goes to the work model, and what it gets can't confirm but can cancel.
+- **Measured, run as one** (`check_eleven.py` again): answers 19/19, requests 12/12, outcomes 6/6. Every yes confirmed after both checks (0.26 s); five noes cancelled straight away (0.1–0.3 s); the two others and every answer that was neither went to the work model (4–12 s, the model swap included), which closed nothing it wasn't asked to. "Wait, which window?" and "Mavis?" picked closing Brave, which asks the question again.
+- **Still slow, but right:** "What's the battery at?", "Is Bluetooth on?" and "How many workspaces?" went to the work model (4–7 s) instead of being answered from the facts. Answering every question from the facts on the built-in model would also answer "how much disk space is free?" from them, with made-up numbers, so it stays.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
