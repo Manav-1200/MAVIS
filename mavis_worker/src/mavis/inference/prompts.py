@@ -466,7 +466,7 @@ REPORT_MARK = "[Not from the user. Tell them, in your own words: "
 
 # Words meant for the model, not for the user's ears.
 NOT_SPOKEN = re.compile(
-    r"\bthe user\b|\bfor them\b|\bdon't say\b|\bnothing was done\b|\bnot from the user\b",
+    r"\bthe user\b|\bfor them\b|\bdon't say\b|\bnothing was done\b|\bnot from the user\b|\bthey asked\b",
     re.IGNORECASE,
 )
 
