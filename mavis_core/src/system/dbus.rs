@@ -83,6 +83,14 @@ pub async fn run_system_op(payload: &serde_json::Value) -> Result<String> {
         }
         "bluetooth_on" => first_of(&[&["bluetoothctl", "power", "on"], &["rfkill", "unblock", "bluetooth"]]).await,
         "bluetooth_off" => first_of(&[&["bluetoothctl", "power", "off"], &["rfkill", "block", "bluetooth"]]).await,
+        "bluetooth_connect" | "bluetooth_disconnect" => {
+            let address = payload.get("address").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("no device given"))?;
+            let connect = op == "bluetooth_connect";
+            if connect {
+                let _ = first_of(&[&["bluetoothctl", "power", "on"]]).await;
+            }
+            bluetooth_link(if connect { "connect" } else { "disconnect" }, address).await
+        }
         "wifi_on" => first_of(&[&["nmcli", "radio", "wifi", "on"], &["rfkill", "unblock", "wifi"]]).await,
         "wifi_off" => first_of(&[&["nmcli", "radio", "wifi", "off"], &["rfkill", "block", "wifi"]]).await,
         "lock" => first_of(&[&["loginctl", "lock-session"]]).await,
@@ -201,6 +209,29 @@ async fn first_of(commands: &[&[&str]]) -> Result<String> {
     }
     let names: Vec<&str> = commands.iter().map(|c| c[0]).collect();
     Err(anyhow::anyhow!("{} isn't installed", names.join(" or ")))
+}
+
+/// Connecting can take several seconds; a device that's off or out of
+/// range fails within this.
+const LINK_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// bluetoothctl connect/disconnect, which some versions end with 0 even
+/// when it failed, so its words are read too.
+async fn bluetooth_link(verb: &str, address: &str) -> Result<String> {
+    let mut command = Command::new("bluetoothctl");
+    command.args([verb, address]).kill_on_drop(true);
+    let out = match tokio::time::timeout(LINK_FOR, command.output()).await {
+        Err(_) => return Err(anyhow::anyhow!("the device didn't answer; it may be off or out of range")),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Err(anyhow::anyhow!("bluetoothctl isn't installed")),
+        Ok(Err(e)) => return Err(anyhow::anyhow!("bluetoothctl couldn't start: {}", e)),
+        Ok(Ok(out)) => out,
+    };
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    match said.lines().find(|l| l.contains("Failed") || l.contains("not available")) {
+        Some(reason) => Err(anyhow::anyhow!("{}", reason.trim())),
+        None if out.status.success() => Ok(format!("bluetoothctl {} {}", verb, address)),
+        None => Err(anyhow::anyhow!("bluetoothctl {} failed", verb)),
+    }
 }
 
 async fn send_notification(title: &str, body: &str) -> Result<String> {
