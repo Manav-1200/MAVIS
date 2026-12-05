@@ -3208,4 +3208,22 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 83. The usage look-up drew in questions the facts answer
+
+**What happened:** `check_thirteen.py` scored requests 24/28, outcomes 9/9. Every usage question reached `system_usage`, both device names reached `bluetooth_connect`, and thanks, "Oh, wait, sorry" and "Mavis?" got replies. But "What's the active window?", "How many workspaces?", "Am I connected to the internet?" and "What's the battery at?" also picked `system_usage`, and look-ups skip the do-or-tell check (§82), so nothing caught them. Worded from a reading, "What's eating up my RAM?" got the processor first and the wrong numbers, and "What's using my GPU?" never named the app: the whole reading was summarised instead of the question answered.
+
+**Decision:**
+- **The reading carries the question:** "They asked "…". Answer just that, in a sentence or two, from the facts and this reading." The facts go with it, so a question that reached the look-up by mistake is still answered, half a second later. A reply that says "they asked" isn't spoken.
+- **The action says it's for what the facts don't have.**
+
+**Considered:**
+- **Putting look-ups back under the do-or-tell check:** "tell" would answer a usage question from facts without the numbers, which is worse than a slower right answer.
+
+**Evidence:**
+- **Measured:** `check_thirteen.py` as above, on the user's machine.
+- **Proven:** 325 + 328 tests pass. Clippy shows the same 25 warnings; ruff is clean.
+- **Reasoned, not run:** that the question-first wording answers just the question, and that the narrower description draws fewer questions. `check_fourteen.py` measures both.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
