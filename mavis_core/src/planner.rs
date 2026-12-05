@@ -1221,12 +1221,22 @@ impl Planner {
                 }
             }
             // The question goes with the reading, so just it is answered
-            // rather than every number read out.
+            // rather than every number read out. The device and window facts
+            // go in too: a question they answer sometimes lands here.
             "system_usage" => {
-                let usage = crate::system::usage::read().await;
+                let (usage, memory) = tokio::join!(
+                    crate::system::usage::read(),
+                    self.build_working_memory(said, uuid::Uuid::new_v4(), None)
+                );
+                let known: Vec<&str> = memory
+                    .iter()
+                    .filter(|m| matches!(m["source"].as_str(), Some("system" | "active_window" | "open_windows")))
+                    .filter_map(|m| m["content"].as_str())
+                    .collect();
                 Err(format!(
-                    "They asked \"{}\". Answer just that, in a sentence or two, from the facts and this reading of the computer right now: {}",
+                    "They asked \"{}\". Answer just that, in a sentence or two, from this: {} {}",
                     said.trim(),
+                    known.join(" "),
                     crate::system::usage::describe(&usage)
                 ))
             }
@@ -3071,7 +3081,7 @@ mod tests {
     async fn usage_is_read_and_unknown_devices_are_named() {
         let (planner, _rx, dir) = planner_with_pending_change("usage");
         let usage = planner.action_plan("system_usage", "what's using my memory?").await;
-        assert!(format!("{:?}", usage).contains("They asked \\\"what's using my memory?\\\". Answer just that"), "{:?}", usage);
+        assert!(format!("{:?}", usage).contains("They asked \\\"what's using my memory?\\\". Answer just that, in a sentence or two, from this: "), "{:?}", usage);
         let device = planner.action_plan("bluetooth_connect Gadget Nine", "connect to gadget nine").await;
         assert!(format!("{:?}", device).contains("no paired Bluetooth device is called"), "{:?}", device);
         let _ = std::fs::remove_dir_all(&dir);
