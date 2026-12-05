@@ -932,7 +932,9 @@ Next, in order:
   - [x] Two models ([§77](DECISIONS.md#77-a-built-in-model-and-a-work-model)): a built-in Qwen3-1.7B for everyday things, the Qwen3-4B loaded only for what it hands over; no "said to me?" check.
   - [x] Tenth hardware run, about 4 minutes ([§78](DECISIONS.md#78-the-tenth-run-2026-12-04-words-meant-for-the-model-read-out)): MAVIS read out its own notes, the work model crawled beside the built-in one, questions became actions, a late yes did nothing; fixed.
   - [x] Audit after the tenth run ([§79](DECISIONS.md#79-audit-after-the-tenth-run)): the built-in model saw almost no conversation, anything but a clear yes could confirm, answers lapsed while worked out, follow-ups dropped while MAVIS thought; fixed.
-  - [ ] `check_eleven.py` on the user's machine, then the eleventh hardware run, the whole list.
+  - [x] `check_eleven.py` and `check_yesno.py` on the user's machine ([§80](DECISIONS.md#80-the-yes-check-measured-on-the-built-in-model)): every yes caught, the noes missed; two wordings together, and anything else to the work model.
+  - [x] `check_eleven.py` again: 19/19, 12/12, 6/6.
+  - [ ] Eleventh hardware run, the whole list.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
@@ -1229,4 +1231,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-04*
+*Last updated: 2026-12-05*
