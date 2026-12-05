@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 pub const OPEN_FOR: Duration = Duration::from_secs(8);
 
 /// Said this soon after MAVIS finished speaking, or after it was last
-/// called by name, speech without its name is a reply to it. Later on,
+/// called by name, speech without its name is a reply to it: long enough
+/// to think over a long reply before following up. Later on,
 /// its name is needed: small models couldn't tell reliably who speech
 /// was meant for, so no model is asked.
-pub const REPLY_FOR: Duration = Duration::from_secs(8);
+pub const REPLY_FOR: Duration = Duration::from_secs(15);
 
 /// Called by name and not answered yet: MAVIS is still on it, and what's
 /// said meanwhile is about it ("I asked you what the window was"), up to
@@ -247,18 +248,18 @@ mod tests {
     #[test]
     fn right_after_mavis_speaks_or_is_called_it_is_a_reply() {
         let secs = |n| Some(Duration::from_secs(n));
-        assert!(without_name(false, false, secs(4), None));
-        assert!(without_name(false, false, None, secs(4)));
-        assert!(!without_name(false, false, secs(12), secs(12)), "later on, its name is needed");
+        assert!(without_name(false, false, secs(12), None));
+        assert!(without_name(false, false, None, secs(12)));
+        assert!(!without_name(false, false, secs(20), secs(20)), "later on, its name is needed");
         assert!(!without_name(false, false, None, None));
     }
 
     #[test]
     fn while_mavis_is_still_on_a_request_it_is_a_reply() {
         let secs = |n| Some(Duration::from_secs(n));
-        assert!(without_name(false, false, secs(30), secs(15)), "called, not answered yet");
-        assert!(without_name(false, false, None, secs(15)));
-        assert!(!without_name(false, false, secs(10), secs(15)), "answered since: its name again");
+        assert!(without_name(false, false, secs(30), secs(20)), "called, not answered yet");
+        assert!(without_name(false, false, None, secs(20)));
+        assert!(!without_name(false, false, secs(18), secs(20)), "answered since: its name again");
         assert!(!without_name(false, false, None, secs(50)), "not forever");
     }
 
