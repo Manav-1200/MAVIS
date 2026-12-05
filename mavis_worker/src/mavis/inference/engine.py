@@ -10,6 +10,7 @@ from typing import Any
 
 from .prompts import (
     AGREED_GRAMMAR,
+    REFUSED_GRAMMAR,
     REPLY_GRAMMAR,
     THINK_FIRST,
     WANTS_GRAMMAR,
@@ -17,7 +18,7 @@ from .prompts import (
     calls_only,
     decide_prompt,
     wants_messages,
-    without_answers,
+    without_confirm,
 )
 
 try:
@@ -546,8 +547,20 @@ class LlamaEngine:
                 (m["content"] for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
             )
             question = f'"{asked.strip()}"' if asked.strip() else "a yes-or-no question"
-        check = agreed_messages(question.strip(), messages[-1]["content"].strip())
-        return self._one_word([*messages[:-1], *check], AGREED_GRAMMAR, "Answer")
+        said = messages[-1]["content"].strip()
+        answer = self._one_word(
+            [*messages[:-1], *agreed_messages(question.strip(), said)], AGREED_GRAMMAR, "Answer"
+        )
+        if answer == "no":
+            return "no"
+        other = self._one_word(
+            [*messages[:-1], *agreed_messages(question.strip(), said, refused=True)],
+            REFUSED_GRAMMAR,
+            "Agree or refuse",
+        )
+        if other == "refuse":
+            return "no"
+        return "yes" if answer == "yes" and other == "agree" else "other"
 
     def _wants(self, messages: list[dict[str, str]]) -> str:
         """do or tell: whether a question asks for an action or an answer."""
@@ -607,9 +620,13 @@ class LlamaEngine:
                 answer = self._agreed(messages, answering)
                 if answer in ("yes", "no"):
                     return self._answered(answer == "yes", started)
-                # Not a yes or no: it mustn't be taken for one.
-                grammar = without_answers(grammar)
+                # Not a yes or no: it mustn't be taken for a yes. The work
+                # model thinks it through; the built-in one picked closing
+                # something else for "No, leave it."
+                grammar = without_confirm(grammar)
                 answering = ""
+                if hand_over:
+                    return {"hand_over": "think", "grammar": grammar}
             decision = self._decide(messages, bool(answering)) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
