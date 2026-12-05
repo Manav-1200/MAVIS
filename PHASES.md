@@ -937,7 +937,8 @@ Next, in order:
   - [x] Eleventh hardware run, about 17 minutes ([§81](DECISIONS.md#81-the-eleventh-run-2026-12-05)): yes check, timeouts and one model held up; wording side, talk taken for actions, promises without doing, and five smaller ones fixed.
   - [x] `check_twelve.py`: 19/19, 21/22, 9/9 ([§82](DECISIONS.md#82-bluetooth-devices-system-usage-and-thanks-that-went-to-the-work-model)).
   - [x] Connecting and disconnecting paired Bluetooth devices; system usage (processor, memory, graphics, temperatures, the busiest apps).
-  - [ ] `check_thirteen.py`, then the twelfth hardware run.
+  - [x] `check_thirteen.py`: 24/28, 9/9 ([§83](DECISIONS.md#83-the-usage-look-up-drew-in-questions-the-facts-answer)); the reading now carries the question.
+  - [ ] `check_fourteen.py`, then the twelfth hardware run.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
