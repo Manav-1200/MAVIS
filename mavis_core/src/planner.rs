@@ -973,6 +973,49 @@ pub struct Planner {
     summarising: std::sync::Mutex<Option<usize>>,
     /// Commands run for the current request, so one question can't loop.
     steps: std::sync::atomic::AtomicUsize,
+    /// A quick word while a slow answer is worked out.
+    acknowledge: Acknowledge,
+}
+
+/// "On it." when an answer is taking a while, so a slow job doesn't feel
+/// dead: `[persona]` in config.toml, lines split by "|", and after how
+/// long. An empty list, or 0, turns it off.
+#[derive(Debug, Clone, Default)]
+struct Acknowledge {
+    lines: Vec<String>,
+    after: std::time::Duration,
+    /// The request being waited on, cleared when its answer comes.
+    waiting: Arc<std::sync::Mutex<Option<uuid::Uuid>>>,
+    /// The line said last, so it isn't said twice running.
+    last: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Acknowledge {
+    fn from_config(text: &str) -> Self {
+        let get = |key| crate::listen::read_setting(text, "persona", key);
+        let lines = get("acknowledgements")
+            .map(|v| v.split('|').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+            .unwrap_or_default();
+        let ms = get("acknowledge_after_ms").and_then(|v| v.parse().ok()).unwrap_or(0);
+        Self { lines, after: std::time::Duration::from_millis(ms), ..Default::default() }
+    }
+
+    fn on(&self) -> bool {
+        !self.lines.is_empty() && !self.after.is_zero()
+    }
+
+    /// A line other than the last one said.
+    fn pick(&self) -> String {
+        let n = self.lines.len();
+        let last = self.last.load(std::sync::atomic::Ordering::Relaxed);
+        let seed = chrono::Utc::now().timestamp_subsec_nanos() as usize;
+        let mut i = seed % n;
+        if n > 1 && i == last {
+            i = (i + 1) % n;
+        }
+        self.last.store(i, std::sync::atomic::Ordering::Relaxed);
+        self.lines[i].clone()
+    }
 }
 
 impl Planner {
@@ -1006,6 +1049,7 @@ impl Planner {
             last_said: std::sync::Mutex::new(String::new()),
             summarising: std::sync::Mutex::new(None),
             steps: std::sync::atomic::AtomicUsize::new(0),
+            acknowledge: crate::listen::config_text().map(|t| Acknowledge::from_config(&t)).unwrap_or_default(),
         }
     }
 
@@ -1054,6 +1098,7 @@ impl Planner {
             }
             EventType::WorkerResponse => {
                 info!("Planner: received WorkerResponse");
+                *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 self.handle_worker_response(event).await?;
             }
             EventType::ActionComplete => self.action_done(&event).await,
@@ -1128,7 +1173,37 @@ impl Planner {
                 "targets": targets,
             }),
         });
+        self.acknowledge_if_slow(event.id);
         Ok(())
+    }
+
+    /// Say a quick line if the answer to this request hasn't come by then.
+    /// It's an aside: not part of the conversation the model sees.
+    fn acknowledge_if_slow(&self, request: uuid::Uuid) {
+        if !self.acknowledge.on() {
+            return;
+        }
+        *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = Some(request);
+        let acknowledge = self.acknowledge.clone();
+        let speaking = self.speaking.clone();
+        let bus = Arc::clone(&self.bus);
+        tokio::spawn(async move {
+            tokio::time::sleep(acknowledge.after).await;
+            let still_waiting = *acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) == Some(request);
+            let talking = speaking.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
+            if !still_waiting || talking {
+                return;
+            }
+            let line = acknowledge.pick();
+            info!("Planner: taking a while — \"{}\"", line);
+            bus.publish(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "planner".to_string(),
+                event_type: EventType::PlanReady,
+                payload: serde_json::json!({ "plan": [{"type": "say", "text": line}], "aside": true }),
+            });
+        });
     }
 
     /// Carry out the action the model called (`line`; `call` is the call
@@ -1846,7 +1921,8 @@ impl Planner {
         // The conversation, oldest first: (who, as the model wrote it, as said).
         let mut turns: Vec<(&str, String, String)> = Vec::new();
         for event in snapshot.recent_events(snapshot.events.len()) {
-            if event.id == current_id {
+            // Asides ("On it.") aren't part of the conversation.
+            if event.id == current_id || event.payload["aside"] == true {
                 continue;
             }
             let turn = match event.event_type {
@@ -3084,6 +3160,50 @@ mod tests {
         assert!(format!("{:?}", usage).contains("They asked \\\"what's using my memory?\\\". Answer just that, in a sentence or two, from this: "), "{:?}", usage);
         let device = planner.action_plan("bluetooth_connect Gadget Nine", "connect to gadget nine").await;
         assert!(format!("{:?}", device).contains("no paired Bluetooth device is called"), "{:?}", device);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acknowledgements_come_from_config_and_vary() {
+        let text = "[persona]\nacknowledgements = \"On it. | One sec. |\"\nacknowledge_after_ms = \"1500\"\n";
+        let a = Acknowledge::from_config(text);
+        assert_eq!(a.lines, ["On it.", "One sec."]);
+        assert_eq!(a.after, std::time::Duration::from_millis(1500));
+        let first = a.pick();
+        assert_ne!(a.pick(), first, "not the same line twice running");
+        assert!(!Acknowledge::from_config("[persona]\nacknowledge_after_ms = \"0\"\n").on());
+    }
+
+    /// A slow answer gets a quick line, kept out of the conversation; an
+    /// answer in time gets none.
+    #[tokio::test]
+    async fn a_slow_answer_is_acknowledged_once() {
+        let (mut planner, mut rx, dir) = planner_with_pending_change("ack");
+        planner.acknowledge = Acknowledge {
+            lines: vec!["On it.".into()],
+            after: std::time::Duration::from_millis(50),
+            ..Default::default()
+        };
+        planner.handle_event(utterance("how much disk is free")).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let said: Vec<Event> = drain(&mut rx).into_iter().filter(|e| e.event_type == EventType::PlanReady).collect();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].payload["aside"], true);
+
+        planner.handle_event(utterance("what time is it")).await.unwrap();
+        planner
+            .handle_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "worker".into(),
+                event_type: EventType::WorkerResponse,
+                payload: serde_json::json!({"type": "response", "result": {"content": "Nine thirty."}}),
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
+        assert_eq!(asides, 0, "answered in time");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
