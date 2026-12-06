@@ -1,20 +1,26 @@
 // mavis_core/src/system/usage.rs
-// What's using the processor, memory, disks and graphics card right now,
-// and how hot they are: read from /proc, /sys and nvidia-smi when asked, so the
-// model words real numbers instead of running top.
+// What's using the processor, memory, disks and graphics card, and how hot
+// they are: read from /proc, /sys and nvidia-smi while the user speaks, so
+// every question is answered from the facts without waiting for a reading.
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use tokio::process::Command;
+use tokio::sync::watch;
 
-/// Processor time is measured over this long.
-const SAMPLE: Duration = Duration::from_millis(500);
+/// Processor time needs at least this long between two readings.
+const SAMPLE: Duration = Duration::from_millis(300);
+/// A reading this old is no longer "now".
+const FRESH_FOR: Duration = Duration::from_secs(30);
+/// How long a question waits for the reading taken as it was spoken.
+const WAIT_FOR: Duration = Duration::from_secs(3);
 /// nvidia-smi gets this long; a sleeping card can be slow to answer.
 const ASK_GPU_FOR: Duration = Duration::from_secs(2);
 /// How many of the busiest apps are named.
-const TOP: usize = 5;
+const TOP: usize = 3;
 /// x86_64 and arm64 Linux both use 4 KiB pages for statm.
 const PAGE: u64 = 4096;
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -52,12 +58,73 @@ pub struct Gpu {
     pub apps: Vec<(String, u64)>,
 }
 
-/// Everything at once; anything that can't be read is left out.
-pub async fn read() -> Usage {
-    let (sampled, nvidia, disks) = tokio::join!(tokio::task::spawn_blocking(sample), nvidia(), disks());
+/// Processor counters at one moment.
+type Ticks = (Option<(u64, u64)>, HashMap<u32, (String, u64)>);
+
+enum Reading {
+    None,
+    Taking,
+    Ready(Instant, Box<Usage>),
+}
+
+/// Counters from when the user started speaking.
+fn started() -> &'static Mutex<Option<(Instant, Ticks)>> {
+    static STARTED: OnceLock<Mutex<Option<(Instant, Ticks)>>> = OnceLock::new();
+    STARTED.get_or_init(|| Mutex::new(None))
+}
+
+fn reading() -> &'static watch::Sender<Reading> {
+    static READING: OnceLock<watch::Sender<Reading>> = OnceLock::new();
+    READING.get_or_init(|| watch::channel(Reading::None).0)
+}
+
+fn ticks() -> Ticks {
+    (read_file("/proc/stat").and_then(|s| cpu_ticks(&s)), process_ticks())
+}
+
+/// The user started speaking: the processor is measured from here.
+pub fn heard_start() {
+    let now = (Instant::now(), ticks());
+    *started().lock().unwrap_or_else(|p| p.into_inner()) = Some(now);
+}
+
+/// The user stopped speaking: measured up to here, before MAVIS's own
+/// work on what was said shows up in it. Read alongside transcription.
+pub fn heard_end() {
+    let start = started().lock().unwrap_or_else(|p| p.into_inner()).take();
+    let Some((_, first)) = start.filter(|(at, _)| at.elapsed() >= SAMPLE) else {
+        return;
+    };
+    reading().send_replace(Reading::Taking);
+    tokio::spawn(async move {
+        let (sampled, nvidia, disks) =
+            tokio::join!(tokio::task::spawn_blocking(move || measure(first, ticks())), nvidia(), disks());
+        let mut usage = sampled.unwrap_or_default();
+        usage.disks = disks;
+        usage.gpus.extend(nvidia);
+        usage.gpus.extend(amd_gpus());
+        reading().send_replace(Reading::Ready(Instant::now(), Box::new(usage)));
+    });
+}
+
+/// The reading taken while the question was spoken; else, for typed
+/// requests, what can be read at once: no processor percent or graphics
+/// card, which need time.
+pub async fn latest() -> Usage {
+    let mut rx = reading().subscribe();
+    let fresh = match tokio::time::timeout(WAIT_FOR, rx.wait_for(|r| !matches!(r, Reading::Taking))).await {
+        Ok(Ok(r)) => match &*r {
+            Reading::Ready(at, usage) if at.elapsed() < FRESH_FOR => Some(Usage::clone(usage)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(usage) = fresh {
+        return usage;
+    }
+    let (sampled, disks) = tokio::join!(tokio::task::spawn_blocking(|| measure((None, HashMap::new()), ticks())), disks());
     let mut usage = sampled.unwrap_or_default();
     usage.disks = disks;
-    usage.gpus.extend(nvidia);
     usage.gpus.extend(amd_gpus());
     usage
 }
@@ -132,12 +199,8 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// Two readings of /proc, SAMPLE apart, for processor time.
-fn sample() -> Usage {
-    let first = (read_file("/proc/stat").and_then(|s| cpu_ticks(&s)), process_ticks());
-    std::thread::sleep(SAMPLE);
-    let second = (read_file("/proc/stat").and_then(|s| cpu_ticks(&s)), process_ticks());
-
+/// Processor time between two readings, and the rest as it is now.
+fn measure(first: Ticks, second: Ticks) -> Usage {
     let mut usage = Usage::default();
     let threads = read_file("/proc/stat").map(|s| s.lines().filter(|l| l.starts_with("cpu") && !l.starts_with("cpu ")).count()).unwrap_or(1);
     let mut elapsed = 0;
@@ -477,6 +540,17 @@ mod tests {
         assert_eq!(disks, vec![("/".into(), 50_000_000_000, 250_000_000_000), ("/home".into(), 1_000_000_000, 2_000_000_000)]);
         let line = describe(&Usage { disks, ..Default::default() });
         assert!(line.contains("Disk space: / has 186.3 GB free of 232.8 GB; /home has 0.9 GB free of 1.9 GB."), "{}", line);
+    }
+
+    /// Measured between the start and end of speech, and read back at once.
+    #[tokio::test]
+    async fn the_reading_taken_while_speaking_is_the_one_used() {
+        heard_start();
+        tokio::time::sleep(SAMPLE + Duration::from_millis(50)).await;
+        heard_end();
+        let usage = latest().await;
+        assert!(usage.cpu.is_some(), "{:?}", usage);
+        assert!(usage.memory.is_some());
     }
 
     #[test]
