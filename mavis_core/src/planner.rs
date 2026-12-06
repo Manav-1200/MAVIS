@@ -1297,7 +1297,18 @@ impl Planner {
                 match (name, is_connected) {
                     ("bluetooth_connect", true) => Err(format!("Nothing was done: {} is already connected.", device)),
                     ("bluetooth_disconnect", false) => Err(format!("Nothing was done: {} isn't connected.", device)),
-                    _ => Ok(serde_json::json!([{"type": "system", "op": name, "address": address, "device": device}])),
+                    // Told by its real name, not the misheard one the model wrote.
+                    _ => {
+                        let did = match name {
+                            "bluetooth_connect" => format!("connected {}", device),
+                            "bluetooth_disconnect" => format!("disconnected {}", device),
+                            _ => format!("removed {} from the paired devices", device),
+                        };
+                        Ok(serde_json::json!([
+                            {"type": "system", "op": name, "address": address, "device": device},
+                            {"type": "note", "text": format!("You have just {} for them.", did)}
+                        ]))
+                    }
                 }
             }
             "close_focused" => close_plan(close_app(None, &windows, &self.apps, &self.spared)),
