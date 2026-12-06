@@ -20,6 +20,8 @@ pub struct State {
     pub brightness: Option<u8>,
     /// Radio on, and connected.
     pub wifi: Option<(bool, bool)>,
+    /// The Wi-Fi network connected to, by its connection's name.
+    pub wifi_name: Option<String>,
     /// Powered, and the names of connected devices.
     pub bluetooth: Option<(bool, Vec<String>)>,
     /// Names of paired devices, which can be connected by name.
@@ -28,9 +30,10 @@ pub struct State {
 
 /// Everything at once; each part is missing if it couldn't be read.
 pub async fn read() -> State {
-    let (volume, wifi, bluetooth, paired) = tokio::join!(volume(), wifi(), bluetooth(), paired_devices());
+    let (volume, wifi, wifi_name, bluetooth, paired) =
+        tokio::join!(volume(), wifi(), wifi_name(), bluetooth(), paired_devices());
     let paired = paired.into_iter().map(|(_, name)| name).collect();
-    State { battery: battery(), volume, brightness: brightness(), wifi, bluetooth, paired }
+    State { battery: battery(), volume, brightness: brightness(), wifi, wifi_name, bluetooth, paired }
 }
 
 /// One fact line for the model, or None when nothing could be read.
@@ -47,7 +50,12 @@ pub fn describe(state: &State) -> Option<String> {
         parts.push(format!("Screen brightness: {}%.", pct));
     }
     if let Some((radio, connected)) = state.wifi {
-        let link = if !radio { "" } else if connected { ", connected" } else { ", not connected" };
+        let link = match (radio, connected, &state.wifi_name) {
+            (false, _, _) => String::new(),
+            (true, true, Some(name)) => format!(", connected to the network \"{}\"", name),
+            (true, true, None) => ", connected".to_string(),
+            (true, false, _) => ", not connected".to_string(),
+        };
         parts.push(format!("Wi-Fi: {}{}.", on(radio), link));
     }
     if let Some((powered, devices)) = &state.bluetooth {
@@ -56,7 +64,10 @@ pub fn describe(state: &State) -> Option<String> {
             (true, true) => ", nothing connected".to_string(),
             (true, false) => format!(", connected to {}", devices.join(", ")),
         };
-        let paired = if state.paired.is_empty() { String::new() } else { format!("; paired with {}", state.paired.join(", ")) };
+        // Paired but not connected, said apart: the small model took the
+        // whole paired list for the connected one.
+        let others: Vec<&str> = state.paired.iter().filter(|p| !devices.contains(p)).map(String::as_str).collect();
+        let paired = if others.is_empty() { String::new() } else { format!("; also paired, not connected: {}", others.join(", ")) };
         parts.push(format!("Bluetooth: {}{}{}.", on(*powered), link, paired));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
@@ -133,6 +144,20 @@ fn parse_nmcli(out: &str) -> Option<(bool, bool)> {
     Some((radio == "enabled", state.starts_with("connected")))
 }
 
+/// The active Wi-Fi connection's name (usually the network's), without
+/// scanning: "dev wifi" can rescan and take seconds.
+async fn wifi_name() -> Option<String> {
+    parse_active_wifi(&output("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show", "--active"]).await?)
+}
+
+/// "Home\\:5G:802-11-wireless" -> "Home:5G"; nmcli escapes colons in names.
+fn parse_active_wifi(out: &str) -> Option<String> {
+    out.lines().find_map(|line| {
+        let (name, kind) = line.rsplit_once(':')?;
+        (kind == "802-11-wireless").then(|| name.replace("\\:", ":"))
+    })
+}
+
 async fn bluetooth() -> Option<(bool, Vec<String>)> {
     let show = output("bluetoothctl", &["show"]).await?;
     let powered = parse_powered(&show)?;
@@ -164,18 +189,68 @@ fn parse_addressed(out: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The paired device a spoken name means: the same name, or one name
-/// inside the other ("X2" for "Earbuds X2"), ignoring case and spaces.
+fn squash(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// How alike two strings are, 0 to 1, by edit distance.
+fn likeness(a: &str, b: &str) -> f32 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1).min(row[j] + 1).min(diagonal + usize::from(ca != cb));
+            diagonal = above;
+        }
+    }
+    1.0 - row[b.len()] as f32 / a.len().max(b.len()) as f32
+}
+
+/// A word close enough to be the same word misheard ("kickbird" for "kick").
+const MISHEARD: f32 = 0.7;
+
+/// A whole name close enough to be the device misheard ("Kidbird S Pro"
+/// for "Kick Buds S Pro"), when it is also clearly closer than the rest.
+const MISHEARD_NAME: f32 = 0.55;
+const CLEARLY_CLOSER: f32 = 0.15;
+
+/// The paired device a spoken name means: the same name, one name inside
+/// the other ("X2" for "Earbuds X2"), or else the one clearly closest to
+/// it, ignoring case and spaces.
 pub fn device_named<'a>(said: &str, devices: &'a [(String, String)]) -> Option<&'a (String, String)> {
-    let squash = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let said = squash(said);
     if said.is_empty() {
         return None;
     }
-    devices
-        .iter()
-        .find(|(_, n)| squash(n) == said)
-        .or_else(|| devices.iter().find(|(_, n)| squash(n).contains(&said) || said.contains(&squash(n))))
+    let exact = devices.iter().find(|(_, n)| squash(n) == said);
+    let inside = || devices.iter().find(|(_, n)| squash(n).contains(&said) || said.contains(&squash(n)));
+    exact.or_else(inside).or_else(|| {
+        let mut scored: Vec<(f32, &(String, String))> = devices.iter().map(|d| (likeness(&said, &squash(&d.1)), d)).collect();
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        match scored.as_slice() {
+            [(best, d), rest @ ..] if *best >= MISHEARD_NAME && rest.first().is_none_or(|r| r.0 <= *best - CLEARLY_CLOSER) => {
+                Some(*d)
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Whether what the user said names this device, a word of it at least
+/// ("connect my earbuds" for "Earbuds X2"), allowing for mishearing. The
+/// model sometimes picks a device nobody mentioned.
+pub fn names_device(said: &str, device: &str) -> bool {
+    let heard: Vec<String> = said.split_whitespace().map(squash).filter(|w| !w.is_empty()).collect();
+    let whole = squash(said);
+    device.split_whitespace().map(squash).filter(|w| w.len() >= 2).any(|part| {
+        whole.contains(&part) || heard.iter().any(|w| part.len() >= 4 && likeness(w, &part) >= MISHEARD)
+    })
 }
 
 /// "\tPowered: yes" -> true; None without a controller.
@@ -203,7 +278,29 @@ mod tests {
             wifi: Some((true, true)),
             bluetooth: Some((true, vec![])),
             paired: vec![],
+            wifi_name: None,
         }
+    }
+
+    #[test]
+    fn misheard_device_names_still_find_the_device() {
+        let devices = parse_addressed("Device AA:BB:CC:DD:EE:01 Kick Buds S Pro\nDevice AA:BB:CC:DD:EE:02 Airbeat 520\n");
+        assert_eq!(device_named("Kickbird S Pro", &devices).unwrap().1, "Kick Buds S Pro");
+        assert_eq!(device_named("Kidbird S Pro", &devices).unwrap().1, "Kick Buds S Pro");
+        assert!(device_named("toaster", &devices).is_none());
+        assert!(names_device("connect my airbeat", "Airbeat 520"));
+        assert!(names_device("connect the 520", "Airbeat 520"));
+        assert!(names_device("remove kickbird s pro", "Kick Buds S Pro"));
+        assert!(!names_device("can you connect to your pipe", "Airbeat 520"), "a device nobody named");
+    }
+
+    #[test]
+    fn the_wifi_network_is_named_without_a_scan() {
+        let out = "Wired connection 1:802-3-ethernet\nHome\\:5G:802-11-wireless\n";
+        assert_eq!(parse_active_wifi(out).as_deref(), Some("Home:5G"));
+        assert_eq!(parse_active_wifi("lo:loopback\n"), None);
+        let s = State { wifi: Some((true, true)), wifi_name: Some("Home".into()), ..Default::default() };
+        assert_eq!(describe(&s).unwrap(), "Wi-Fi: on, connected to the network \"Home\".");
     }
 
     #[test]
@@ -225,8 +322,8 @@ mod tests {
         );
         let off = State { wifi: Some((false, false)), bluetooth: Some((true, vec!["Headphones".into()])), ..Default::default() };
         assert_eq!(describe(&off).unwrap(), "Wi-Fi: off. Bluetooth: on, connected to Headphones.");
-        let paired = State { bluetooth: Some((false, vec![])), paired: vec!["Headphones".into()], ..Default::default() };
-        assert_eq!(describe(&paired).unwrap(), "Bluetooth: off; paired with Headphones.");
+        let paired = State { bluetooth: Some((true, vec!["Headphones".into()])), paired: vec!["Headphones".into(), "Keyboard".into()], ..Default::default() };
+        assert_eq!(describe(&paired).unwrap(), "Bluetooth: on, connected to Headphones; also paired, not connected: Keyboard.");
         assert_eq!(describe(&State::default()), None);
     }
 
