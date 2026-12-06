@@ -3336,4 +3336,43 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 88. The thirteenth run: carrying on talking, the work model, and promises
+
+**What happened:** the thirteenth hardware run, a free-form session of about 15 minutes. Wi-Fi was named right, "connect my Bluetooth device to U5" worked, the joke landed, and own-voice rejection held. Wrong:
+
+1. **Follow-ups were dropped as "not said to me" nine times.** Most came while MAVIS said "Give me a sec." or just after it answered: "Could you read that and summarize it for me?", "Did I last update my system?", "Open the file manager for me". Talking over MAVIS needed its name, and the "one sec" line counted as an answer, which also closed the window for a request still being worked on.
+2. **Halves of requests were answered on their own:** "Mavis, could you?" got an update summary while "open the file manager for me" was dropped; "I want to know when…" got "when exactly?".
+3. **Once the work model loaded, it answered everything,** as every use kept it loaded: "what's my battery at?" was thought through ("Hmm, let me think."), 3–10 s per answer, and came out as bare labels ("77%", "4%").
+4. **Promises with nothing behind them:** "Let me check the current song in Firefox.", "Let me check again.", "I'll check your Bluetooth devices…".
+5. **A file name heard a little off** ("Mavis Test Log" for mavis-test.log, "downwards" for Downloads) was tried once and reported missing; commands ran from the folder MAVIS was started in, not home.
+6. **"What were those packages?"** got the same summary again: the update's details never named more than two packages.
+7. **"What song is playing?"** couldn't be answered; a reply had markdown asterisks in it; a list of Wi-Fi networks came back as "several networks nearby".
+8. **The worker logged every transcript,** including speech the core then dropped as not said to MAVIS.
+
+**Decision:**
+- **Asides aren't answers:** "one sec" lines are marked as asides. Speech over one, or after one, is judged as if MAVIS hadn't spoken, so a request still being worked on keeps its window.
+- **Talking on over an answer counts** when the user was talking to MAVIS within the last 15 seconds; otherwise talking over it still needs its name.
+- **The rest of a request supersedes the first half:** speech that starts within 1.5 s of the last utterance is marked as continuing it, and the answer to the first half, still being worked out, is dropped; the next request has both halves in the conversation.
+- **Only handed-over jobs keep the work model loaded,** for 90 seconds (was 300, and any use extended it). Everyday requests go back to the built-in model soon after.
+- **Promises to look something up are dropped from what's spoken,** like closing offers, and rule 14 says never to promise a check that isn't a call. Markdown is stripped.
+- **A missing file says the name may be off** and to look for something like it in the home folder first; **commands run from the home folder** (and undo resolves paths from there).
+- **The details of an update name its packages,** up to 25.
+- **What's playing is a fact:** the track and artist from the media player, playing or paused.
+- **An outcome may take a few sentences** when the user asked for a number, a list or details.
+- **The worker logs no words** of what it transcribed, only how many; the core logs what was said to MAVIS.
+- **Five apps per usage list again** (three left out the one asked about).
+
+**Considered:**
+- **Answering any speech while MAVIS works:** within 45 s of its name, as before; nearby talk after a quick answer still needs the name.
+- **Unloading the work model right after each job:** reloading it for follow-ups costs seconds each; 90 s keeps a run of related questions on it.
+
+**Left:** "pause whatever's playing" was heard as "post whatever's playing" and opened a search; "how many packages can be updated" ran `pacman -Qu`, which doesn't sync first (update counting is planned).
+
+**Evidence:**
+- **Reasoned:** from the run's log, as above.
+- **Proven:** 337 + 340 tests pass, including talking on over an answer, asides not being answers, half a request not answered, an update's package names, and a track and artist from player metadata. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the fourteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
