@@ -648,7 +648,7 @@ const ACTIONS: &[Action] = &[
     act("bluetooth_off", "", "turn Bluetooth off", Some("bluetooth_off"), false),
     act("bluetooth_connect", "<device>", "connect a paired Bluetooth device by its name, turning Bluetooth on first", None, false),
     act("bluetooth_disconnect", "<device>", "disconnect a connected Bluetooth device", None, false),
-    act("system_usage", "", "look up what the facts don't have: how busy the processor, memory and graphics card are right now, which apps use the most of them, free disk space, and temperatures", None, false),
+    act("bluetooth_forget", "<device>", "remove a paired Bluetooth device, so it's no longer paired", None, false),
     act("wifi_on", "", "turn Wi-Fi on", Some("wifi_on"), false),
     act("wifi_off", "", "turn Wi-Fi off", Some("wifi_off"), false),
     act("lock", "", "lock the screen", Some("lock"), false),
@@ -1280,13 +1280,18 @@ impl Planner {
                 Ok(plan)
             }
             "close" => close_target(arg, &windows, &self.apps, &self.spared),
-            "bluetooth_connect" | "bluetooth_disconnect" => {
+            "bluetooth_connect" | "bluetooth_disconnect" | "bluetooth_forget" => {
                 let devices = crate::system::state::paired_devices().await;
+                let names: Vec<&str> = devices.iter().map(|(_, n)| n.as_str()).collect();
+                let known = if names.is_empty() { "none are paired".to_string() } else { format!("the paired ones are {}", names.join(", ")) };
                 let Some((address, device)) = crate::system::state::device_named(arg, &devices) else {
-                    let names: Vec<&str> = devices.iter().map(|(_, n)| n.as_str()).collect();
-                    let known = if names.is_empty() { "none are paired".to_string() } else { format!("the paired ones are {}", names.join(", ")) };
                     return Err(format!("Nothing was done: no paired Bluetooth device is called \"{}\"; {}.", arg, known));
                 };
+                // A device nobody mentioned is the model's guess.
+                if !crate::system::state::names_device(said, device) {
+                    info!("Planner: model chose \"{}\", a device never named — ignored", line);
+                    return Err(format!("Nothing was done: they never said which device. Ask which one they mean; {}.", known));
+                }
                 let connected = crate::system::state::read().await.bluetooth.map(|b| b.1).unwrap_or_default();
                 let is_connected = connected.iter().any(|c| c == device);
                 match (name, is_connected) {
@@ -1294,26 +1299,6 @@ impl Planner {
                     ("bluetooth_disconnect", false) => Err(format!("Nothing was done: {} isn't connected.", device)),
                     _ => Ok(serde_json::json!([{"type": "system", "op": name, "address": address, "device": device}])),
                 }
-            }
-            // The question goes with the reading, so just it is answered
-            // rather than every number read out. The device and window facts
-            // go in too: a question they answer sometimes lands here.
-            "system_usage" => {
-                let (usage, memory) = tokio::join!(
-                    crate::system::usage::read(),
-                    self.build_working_memory(said, uuid::Uuid::new_v4(), None)
-                );
-                let known: Vec<&str> = memory
-                    .iter()
-                    .filter(|m| matches!(m["source"].as_str(), Some("datetime" | "system" | "active_window" | "open_windows")))
-                    .filter_map(|m| m["content"].as_str())
-                    .collect();
-                Err(format!(
-                    "They asked \"{}\". Answer just that, in a sentence or two, from this: {} {}",
-                    said.trim(),
-                    known.join(" "),
-                    crate::system::usage::describe(&usage)
-                ))
             }
             "close_focused" => close_plan(close_app(None, &windows, &self.apps, &self.spared)),
             "close_last_opened" => match self.last_opened.lock().ok().and_then(|n| n.clone()) {
@@ -1776,9 +1761,13 @@ impl Planner {
         }
         // Battery, sound, screen, Wi-Fi and Bluetooth now: questions about
         // them are answered from this instead of a command.
-        if let Some(state) = crate::system::state::describe(&crate::system::state::read().await) {
+        let (state, usage) = tokio::join!(crate::system::state::read(), crate::system::usage::latest());
+        if let Some(state) = crate::system::state::describe(&state) {
             items.push(serde_json::json!({ "source": "system", "content": state }));
         }
+        // How busy and hot it is, measured while they spoke: in the facts,
+        // so it's never an action that pulls in unrelated questions.
+        items.push(serde_json::json!({ "source": "system", "content": crate::system::usage::describe(&usage) }));
 
         // The windows on screen, when switched on ([context] active_window).
         if context_source_enabled("MAVIS_CONTEXT_ACTIVE_WINDOW") {
@@ -3151,13 +3140,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// System usage is read and handed back as a fact to word; a device
-    /// that isn't paired is said so, never guessed.
+    /// Usage is a fact, not an action; a device that isn't paired is
+    /// said so, never guessed.
     #[tokio::test]
-    async fn usage_is_read_and_unknown_devices_are_named() {
+    async fn usage_is_a_fact_and_unknown_devices_are_named() {
         let (planner, _rx, dir) = planner_with_pending_change("usage");
         let usage = planner.action_plan("system_usage", "what's using my memory?").await;
-        assert!(format!("{:?}", usage).contains("They asked \\\"what's using my memory?\\\". Answer just that, in a sentence or two, from this: "), "{:?}", usage);
+        assert!(format!("{:?}", usage).contains("isn't one of your actions"), "{:?}", usage);
+        let memory = planner.build_working_memory("hello", uuid::Uuid::new_v4(), None).await;
+        assert!(memory.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("Memory: "))), "{:?}", memory);
         let device = planner.action_plan("bluetooth_connect Gadget Nine", "connect to gadget nine").await;
         assert!(format!("{:?}", device).contains("no paired Bluetooth device is called"), "{:?}", device);
         let _ = std::fs::remove_dir_all(&dir);
