@@ -24,18 +24,27 @@ pub const REPLY_FOR: Duration = Duration::from_secs(15);
 pub const WORKING_FOR: Duration = Duration::from_secs(45);
 
 /// Whether speech without MAVIS's name counts as said to it: while its
-/// question waits for an answer, just after it spoke or was called, or
-/// while it hasn't answered since it was called. Talking over MAVIS needs
-/// its name. Calls are ruled out before this.
+/// question waits for an answer, just after it answered or was called, or
+/// while it hasn't answered since it was called. Talking over an answer
+/// needs its name, unless the user was talking to it just before. Asides
+/// ("one sec") are neither answers nor talking. Calls are ruled out before
+/// this.
 pub fn without_name(
     answering: bool,
-    speaking_now: bool,
+    answering_now: bool,
     since_spoke: Option<Duration>,
     since_named: Option<Duration>,
+    since_addressed: Option<Duration>,
 ) -> bool {
     let within = |d: Option<Duration>| d.is_some_and(|d| d < REPLY_FOR);
     let working = since_named.is_some_and(|named| named < WORKING_FOR && since_spoke.is_none_or(|spoke| spoke > named));
-    answering || (!speaking_now && (within(since_spoke) || within(since_named) || working))
+    if answering {
+        return true;
+    }
+    if answering_now {
+        return within(since_addressed);
+    }
+    within(since_spoke) || within(since_named) || working
 }
 
 /// The program recording from a microphone, if another one is: on a call,
@@ -248,30 +257,40 @@ mod tests {
     #[test]
     fn right_after_mavis_speaks_or_is_called_it_is_a_reply() {
         let secs = |n| Some(Duration::from_secs(n));
-        assert!(without_name(false, false, secs(12), None));
-        assert!(without_name(false, false, None, secs(12)));
-        assert!(!without_name(false, false, secs(20), secs(20)), "later on, its name is needed");
-        assert!(!without_name(false, false, None, None));
+        assert!(without_name(false, false, secs(12), None, None));
+        assert!(without_name(false, false, None, secs(12), None));
+        assert!(!without_name(false, false, secs(20), secs(20), None), "later on, its name is needed");
+        assert!(!without_name(false, false, None, None, None));
     }
 
     #[test]
     fn while_mavis_is_still_on_a_request_it_is_a_reply() {
         let secs = |n| Some(Duration::from_secs(n));
-        assert!(without_name(false, false, secs(30), secs(20)), "called, not answered yet");
-        assert!(without_name(false, false, None, secs(20)));
-        assert!(!without_name(false, false, secs(18), secs(20)), "answered since: its name again");
-        assert!(!without_name(false, false, None, secs(50)), "not forever");
+        assert!(without_name(false, false, secs(30), secs(20), None), "called, not answered yet");
+        assert!(without_name(false, false, None, secs(20), None));
+        assert!(!without_name(false, false, secs(18), secs(20), None), "answered since: its name again");
+        assert!(!without_name(false, false, None, secs(50), None), "not forever");
     }
 
     #[test]
     fn talking_over_mavis_needs_its_name() {
-        assert!(!without_name(false, true, Some(Duration::from_secs(2)), None));
+        assert!(!without_name(false, true, Some(Duration::from_secs(2)), None, None));
+        assert!(!without_name(false, true, None, None, Some(Duration::from_secs(20))));
+    }
+
+    /// Carrying on talking to it over its answer, or over its "one sec"
+    /// while it works, is still talking to it.
+    #[test]
+    fn a_conversation_carries_on_over_its_voice() {
+        let secs = |n| Some(Duration::from_secs(n));
+        assert!(without_name(false, true, None, None, secs(3)), "over its answer, just after talking to it");
+        assert!(without_name(false, false, None, secs(4), None), "over an aside: still working on the request");
     }
 
     #[test]
     fn an_open_question_takes_an_answer_without_its_name() {
-        assert!(without_name(true, false, None, None));
-        assert!(without_name(true, true, None, None));
+        assert!(without_name(true, false, None, None, None));
+        assert!(without_name(true, true, None, None, None));
     }
 
     /// A call app recording the microphone counts; MAVIS itself, a paused
