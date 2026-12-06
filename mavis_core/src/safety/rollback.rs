@@ -32,8 +32,9 @@ impl Rollback {
     /// saved; None when there was nothing to save or it couldn't be done.
     pub fn snapshot(&self, command: &str) -> Option<usize> {
         self.prune();
-        let cwd = std::env::current_dir().ok()?;
+        // Commands run from the home folder, so relative paths start there.
         let home = std::env::var_os("HOME").map(PathBuf::from);
+        let cwd = home.clone().or_else(|| std::env::current_dir().ok())?;
         let paths = targets(command, &cwd, home.as_deref())?;
         if paths.is_empty() {
             return None;
