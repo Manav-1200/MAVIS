@@ -389,6 +389,10 @@ fn assess_system(action: &serde_json::Value) -> Assessment {
         "poweroff" => ask(6, "shut the computer down", "closes every app, and anything unsaved is lost"),
         "reboot" => ask(6, "restart the computer", "closes every app, and anything unsaved is lost"),
         "suspend" => ask(4, "put the computer to sleep", "pauses everything, including me"),
+        "bluetooth_forget" => {
+            let device = action.get("device").and_then(|v| v.as_str()).unwrap_or("that device");
+            ask(3, &format!("forget {}", device), "it would have to be paired again to use it")
+        }
         _ => allow(1, "reversible system control"),
     }
 }
