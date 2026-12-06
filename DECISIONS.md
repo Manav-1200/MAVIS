@@ -3318,6 +3318,13 @@ The work model, given the answers that are neither with confirm taken away, said
 - **An unclear piece that starts within 1.5 s of the last utterance is dropped quietly** as the tail of a split sentence.
 - **`system_usage` is gone as an action; the reading is in the facts.** The processor is measured between the start and end of speech, so the reading is ready by the time the words are, costs no wait, and doesn't count MAVIS's own work on what was said. The rest (memory, temperatures, disks, graphics cards) is read at the end of speech alongside transcription. Typed requests get what can be read at once, without the processor percent and graphics card. Three apps per list instead of five, as it's in every prompt.
 
+**Found on review, before the run:**
+- **The start mark could be late:** it was taken in the warm-up loop, which waits on the worker, so a busy worker held it back. Speech start and end now go to their own task, and a warm-up is skipped while one is still running.
+- **The end mark and the split-sentence timing were taken when transcription got to the utterance,** which can be after the last one's transcription. The utterance now carries the time it ended, and the end mark is sent as it's shipped.
+- **"Pro" was found inside "properly":** the named-device check now goes word by word; short parts must be said exactly.
+- **The misheard name could be told back** ("I've connected Kidbird S Pro"): the plan now tells the device's real name.
+- **A one-letter name matched any device containing it;** a part of a name must be two characters at least.
+
 **Considered:**
 - **Keeping the look-up with a narrower note:** the pull comes from the action itself; any question the facts seem not to answer goes there.
 - **A longer end-of-speech silence:** 500 ms was set from a measured 450 ms longest dip inside speech, and more would slow every request. The pauses in this run were between thoughts, which no fixed silence fits.
@@ -3325,7 +3332,7 @@ The work model, given the answers that are neither with confirm taken away, said
 **Evidence:**
 - **Reasoned:** from the run's log, as above.
 - **Proven:** 332 + 335 tests pass, including misheard names, devices never named, the network name from nmcli, connected and paired said apart, bluez failures in words, and the reading taken while speaking being the one used. Clippy shows the same 25 warnings; ruff is clean.
-- **Not yet run:** the thirteenth hardware run.
+- **Not yet run:** the thirteenth hardware run. To watch: a usage question the quick pick sends to `run_command` goes to the work model to think (seconds, not instant), and the usage fact adds about a hundred tokens to every prompt.
 
 ---
 
