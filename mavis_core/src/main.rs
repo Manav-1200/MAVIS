@@ -443,6 +443,9 @@ async fn main() -> Result<()> {
     let mut last_heard: Option<std::time::Instant> = None;
     // When the last utterance ended, to spot the rest of a split sentence.
     let mut last_ended: Option<std::time::Instant> = None;
+    // When the user last said something to MAVIS, name or not: talking on
+    // over its answer straight after is still talking to it.
+    let mut last_addressed: Option<std::time::Instant> = None;
     let stt_task = tokio::spawn(async move {
         use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -601,7 +604,13 @@ async fn main() -> Result<()> {
                     Ok("named")
                 } else if let Some(app) = listen::other_app_recording().await {
                     Err(format!("{} is using the microphone", app))
-                } else if listen::without_name(answering, paused_playback, since_spoke, since_named) {
+                } else if listen::without_name(
+                    answering,
+                    paused_playback && !executor::saying_aside(&spoken_for_stt),
+                    since_spoke,
+                    since_named,
+                    last_addressed.map(|at| at.elapsed()),
+                ) {
                     Ok("reply")
                 } else {
                     Err("no name, and not a reply".to_string())
@@ -676,6 +685,7 @@ async fn main() -> Result<()> {
                     });
                 } else {
                     info!("STT transcription: {} (confidence {:.2})", text, confidence);
+                    last_addressed = Some(ended);
                     let event = Event {
                         id: uuid::Uuid::new_v4(),
                         timestamp: chrono::Utc::now(),
@@ -685,6 +695,8 @@ async fn main() -> Result<()> {
                             "source": "voice",
                             "text": text,
                             "addressed": addressed.as_deref().unwrap_or_default(),
+                            // Started just after the last: the rest of it.
+                            "continues": fragment,
                         }),
                     };
                     let _ = bus_for_stt.publish(event);
