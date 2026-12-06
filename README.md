@@ -119,7 +119,7 @@ python -m mavis
 MAVIS uses two language models, downloaded once:
 
 - **The built-in model, Qwen3-1.7B** (about 1.3 GB): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor, so MAVIS runs on any computer.
-- **The work model, Qwen3-4B** (about 2.5 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and answering everything until it's unloaded 5 idle minutes later (`work_idle_timeout` under `[worker]`).
+- **The work model, Qwen3-4B** (about 2.5 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and answering everything until it's unloaded 90 seconds after the last job handed to it (`work_idle_timeout` under `[worker]`); everyday requests meanwhile don't keep it loaded.
 
 ```bash
 curl -L -o ~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen_Qwen3-1.7B-Q4_K_M.gguf
@@ -208,7 +208,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "turn off bluetooth", "turn on Wi-Fi" | Switches the radio (`bluetoothctl` or `rfkill`; `nmcli` or `rfkill`) |
 | "connect my earbuds", "disconnect the keyboard" | Connects or disconnects a paired Bluetooth device by its name, turning Bluetooth on first (`bluetoothctl`). A misheard name still finds the device; a device nobody named isn't guessed, MAVIS asks which |
 | "forget the keyboard", "remove my earbuds from the paired list" | Asks first, then unpairs that device (`bluetoothctl remove`) |
-| "what Wi-Fi am I on?", "what's connected over Bluetooth?" | Answered from the facts: the Wi-Fi network's name, the connected devices, and the paired ones that aren't connected |
+| "what Wi-Fi am I on?", "what's connected over Bluetooth?", "what song is playing?" | Answered from the facts: the Wi-Fi network's name, the connected devices and the paired ones that aren't connected, and the track and artist in your media player |
 | "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the three apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen" | Window-manager actions (niri; workspaces also on Sway and Hyprland) |
@@ -235,7 +235,7 @@ Every command goes through the permission gate first:
 - **Irreversible commands** (wiping a disk, deleting from `/`, piping a download into a shell) are refused.
 - **Private places ask first, even to read:** keys and passwords (`~/.ssh`, `~/.gnupg`, password stores, keyrings), shell and browser history, browser profiles, the clipboard, and any variable other than `$HOME`, `$USER` or `$XDG_…`. What a command prints could be spoken aloud.
 
-A command still running after 30 seconds is stopped. Its output stays on your machine and goes only to the local model.
+Commands run from your home folder. A command still running after 30 seconds is stopped. Its output stays on your machine and goes only to the local model.
 
 ### Interrupting
 
