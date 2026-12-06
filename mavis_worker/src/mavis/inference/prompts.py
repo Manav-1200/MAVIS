@@ -361,10 +361,6 @@ THINK_FIRST = {
     "user_name",
 }
 
-# Actions that are how a question gets answered: "tell" still looks it up,
-# since the answer isn't in the facts yet. Only talk skips them.
-LOOKUPS = {"system_usage"}
-
 
 def calls_only(grammar: str) -> str:
     """A tool grammar that allows a call and nothing else."""
