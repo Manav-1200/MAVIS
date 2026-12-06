@@ -941,7 +941,8 @@ Next, in order:
   - [x] `check_fourteen.py`: the reading answers usage and battery questions; the window question needed the window facts in the note too.
   - [x] `check_fifteen.py`: 28/28, 9/9.
   - [x] Personality (warm, friendly, cheeky sidekick), the user's name now and then, a quick line while slow answers are worked out ([§84](DECISIONS.md#84-a-personality-the-users-name-now-and-then-and-a-word-while-it-works)).
-  - [ ] `check_sixteen.py`, then the twelfth hardware run.
+  - [x] `check_sixteen.py`: 28/28, 9/9, personality 3/8 ([§85](DECISIONS.md#85-the-personality-measured)); talk kept from the look-up, jokes may end in words, closers and emoji tidied.
+  - [ ] `check_seventeen.py`, then the twelfth hardware run.
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
