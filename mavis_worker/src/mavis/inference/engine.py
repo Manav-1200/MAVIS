@@ -674,10 +674,10 @@ class LlamaEngine:
                     # Asked whether it wants an action at all, an answer, or
                     # was just talk. Talk is answered here; a question for a
                     # command or a look-up still goes on to it.
-                    asked = not note(messages) and name not in LOOKUPS
-                    wants = self._wants(messages) if asked else "do"
+                    wants = "do" if note(messages) else self._wants(messages)
                     quick_action = bool(name) and name not in THINK_FIRST
-                    if wants == "chat" or (quick_action and wants == "tell"):
+                    told = quick_action and wants == "tell" and name not in LOOKUPS
+                    if wants == "chat" or told:
                         reply = self._complete(
                             manual_prompt,
                             max_tokens,
@@ -688,12 +688,15 @@ class LlamaEngine:
                         return self._result(reply, started)
                     if quick_action:
                         return self._result(quick, started)
+                    # Wanting words ("tell me a joke") may end in words.
+                    kind = "function" if wants == "do" else "think"
                     if hand_over:
-                        return {"hand_over": "function", "grammar": grammar}
+                        return {"hand_over": kind, "grammar": grammar}
                     manual_prompt, _ = self._think_through(
                         manual_prompt, self.think_budget["function"]
                     )
-                    grammar = after_thinking(grammar, messages)
+                    if kind == "function":
+                        grammar = after_thinking(grammar, messages)
             extra = {"grammar": self._grammar(grammar)} if grammar else {}
             raw_text, finish_reason, tokens, ttft = self._complete(
                 manual_prompt, max_tokens, temperature, extra, early=not raw
