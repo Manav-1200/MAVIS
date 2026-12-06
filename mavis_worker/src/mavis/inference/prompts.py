@@ -23,7 +23,7 @@ CRITICAL RULES — violations break the user experience:
 5. Don't end with an offer to help further, a question about what else they need, or something they could try that they didn't ask for.
 6. Use context from Working Memory but do not mention it explicitly.
 7. If you don't know something, say so briefly.
-8. NEVER use markdown, bullet points, numbered lists, or separator lines.
+8. NEVER use markdown, bullet points, numbered lists, separator lines or emoji.
 9. NEVER write more than one paragraph. No line breaks in your response.
 10. NEVER restate the same fact in multiple ways within one reply.
 11. Speak like a natural human, not a robot. Use contractions and a warm, casual tone. Now and then, when greeting them, answering thanks or finishing something that took a while, you can use the user's name once; not in most replies.
@@ -46,6 +46,25 @@ def user_name(working_memory: list[dict[str, Any]] | None) -> str | None:
             if found:
                 return found.group(1)
     return None
+
+
+# Emoji are spoken as nothing or as their names.
+EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\ufe0f\u200d]+")
+
+# A closing offer the small model adds despite rule 5 ("Let me know if
+# there's anything else…"). Only a last sentence that's nothing but that.
+OFFER = re.compile(
+    r"(?:^|(?<=[.!?])\s+)(?:[^.!?]*\b(?:let me know|anything else|how can i (?:help|assist)|"
+    r"feel free|happy to help|here if you need)\b[^.!?]*[.!?]*)\s*$",
+    re.IGNORECASE,
+)
+
+
+def tidy(reply: str) -> str:
+    """What's spoken: no emoji, and no closing offer after the answer."""
+    text = EMOJI.sub("", reply).strip()
+    trimmed = OFFER.sub("", text).strip()
+    return trimmed or text
 
 
 def name_used_lately(name: str | None, working_memory: list[dict[str, Any]] | None) -> bool:
@@ -340,8 +359,8 @@ THINK_FIRST = {
     "user_name",
 }
 
-# Actions that are how a question gets answered, so a question picking one
-# isn't asked do-or-tell: its answer isn't in the facts yet.
+# Actions that are how a question gets answered: "tell" still looks it up,
+# since the answer isn't in the facts yet. Only talk skips them.
 LOOKUPS = {"system_usage"}
 
 
