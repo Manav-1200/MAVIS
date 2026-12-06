@@ -648,7 +648,7 @@ const ACTIONS: &[Action] = &[
     act("bluetooth_off", "", "turn Bluetooth off", Some("bluetooth_off"), false),
     act("bluetooth_connect", "<device>", "connect a paired Bluetooth device by its name, turning Bluetooth on first", None, false),
     act("bluetooth_disconnect", "<device>", "disconnect a connected Bluetooth device", None, false),
-    act("system_usage", "", "look up what the facts don't have: how busy the processor, memory and graphics card are right now, which apps use the most of them, and temperatures", None, false),
+    act("system_usage", "", "look up what the facts don't have: how busy the processor, memory and graphics card are right now, which apps use the most of them, free disk space, and temperatures", None, false),
     act("wifi_on", "", "turn Wi-Fi on", Some("wifi_on"), false),
     act("wifi_off", "", "turn Wi-Fi off", Some("wifi_off"), false),
     act("lock", "", "lock the screen", Some("lock"), false),
@@ -1305,7 +1305,7 @@ impl Planner {
                 );
                 let known: Vec<&str> = memory
                     .iter()
-                    .filter(|m| matches!(m["source"].as_str(), Some("system" | "active_window" | "open_windows")))
+                    .filter(|m| matches!(m["source"].as_str(), Some("datetime" | "system" | "active_window" | "open_windows")))
                     .filter_map(|m| m["content"].as_str())
                     .collect();
                 Err(format!(
@@ -1356,7 +1356,7 @@ impl Planner {
             }
             // The question may have timed out while the answer was worked out.
             "confirm" | "cancel" if !self.question_open() => {
-                Err("Nothing was done: your question had already timed out, so their yes or no came too late.".into())
+                Err("Nothing was done: the question you asked them had timed out before they answered, so their answer came too late.".into())
             }
             "confirm" | "cancel" => {
                 self.bus.publish(Event {
@@ -2836,7 +2836,7 @@ mod tests {
     async fn a_yes_with_no_question_waiting_says_so() {
         let (planner, _rx, dir) = planner_with_pending_change("late-yes");
         let err = planner.action_plan("confirm", "yes go ahead").await.unwrap_err();
-        assert!(err.contains("already timed out"), "{}", err);
+        assert!(err.contains("had timed out before they answered"), "{}", err);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
