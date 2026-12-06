@@ -14,6 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Free disk space** in the system usage reading.
 - **A personality:** a warm, friendly sidekick with a cheeky streak, plain and helpful when something goes wrong.
 - **Your name now and then:** greetings, thanks, finishing something long; never in most replies.
 - **"On it." while a slow answer is worked out,** from lines under `[persona]` in config.toml.
