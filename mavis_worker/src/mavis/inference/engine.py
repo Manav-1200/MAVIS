@@ -10,7 +10,6 @@ from typing import Any
 
 from .prompts import (
     AGREED_GRAMMAR,
-    LOOKUPS,
     REFUSED_GRAMMAR,
     REPLY_GRAMMAR,
     THINK_FIRST,
@@ -672,11 +671,11 @@ class LlamaEngine:
                     picked = re.search(r'"name": "(\w+)"', quick[0])
                     name = picked.group(1) if picked else ""
                     # Asked whether it wants an action at all, an answer, or
-                    # was just talk. Talk is answered here; a question for a
-                    # command or a look-up still goes on to it.
+                    # was just talk. Talk and questions are answered here; a
+                    # question for a command still goes on to it.
                     wants = "do" if note(messages) else self._wants(messages)
                     quick_action = bool(name) and name not in THINK_FIRST
-                    told = quick_action and wants == "tell" and name not in LOOKUPS
+                    told = quick_action and wants == "tell"
                     if wants == "chat" or told:
                         reply = self._complete(
                             manual_prompt,
