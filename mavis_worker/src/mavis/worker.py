@@ -20,6 +20,7 @@ from mavis.inference import (
     LlamaEngine,
     build_chat_messages,
     drop_name,
+    name_used_lately,
     open_question,
     parse_action,
     report_messages,
@@ -308,8 +309,10 @@ class WorkerServer:
                 )
 
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-            if self.replied_once:
-                content = drop_name(content, user_name(working_memory)) or content
+            # The name now and then, as rule 11 lets it: not again so soon.
+            name = user_name(working_memory)
+            if self.replied_once and name_used_lately(name, working_memory):
+                content = drop_name(content, name) or content
             self.replied_once = True
             finish_reason = result.get("choices", [{}])[0].get("finish_reason", "")
             usage = result.get("usage", {})
