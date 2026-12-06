@@ -135,6 +135,7 @@ Without the built-in model, the work model does everything. Without the work mod
 
 More details:
 - Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
+- If an answer takes more than two seconds, MAVIS says a quick line ("On it."), picked from `[persona]` in `config/config.toml`; empty the list to turn it off.
 - A plain yes to one of its questions is recognised first and goes straight ahead.
 - The thought is written to the log, never spoken, and isn't kept in the conversation.
 - `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[builtin]` and `[model]` set how much conversation each model sees and how much of it runs on the graphics card.
