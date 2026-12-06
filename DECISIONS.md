@@ -3297,4 +3297,36 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 87. The twelfth run: Bluetooth names, Wi-Fi, and usage as a fact
+
+**What happened:** the twelfth hardware run (a debug build). Bluetooth on and off, "already off", the quick "one moment" lines and ignoring its own voice all worked. Wrong:
+
+1. **"What Wi-Fi am I connected to?"** got a Bluetooth device's name: the facts said Wi-Fi was connected but not to what.
+2. **Paired devices were read out as connected:** the facts said "paired with A, B, C" after "connected to", and the small model merged them.
+3. **"Delete <device> from my connected list"**, with the name misheard, went to disconnect with a name no device has. The user meant unpair, which MAVIS couldn't do.
+4. **A sentence split by pauses** came in as pieces: an unclear one got "could you say that again?" and a clear one was taken as its own request.
+5. **Questions near the usage look-up were pulled into it** (the Wi-Fi ones, "device list"), and its note, with every fact, was recited.
+6. **"Can you connect to your pipe?"** connected a paired device nobody named.
+7. **A connection that timed out** was said as "I couldn't connect", and "why not?" got a made-up reason.
+
+**Decision:**
+- **The Wi-Fi fact names the network** (the active connection, from nmcli without a scan), and **Bluetooth lists "also paired, not connected"** apart from the connected devices.
+- **Device names allow for mishearing:** exact, then one inside the other, then the closest by edit distance if it's alike enough (0.55) and clearly closer than the next (by 0.15).
+- **The device must be named in what was said,** a word of it at least, allowing for mishearing; otherwise MAVIS asks which, with the paired ones.
+- **`bluetooth_forget` unpairs a device** (`bluetoothctl remove`); the gate asks first, as it has to be paired again to use.
+- **bluez failures are put in words:** a page timeout is "the device didn't answer; it may be off, out of range, or connected to something else".
+- **An unclear piece that starts within 1.5 s of the last utterance is dropped quietly** as the tail of a split sentence.
+- **`system_usage` is gone as an action; the reading is in the facts.** The processor is measured between the start and end of speech, so the reading is ready by the time the words are, costs no wait, and doesn't count MAVIS's own work on what was said. The rest (memory, temperatures, disks, graphics cards) is read at the end of speech alongside transcription. Typed requests get what can be read at once, without the processor percent and graphics card. Three apps per list instead of five, as it's in every prompt.
+
+**Considered:**
+- **Keeping the look-up with a narrower note:** the pull comes from the action itself; any question the facts seem not to answer goes there.
+- **A longer end-of-speech silence:** 500 ms was set from a measured 450 ms longest dip inside speech, and more would slow every request. The pauses in this run were between thoughts, which no fixed silence fits.
+
+**Evidence:**
+- **Reasoned:** from the run's log, as above.
+- **Proven:** 332 + 335 tests pass, including misheard names, devices never named, the network name from nmcli, connected and paired said apart, bluez failures in words, and the reading taken while speaking being the one used. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the thirteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
