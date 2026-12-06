@@ -305,7 +305,7 @@ async fn main() -> Result<()> {
 
     // STT Pipeline
     let bus_for_stt_start = Arc::clone(&bus);
-    let (speech_start_tx, mut speech_start_rx) = mpsc::channel::<()>(8);
+    let (speech_start_tx, mut speech_start_rx) = mpsc::channel::<stt::Speech>(8);
     // Voice input is optional. If the microphone is missing or busy, MAVIS
     // runs without ears rather than refusing to start — memory, context and
     // the orb are all still useful, and the failure is stated plainly
@@ -325,7 +325,7 @@ async fn main() -> Result<()> {
                 warn!("Voice input unavailable: {}. MAVIS will run without listening.", e);
                 // Dead channels: the downstream tasks below simply never
                 // receive anything, rather than needing to be conditional.
-                let (_utx, urx) = mpsc::channel::<Vec<f32>>(1);
+                let (_utx, urx) = mpsc::channel::<stt::Utterance>(1);
                 let (_etx, erx) = mpsc::channel::<f32>(1);
                 (None, urx, erx)
             }
@@ -383,15 +383,28 @@ async fn main() -> Result<()> {
         }
     });
 
+    // Speech starting and ending: the usage reading is marked at both, at
+    // once, and a start asks for a warm-up unless one is still running.
+    let (warmup_tx, mut warmup_rx) = mpsc::channel::<()>(1);
+    tokio::spawn(async move {
+        while let Some(speech) = speech_start_rx.recv().await {
+            match speech {
+                stt::Speech::Started => {
+                    tokio::task::spawn_blocking(system::usage::heard_start);
+                    let _ = warmup_tx.try_send(());
+                }
+                stt::Speech::Ended => system::usage::heard_end(),
+            }
+        }
+    });
+
     // Parallel LLM warm-up
     let warmup_handle = tokio::spawn(async move {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::UnixStream;
         use tokio::time::{timeout, Duration};
 
-        while speech_start_rx.recv().await.is_some() {
-            // How busy the computer is gets measured from here.
-            tokio::task::spawn_blocking(system::usage::heard_start);
+        while warmup_rx.recv().await.is_some() {
             let request = serde_json::json!({
                 "type": "WorkerRequest",
                 "payload": {
@@ -436,9 +449,7 @@ async fn main() -> Result<()> {
         use tokio::net::UnixStream;
         use tokio::time::{sleep, timeout, Duration};
 
-        while let Some(audio) = utterance_rx.recv().await {
-            system::usage::heard_end();
-            let ended = std::time::Instant::now();
+        while let Some((audio, ended)) = utterance_rx.recv().await {
             let spoken_for = std::time::Duration::from_secs_f32(audio.len() as f32 / 16000.0);
             let fragment = last_ended.is_some_and(|prev| ended.saturating_duration_since(prev) < spoken_for + FRAGMENT_GAP);
             last_ended = Some(ended);
