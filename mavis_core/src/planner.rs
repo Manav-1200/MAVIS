@@ -967,6 +967,11 @@ pub struct Planner {
     last_opened: std::sync::Mutex<Option<String>>,
     /// When MAVIS's speech was last cut off by the user talking over it.
     interrupted_at: std::sync::Mutex<Option<std::time::Instant>>,
+    /// The request being worked out, and those the user went on to finish
+    /// ("could you…" then "open the file manager"): their answers are
+    /// dropped, as the next request has both parts.
+    unanswered: std::sync::Mutex<Option<uuid::Uuid>>,
+    superseded: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
     /// What the user said last, for telling how its actions went.
     last_said: std::sync::Mutex<String>,
     /// Lines of conversation sent to be summarised, while that's under way.
@@ -1046,6 +1051,8 @@ impl Planner {
             spared: own_process_tree(),
             last_opened: std::sync::Mutex::new(None),
             interrupted_at: std::sync::Mutex::new(None),
+            unanswered: std::sync::Mutex::new(None),
+            superseded: std::sync::Mutex::new(std::collections::HashSet::new()),
             last_said: std::sync::Mutex::new(String::new()),
             summarising: std::sync::Mutex::new(None),
             steps: std::sync::atomic::AtomicUsize::new(0),
@@ -1130,6 +1137,12 @@ impl Planner {
         };
         *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
+        // The rest of what's still being worked out: that answer is dropped.
+        let before = self.unanswered.lock().unwrap_or_else(|p| p.into_inner()).replace(event.id);
+        if let Some(before) = before.filter(|_| event.payload["continues"] == true) {
+            info!("Planner: the rest of the last request — its answer will be dropped");
+            self.superseded.lock().unwrap_or_else(|p| p.into_inner()).insert(before);
+        }
         // It may answer an open question: kept open while it's worked out.
         self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).heard();
 
@@ -1444,6 +1457,15 @@ impl Planner {
                     (true, true) => format!("The command `{}` ran and printed nothing.", command),
                     (true, false) => format!("The command `{}` printed:\n{}", command, printed),
                     (false, _) => format!("The command `{}` failed: {}", command, printed),
+                };
+                // A spoken name is often heard or written a little off.
+                let fact = if printed.contains("No such file or directory") {
+                    format!(
+                        "{} The name may have been misheard or written differently (spaces, dashes, capitals, an extension): look for something like it, in their home folder, before telling them it isn't there.",
+                        fact
+                    )
+                } else {
+                    fact
                 };
                 let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 // A root command that failed may have been a password box
@@ -1979,6 +2001,18 @@ impl Planner {
 
     async fn handle_worker_response(&self, event: Event) -> anyhow::Result<()> {
         let payload = &event.payload;
+        if let Some(id) = payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok()) {
+            {
+                let mut unanswered = self.unanswered.lock().unwrap_or_else(|p| p.into_inner());
+                if *unanswered == Some(id) {
+                    *unanswered = None;
+                }
+            }
+            if self.superseded.lock().unwrap_or_else(|p| p.into_inner()).remove(&id) {
+                info!("Planner: answer to half a request dropped; the rest is being answered");
+                return Ok(());
+            }
+        }
         let response_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
 
         match response_type {
@@ -2939,6 +2973,28 @@ mod tests {
             event_type: EventType::WorkerResponse,
             payload: serde_json::json!({ "type": "command", "command": action, "text": said }),
         }
+    }
+
+    /// "Could you…" then the rest: the answer to the first half is dropped,
+    /// the one to the whole request is acted on.
+    #[tokio::test]
+    async fn half_a_request_is_not_answered() {
+        let (planner, mut rx, dir) = planner_with_pending_change("halves");
+        let first = utterance("could you");
+        let mut rest = utterance("open the file manager");
+        rest.payload["continues"] = serde_json::json!(true);
+        planner.handle_event(first.clone()).await.unwrap();
+        planner.handle_event(rest.clone()).await.unwrap();
+        drain(&mut rx);
+        let answer = |id: uuid::Uuid| Event {
+            payload: serde_json::json!({"type": "response", "result": {"content": "Sure."}, "intent_id": id.to_string()}),
+            ..model_did("", "")
+        };
+        planner.handle_event(answer(first.id)).await.unwrap();
+        assert!(!drain(&mut rx).iter().any(|e| e.event_type == EventType::PlanReady), "half a request");
+        planner.handle_event(answer(rest.id)).await.unwrap();
+        assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::PlanReady));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Whatever the model picks is checked before anything runs.
