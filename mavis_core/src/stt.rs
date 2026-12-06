@@ -17,6 +17,16 @@ use crate::models::event::{Event, EventType};
 // Config
 // ---------------------------------------------------------------------------
 
+/// An utterance and when it ended.
+pub type Utterance = (Vec<f32>, std::time::Instant);
+
+/// Speech starting, and an utterance ending and being shipped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Speech {
+    Started,
+    Ended,
+}
+
 #[derive(Clone, Debug)]
 pub struct SttConfig {
     pub sample_rate: u32,
@@ -713,15 +723,15 @@ impl SttManager {
     pub fn start(
         self,
         bus: Arc<EventBus>,
-        speech_start_tx: Option<mpsc::Sender<()>>,
+        speech_start_tx: Option<mpsc::Sender<Speech>>,
         tts_active: Arc<AtomicBool>,
         listen: Arc<crate::listen::ListenGate>,
-    ) -> anyhow::Result<(SttHandle, mpsc::Receiver<Vec<f32>>, mpsc::Receiver<f32>)> {
+    ) -> anyhow::Result<(SttHandle, mpsc::Receiver<Utterance>, mpsc::Receiver<f32>)> {
         let running = Arc::new(AtomicBool::new(true));
         let running_stream = running.clone();
         let tts_active_stream = tts_active;
 
-        let (tx, rx) = mpsc::channel::<Vec<f32>>(4);
+        let (tx, rx) = mpsc::channel::<Utterance>(4);
         let (energy_tx, energy_rx) = mpsc::channel::<f32>(64);
         let vad = Arc::new(Mutex::new(EnergyVad::new(&self.config)));
         let config = self.config.clone();
@@ -875,10 +885,10 @@ struct Capture {
     /// Off means the old behaviour: deaf while MAVIS speaks.
     barge_in: bool,
     vad: Arc<Mutex<EnergyVad>>,
-    tx: mpsc::Sender<Vec<f32>>,
+    tx: mpsc::Sender<Utterance>,
     energy_tx: mpsc::Sender<f32>,
     bus: Arc<EventBus>,
-    speech_start: Option<mpsc::Sender<()>>,
+    speech_start: Option<mpsc::Sender<Speech>>,
     /// Push to talk: whether the microphone is being heard at all.
     listen: Arc<crate::listen::ListenGate>,
     was_hearing: bool,
@@ -1094,11 +1104,15 @@ impl Capture {
                 return;
             }
             info!("STT: shipping utterance ({} samples)", utterance.len());
-            if let Err(e) = self.tx.try_send(utterance) {
+            let ended = std::time::Instant::now();
+            if let Err(e) = self.tx.try_send((utterance, ended)) {
                 // The transcriber is behind; say so rather than lose it silently.
                 warn!("STT: dropped an utterance — transcription is still busy ({})", e);
                 abandon(self);
                 return;
+            }
+            if let Some(ref sstx) = self.speech_start {
+                let _ = sstx.try_send(Speech::Ended);
             }
             self.listen.shipped();
             self.was_hearing = false;
@@ -1111,7 +1125,7 @@ impl Capture {
             abandon(self);
         } else if !was_speaking && now_speaking {
             if let Some(ref sstx) = self.speech_start {
-                let _ = sstx.try_send(());
+                let _ = sstx.try_send(Speech::Started);
             }
             self.publish_state("listening");
         }
@@ -1199,7 +1213,7 @@ mod vad_tests {
     /// callback takes, minus the device.
     fn capture(
         mode: crate::listen::ListenMode,
-    ) -> (Capture, mpsc::Receiver<Vec<f32>>, Arc<crate::listen::ListenGate>) {
+    ) -> (Capture, mpsc::Receiver<Utterance>, Arc<crate::listen::ListenGate>) {
         let (tx, rx) = mpsc::channel(4);
         let (energy_tx, _energy_rx) = mpsc::channel(10_000);
         let listen = Arc::new(crate::listen::ListenGate::new(mode));
@@ -1235,7 +1249,7 @@ mod vad_tests {
         audio
     }
 
-    fn shipped(c: &mut Capture, rx: &mut mpsc::Receiver<Vec<f32>>, audio: &[f32]) -> usize {
+    fn shipped(c: &mut Capture, rx: &mut mpsc::Receiver<Utterance>, audio: &[f32]) -> usize {
         for chunk in audio.chunks(1024) {
             c.on_samples(chunk);
         }
