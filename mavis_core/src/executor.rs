@@ -124,7 +124,13 @@ impl Executor {
                 if description.is_empty() { "(no description)" } else { description }
             );
 
-            let result = if action_type == "say" {
+            let result = if action_type == "say" && event.payload["aside"] == true {
+                tts_queued = true;
+                match action.get("text").and_then(|v| v.as_str()) {
+                    Some(text) => self.say_text(text, true),
+                    None => Err(anyhow::anyhow!("say action missing 'text'")),
+                }
+            } else if action_type == "say" {
                 tts_queued = true;
                 self.run_say(action).await
             } else if action_type == "undo" {
@@ -310,9 +316,12 @@ impl Executor {
         let command = command.as_str();
         info!("Executor: shell exec: {}", command);
         self.save_for_undo(command).await;
+        // From their home folder, where "a file called …" usually is.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
         let run = Command::new("sh")
             .arg("-c")
             .arg(command)
+            .current_dir(home)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output();
@@ -441,8 +450,12 @@ impl Executor {
     }
 
     async fn run_say_text(&self, text: &str) -> Result<String> {
+        self.say_text(text, false)
+    }
+
+    fn say_text(&self, text: &str, aside: bool) -> Result<String> {
         info!("Executor: queue TTS: {}", text);
-        self.tts_queue.say(text);
+        self.tts_queue.say(text, aside);
         Ok(format!("Queued TTS: {}", text))
     }
 
@@ -462,9 +475,10 @@ impl Executor {
 // TTS Queue — sequential playback with interruption support
 // ---------------------------------------------------------------------
 
-/// What MAVIS said lately, and when: lets the STT task tell its own voice,
-/// picked up by the mic, from the user's.
-pub type SpokenLog = Arc<std::sync::Mutex<std::collections::VecDeque<(String, std::time::Instant)>>>;
+/// What MAVIS said lately, when, and whether it was an aside ("one sec")
+/// rather than an answer: lets the STT task tell its own voice, picked up
+/// by the mic, from the user's, and who the user is talking to.
+pub type SpokenLog = Arc<std::sync::Mutex<std::collections::VecDeque<(String, std::time::Instant, bool)>>>;
 
 /// Longest a command may run: one that waits for input or never ends is
 /// stopped rather than holding MAVIS.
@@ -501,14 +515,21 @@ fn mostly_said(heard: &str, said: &str) -> bool {
 /// carries on from the end of MAVIS's reply, not its start.
 fn finished_saying(spoken: &SpokenLog, text: &str) {
     let mut log = spoken.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(entry) = log.iter_mut().rev().find(|(said, _)| said == text) {
+    if let Some(entry) = log.iter_mut().rev().find(|(said, _, _)| said == text) {
         entry.1 = std::time::Instant::now();
     }
 }
 
-/// When MAVIS last finished speaking (or started, while it still is).
+/// When MAVIS last finished an answer (or started, while it still is).
+/// Asides don't count: "one sec" isn't the answer the user is waiting for.
 pub fn last_spoke(spoken: &SpokenLog) -> Option<std::time::Instant> {
-    spoken.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(_, at)| *at).max()
+    spoken.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|(_, _, aside)| !aside).map(|(_, at, _)| *at).max()
+}
+
+/// Whether the last thing queued to be said is an aside, so what's playing
+/// now is "one sec" and not an answer.
+pub fn saying_aside(spoken: &SpokenLog) -> bool {
+    spoken.lock().unwrap_or_else(|p| p.into_inner()).back().is_some_and(|(_, _, aside)| *aside)
 }
 
 pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
@@ -528,8 +549,8 @@ pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
     let recent = spoken.lock().unwrap_or_else(|p| p.into_inner());
     recent
         .iter()
-        .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(20))
-        .any(|(text, _)| {
+        .filter(|(_, at, _)| at.elapsed() < std::time::Duration::from_secs(20))
+        .any(|(text, _, _)| {
             let said = words(text);
             if !one_word {
                 return said.contains(&heard) || compact(text).contains(&heard_compact) || mostly_said(&heard, &said);
@@ -658,10 +679,10 @@ impl TtsQueue {
         }
     }
 
-    fn say(&self, text: &str) {
+    fn say(&self, text: &str, aside: bool) {
         {
             let mut spoken = self.spoken.lock().unwrap_or_else(|p| p.into_inner());
-            spoken.push_back((text.to_string(), std::time::Instant::now()));
+            spoken.push_back((text.to_string(), std::time::Instant::now(), aside));
             while spoken.len() > 8 {
                 spoken.pop_front();
             }
@@ -1224,17 +1245,31 @@ mod tests {
     fn what_mavis_said_is_timed_from_when_it_finished() {
         let log = SpokenLog::default();
         let started = std::time::Instant::now() - Duration::from_secs(15);
-        log.lock().unwrap().push_back(("A long reply.".into(), started));
-        log.lock().unwrap().push_back(("Another.".into(), started));
+        log.lock().unwrap().push_back(("A long reply.".into(), started, false));
+        log.lock().unwrap().push_back(("Another.".into(), started, false));
         finished_saying(&log, "A long reply.");
         assert!(last_spoke(&log).unwrap().elapsed() < Duration::from_secs(1));
         assert_eq!(log.lock().unwrap()[1].1, started, "only what was said");
     }
 
+    /// "One sec" while it works isn't an answer: the user's follow-up to
+    /// their own request isn't cut off by it.
+    #[test]
+    fn asides_are_not_answers() {
+        let log = SpokenLog::default();
+        assert!(last_spoke(&log).is_none());
+        log.lock().unwrap().push_back(("Give me a sec.".into(), std::time::Instant::now(), true));
+        assert!(last_spoke(&log).is_none());
+        assert!(saying_aside(&log));
+        log.lock().unwrap().push_back(("Done.".into(), std::time::Instant::now(), false));
+        assert!(last_spoke(&log).is_some());
+        assert!(!saying_aside(&log));
+    }
+
     #[test]
     fn its_own_voice_is_recognised_only_from_what_it_said() {
         let log = SpokenLog::default();
-        log.lock().unwrap().push_back(("There were also 9 earlier changes. Ask me what changed to hear about them.".into(), std::time::Instant::now()));
+        log.lock().unwrap().push_back(("There were also 9 earlier changes. Ask me what changed to hear about them.".into(), std::time::Instant::now(), false));
         assert!(is_echo("Ask me what change...", &log));
         assert!(!is_echo("What changed on my system?", &log));
         assert!(!is_echo("Ask", &log), "one word says too little");
@@ -1247,6 +1282,7 @@ mod tests {
         log.lock().unwrap().push_back((
             "Today, 3 files match their packages again: K_ABC123.json, P_RSA4096.json and notes. Stop by later.".into(),
             std::time::Instant::now(),
+            false,
         ));
         assert!(is_echo("PRSA.", &log));
         assert!(!is_echo("Stop", &log), "a word it said whole may still be the user");
@@ -1300,7 +1336,7 @@ mod tests {
     #[test]
     fn its_own_words_misheard_are_still_its_voice() {
         let log = SpokenLog::default();
-        log.lock().unwrap().push_back(("Sure. Let me check aaa bbb days for you.".into(), std::time::Instant::now()));
+        log.lock().unwrap().push_back(("Sure. Let me check aaa bbb days for you.".into(), std::time::Instant::now(), false));
         assert!(is_echo("Let me check aaa bbb one.", &log));
         assert!(!is_echo("Check the weather for me please.", &log));
     }
