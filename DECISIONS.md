@@ -3249,4 +3249,31 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 85. The personality, measured
+
+**What happened:** `check_sixteen.py` scored requests 28/28, outcomes 9/9, personality 3/8. The name came in 3 replies of 8 (greeting, goodbye, thanks), as meant. Wrong:
+
+1. **Talk reached the usage look-up:** "Good morning", "Ugh, my code won't compile again" and "You're kind of slow today" picked `system_usage`, and look-ups skipped the do-or-tell check (§82).
+2. **"Tell me a joke" ended in `stop`:** the check said "tell", but the pick was a command that's thought through, and after thinking a statement must end in a call (§81).
+3. **Stock closers and emoji stayed:** "How can I assist you today? 😊", "Let me know if there's anything else I can help with."
+4. **An outcome took an example's words:** "there was no question waiting" came out as "I'll ask you if you want me to close Firefox", from the wording example.
+5. **"What's using my GPU?"** mixed up the apps again.
+
+**Decision:**
+- **Look-ups get the do-or-tell check too;** only "chat" stops them, as "tell" still needs the reading.
+- **Wanting words is thought through as a reply or a call,** not a call only, on both models.
+- **What's spoken is tidied:** emoji go, and a last sentence that's only a closing offer ("let me know…", "anything else…", "how can I help…", "feel free…") goes if there's an answer before it. A whole reply is never removed. Rule 8 now also says no emoji.
+- **The timed-out answer fact is plain:** "your question had already timed out, so their yes or no came too late."
+- **The graphics card's apps are named as "the apps using it: …"** instead of in brackets.
+
+**Considered:**
+- **More examples for the closers:** the personality already has four, and the small model still added closers. Trimming one last sentence is safe and certain; the examples set the tone.
+
+**Evidence:**
+- **Measured:** `check_sixteen.py` as above.
+- **Proven:** 327 + 330 tests pass. Clippy shows the same 25 warnings; ruff is clean. A dry run with a stand-in model: talk that picked the look-up is answered after "chat"; a joke wanted after a command pick ends in words; a thing to do still ends in a call. The tidy step on the closers seen: "Hello there! How can I assist you today? 😊" becomes "Hello there!"; a reply that's only "Let me know." stays.
+- **Reasoned, not run:** `check_seventeen.py` measures it on the user's machine.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
