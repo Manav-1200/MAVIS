@@ -201,6 +201,11 @@ pub fn answer_update(
 
     let text = describe_transaction(&group)
         .unwrap_or_else(|| "I can't find that update any more.".to_string());
+    // Details were asked for: the names, which the summary leaves out.
+    let text = match upgraded_names(&group) {
+        Some(names) => format!("{} {}", text, names),
+        None => text,
+    };
     mark_told(store, std::slice::from_ref(&group));
     Ok(Spoken {
         text,
@@ -291,6 +296,29 @@ pub fn describe_transaction(group: &[Change]) -> Option<String> {
             join_naturally_owned(&routine)
         )),
         (None, true) => None,
+    }
+}
+
+/// Most package names given when the details of an update are asked for.
+const DETAIL_NAMES: usize = 25;
+
+/// "The packages upgraded: a, b and c." Past the cap, how many more.
+fn upgraded_names(group: &[Change]) -> Option<String> {
+    let names: Vec<&str> = group
+        .iter()
+        .filter_map(|c| match &c.kind {
+            ChangeKind::PackageUpgraded { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    match names.len() {
+        0..=2 => None,
+        n if n <= DETAIL_NAMES => Some(format!("The packages upgraded: {}.", join_naturally(&names))),
+        n => Some(format!(
+            "The packages upgraded include {}, and {} more.",
+            join_naturally(&names[..DETAIL_NAMES]),
+            n - DETAIL_NAMES
+        )),
     }
 }
 
@@ -603,6 +631,13 @@ mod tests {
         assert!(!line.contains('\n') && !line.contains('*') && !line.contains('#'));
         assert!(line.ends_with('.'), "{}", line);
         assert!(line.contains("It also upgraded 3 packages."), "{}", line);
+    }
+
+    #[test]
+    fn the_details_of_an_update_name_its_packages() {
+        let group = [upgraded("aaa", 10), upgraded("bbb", 10), upgraded("ccc", 10)];
+        assert_eq!(upgraded_names(&group).unwrap(), "The packages upgraded: aaa, bbb and ccc.");
+        assert!(upgraded_names(&group[..2]).is_none(), "two are named in the summary already");
     }
 
     #[test]
