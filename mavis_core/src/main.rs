@@ -38,6 +38,10 @@ use util::supervise;
 /// covers the band above it, where Whisper returns fluent-but-wrong text.
 const UNCLEAR_CONFIDENCE: f32 = 0.5;
 
+/// An unclear bit starting this soon after the last thing said is the tail
+/// of a sentence split by a pause: dropped, not met with "say that again".
+const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1500);
+
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
@@ -386,6 +390,8 @@ async fn main() -> Result<()> {
         use tokio::time::{timeout, Duration};
 
         while speech_start_rx.recv().await.is_some() {
+            // How busy the computer is gets measured from here.
+            tokio::task::spawn_blocking(system::usage::heard_start);
             let request = serde_json::json!({
                 "type": "WorkerRequest",
                 "payload": {
@@ -422,6 +428,8 @@ async fn main() -> Result<()> {
     // conversation open for replies without its name. Replies don't extend
     // it themselves, so talk with someone else nearby lets it close.
     let mut last_heard: Option<std::time::Instant> = None;
+    // When the last utterance ended, to spot the rest of a split sentence.
+    let mut last_ended: Option<std::time::Instant> = None;
     let stt_task = tokio::spawn(async move {
         use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -429,6 +437,11 @@ async fn main() -> Result<()> {
         use tokio::time::{sleep, timeout, Duration};
 
         while let Some(audio) = utterance_rx.recv().await {
+            system::usage::heard_end();
+            let ended = std::time::Instant::now();
+            let spoken_for = std::time::Duration::from_secs_f32(audio.len() as f32 / 16000.0);
+            let fragment = last_ended.is_some_and(|prev| ended.saturating_duration_since(prev) < spoken_for + FRAGMENT_GAP);
+            last_ended = Some(ended);
             let socket_ready = timeout(Duration::from_secs(30), async {
                 while !std::path::Path::new(WORKER_SOCKET).exists() {
                     info!("STT: waiting for worker socket...");
@@ -620,6 +633,15 @@ async fn main() -> Result<()> {
                     // something — just carry on with it.
                     info!("STT: unclear during playback ({:.2}): {}", confidence, text);
                     resume("unclear");
+                } else if unclear && fragment {
+                    info!("STT: unclear piece right after the last ({:.2}) — dropped: {}", confidence, text);
+                    bus_for_stt.publish(Event {
+                        id: uuid::Uuid::new_v4(),
+                        timestamp: chrono::Utc::now(),
+                        source: "stt".to_string(),
+                        event_type: EventType::UiStateChange,
+                        payload: serde_json::json!({ "state": "idle" }),
+                    });
                 } else if unclear {
                     // Heard something, but not well enough to act on it.
                     // Answering a mangled transcript is worse than saying
