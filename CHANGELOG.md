@@ -92,6 +92,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Small talk could trigger the usage look-up,** and "tell me a joke" an action. Talk is answered as talk.
+- **Emoji and "let me know if there's anything else" endings** are no longer spoken.
 - **Usage answers recited every number** instead of answering the question; questions about the battery or windows could end up at the usage look-up. The question now goes with the reading, alongside the usual facts.
 - **"Thank you" could go to the work model** and come back as an action. Talk is now answered straight away.
 - **MAVIS spoke from your side** ("You've opened it for me"). It now says "I've opened it."
