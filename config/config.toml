@@ -112,5 +112,7 @@ idle_timeout = 1800
 # Everyday work (hearing, the voice or a model on the processor) uses at
 # most this share of the processor's cores, so answers don't spike it.
 cpu_share = 0.5
-# Seconds the work model stays loaded after its last job.
-work_idle_timeout = 300
+# Seconds the work model stays loaded after the last job handed to it.
+# Everyday requests meanwhile use it but don't keep it: after this, they go
+# back to the quicker built-in model.
+work_idle_timeout = 90
