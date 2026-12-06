@@ -20,7 +20,7 @@ const WAIT_FOR: Duration = Duration::from_secs(3);
 /// nvidia-smi gets this long; a sleeping card can be slow to answer.
 const ASK_GPU_FOR: Duration = Duration::from_secs(2);
 /// How many of the busiest apps are named.
-const TOP: usize = 3;
+const TOP: usize = 5;
 /// x86_64 and arm64 Linux both use 4 KiB pages for statm.
 const PAGE: u64 = 4096;
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
