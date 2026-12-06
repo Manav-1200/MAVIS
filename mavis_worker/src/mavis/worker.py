@@ -140,7 +140,7 @@ class WorkerServer:
         # Reloading a model is a spike; keeping one loaded costs only memory.
         self.idle_timeout = self.config.get("worker", {}).get("idle_timeout", 1800)
         # The work model is only for heavier jobs: unloaded sooner after one.
-        self.work_idle_timeout = self.config.get("worker.work_idle_timeout", 300)
+        self.work_idle_timeout = self.config.get("worker.work_idle_timeout", 90)
         self.work_last_used = 0.0
         # The user's name is said in the first reply of a run at most.
         self.replied_once = False
@@ -348,10 +348,9 @@ class WorkerServer:
 
     def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
         """The built-in model answers; what it hands over goes to the work model."""
+        # Everyday use of the work model doesn't keep it loaded: only what's
+        # handed to it does, so simple things soon go back to the quick model.
         everyday = self._everyday()
-        if everyday is self.engine and self.builtin is not None:
-            # In use: the work model stays until it's been idle a while.
-            self.work_last_used = time.time()
         result = everyday.chat(
             messages=messages,
             max_tokens=max_tokens,
