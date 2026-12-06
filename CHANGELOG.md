@@ -14,12 +14,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Forget a paired Bluetooth device:** "remove my earbuds from the paired list" asks first, then unpairs it.
+- **The Wi-Fi network's name** in the facts, and the paired Bluetooth devices that aren't connected listed apart from the connected ones.
 - **Free disk space** in the system usage reading.
 - **A personality:** a warm, friendly sidekick with a cheeky streak, plain and helpful when something goes wrong.
 - **Your name now and then:** greetings, thanks, finishing something long; never in most replies.
 - **"On it." while a slow answer is worked out,** from lines under `[persona]` in config.toml.
 - **Connect or disconnect a paired Bluetooth device by name:** "connect my earbuds".
-- **System usage on request:** how busy the processor, memory and graphics cards are, which apps use the most, and how hot everything is.
+- **System usage in the facts:** how busy the processor, memory and graphics cards are, which apps use the most, and how hot everything is. Measured while the question is spoken, so it costs no wait; no longer a look-up action that other questions were pulled into.
 - **Two models:** a built-in Qwen3-1.7B for everyday things (actions, questions about the computer, chat, the yes check), always loaded and running on any computer; and the Qwen3-4B as the work model, loaded only for what the built-in model hands over (thinking, commands, look-ups) and unloaded 5 minutes after. Without the 1.7B file, the 4B does everything as before.
 - **"Open Brave" opens the app** when the model picks the website brave.com and an installed app has that name.
 - **Switching to the workspace you're on** says so instead of doing nothing.
@@ -93,6 +95,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Bluetooth names misheard** ("Kidbird S Pro" for "Kick Buds S Pro") now find the device, and **a device nobody named** ("connect to your pipe") is asked about instead of guessed.
+- **A failed connection says why** in plain words ("the device didn't answer; it may be off, out of range, or connected to something else") instead of a bluez code.
+- **Paired devices were called connected,** and a Wi-Fi question got a Bluetooth name: both are now said apart in the facts.
+- **A sentence split by a pause** no longer gets "say that again" for its unclear tail.
 - **Small talk could trigger the usage look-up,** and "tell me a joke" an action. Talk is answered as talk.
 - **Emoji and "let me know if there's anything else" endings** are no longer spoken.
 - **Usage answers recited every number** instead of answering the question; questions about the battery or windows could end up at the usage look-up. The question now goes with the reading, alongside the usual facts.
