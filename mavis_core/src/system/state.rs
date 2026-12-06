@@ -229,7 +229,9 @@ pub fn device_named<'a>(said: &str, devices: &'a [(String, String)]) -> Option<&
         return None;
     }
     let exact = devices.iter().find(|(_, n)| squash(n) == said);
-    let inside = || devices.iter().find(|(_, n)| squash(n).contains(&said) || said.contains(&squash(n)));
+    let inside = || {
+        devices.iter().find(|(_, n)| (said.len() >= 2 && squash(n).contains(&said)) || said.contains(&squash(n)))
+    };
     exact.or_else(inside).or_else(|| {
         let mut scored: Vec<(f32, &(String, String))> = devices.iter().map(|d| (likeness(&said, &squash(&d.1)), d)).collect();
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -247,9 +249,15 @@ pub fn device_named<'a>(said: &str, devices: &'a [(String, String)]) -> Option<&
 /// model sometimes picks a device nobody mentioned.
 pub fn names_device(said: &str, device: &str) -> bool {
     let heard: Vec<String> = said.split_whitespace().map(squash).filter(|w| !w.is_empty()).collect();
-    let whole = squash(said);
-    device.split_whitespace().map(squash).filter(|w| w.len() >= 2).any(|part| {
-        whole.contains(&part) || heard.iter().any(|w| part.len() >= 4 && likeness(w, &part) >= MISHEARD)
+    if squash(said).contains(&squash(device)) {
+        return true;
+    }
+    // Word by word, so "pro" isn't found inside "properly". Short parts
+    // must be said exactly; longer ones may sit in a word or be misheard.
+    device.split_whitespace().map(squash).filter(|p| p.len() >= 2).any(|part| {
+        heard.iter().any(|w| {
+            *w == part || (part.len() >= 4 && (w.contains(&part) || likeness(w, &part) >= MISHEARD))
+        })
     })
 }
 
@@ -292,6 +300,9 @@ mod tests {
         assert!(names_device("connect the 520", "Airbeat 520"));
         assert!(names_device("remove kickbird s pro", "Kick Buds S Pro"));
         assert!(!names_device("can you connect to your pipe", "Airbeat 520"), "a device nobody named");
+        assert!(!names_device("connect it properly", "Kick Buds S Pro"), "not inside another word");
+        assert!(names_device("connect my earbuds", "Earbuds X2"));
+        assert!(names_device("connect the kickbuds", "Kick Buds S Pro"));
     }
 
     #[test]
