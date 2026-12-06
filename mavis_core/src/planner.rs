@@ -1356,7 +1356,7 @@ impl Planner {
             }
             // The question may have timed out while the answer was worked out.
             "confirm" | "cancel" if !self.question_open() => {
-                Err("Nothing was done: there was no question waiting for an answer, it had timed out.".into())
+                Err("Nothing was done: your question had already timed out, so their yes or no came too late.".into())
             }
             "confirm" | "cancel" => {
                 self.bus.publish(Event {
@@ -2836,7 +2836,7 @@ mod tests {
     async fn a_yes_with_no_question_waiting_says_so() {
         let (planner, _rx, dir) = planner_with_pending_change("late-yes");
         let err = planner.action_plan("confirm", "yes go ahead").await.unwrap_err();
-        assert!(err.contains("no question waiting"), "{}", err);
+        assert!(err.contains("already timed out"), "{}", err);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
