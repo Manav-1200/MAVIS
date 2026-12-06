@@ -51,20 +51,22 @@ def user_name(working_memory: list[dict[str, Any]] | None) -> str | None:
 # Emoji are spoken as nothing or as their names.
 EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\ufe0f\u200d]+")
 
-# A closing offer the small model adds despite rule 5 ("Let me know if
-# there's anything else…"). Only a last sentence that's nothing but that.
+# An offer the small model adds despite rule 5 ("Let me know if there's
+# anything else…", "Feel free to ask"). Sentences that are that are dropped.
 OFFER = re.compile(
-    r"(?:^|(?<=[.!?])\s+)(?:[^.!?]*\b(?:let me know|anything else|how can i (?:help|assist)|"
-    r"feel free|happy to help|here if you need)\b[^.!?]*[.!?]*)\s*$",
+    r"\b(?:let me know|anything else|how can i (?:help|assist)|feel free|happy to help|"
+    r"here if you need|here to help)\b",
     re.IGNORECASE,
 )
 
 
 def tidy(reply: str) -> str:
-    """What's spoken: no emoji, and no closing offer after the answer."""
+    """What's spoken: no emoji, and no offers after the answer. A reply
+    that's nothing but an offer is kept as it is."""
     text = EMOJI.sub("", reply).strip()
-    trimmed = OFFER.sub("", text).strip()
-    return trimmed or text
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = [s for s in sentences if not OFFER.search(s)]
+    return " ".join(kept).strip() or text
 
 
 def name_used_lately(name: str | None, working_memory: list[dict[str, Any]] | None) -> bool:
