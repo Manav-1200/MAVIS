@@ -91,6 +91,10 @@ pub async fn run_system_op(payload: &serde_json::Value) -> Result<String> {
             }
             bluetooth_link(if connect { "connect" } else { "disconnect" }, address).await
         }
+        "bluetooth_forget" => {
+            let address = payload.get("address").and_then(|v| v.as_str()).ok_or_else(|| anyhow::anyhow!("no device given"))?;
+            bluetooth_link("remove", address).await
+        }
         "wifi_on" => first_of(&[&["nmcli", "radio", "wifi", "on"], &["rfkill", "unblock", "wifi"]]).await,
         "wifi_off" => first_of(&[&["nmcli", "radio", "wifi", "off"], &["rfkill", "block", "wifi"]]).await,
         "lock" => first_of(&[&["loginctl", "lock-session"]]).await,
@@ -228,10 +232,28 @@ async fn bluetooth_link(verb: &str, address: &str) -> Result<String> {
     };
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     match said.lines().find(|l| l.contains("Failed") || l.contains("not available")) {
-        Some(reason) => Err(anyhow::anyhow!("{}", reason.trim())),
+        Some(reason) => Err(anyhow::anyhow!("{}", why_not(reason))),
         None if out.status.success() => Ok(format!("bluetoothctl {} {}", verb, address)),
         None => Err(anyhow::anyhow!("bluetoothctl {} failed", verb)),
     }
+}
+
+/// bluez's reason in words: "br-connection-page-timeout" told the user
+/// nothing, and the model made up a reason when asked why.
+fn why_not(line: &str) -> String {
+    let reasons = [
+        ("page-timeout", "the device didn't answer; it may be off, out of range, or connected to something else"),
+        ("profile-unavailable", "the device didn't offer anything this computer can use; it may be connected to something else"),
+        ("NotReady", "Bluetooth isn't ready; it may be off"),
+        ("not available", "Bluetooth no longer knows that device; it may need pairing again"),
+        ("InProgress", "it's already in the middle of connecting"),
+        ("AuthenticationFailed", "the device refused; it may need pairing again"),
+    ];
+    reasons
+        .iter()
+        .find(|(code, _)| line.contains(code))
+        .map(|(_, words)| words.to_string())
+        .unwrap_or_else(|| format!("Bluetooth said: {}", line.trim()))
 }
 
 async fn send_notification(title: &str, body: &str) -> Result<String> {
@@ -269,6 +291,12 @@ async fn media_control(action: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_failures_are_said_in_words() {
+        assert!(why_not("Failed to connect: org.bluez.Error.Failed br-connection-page-timeout").contains("didn't answer"));
+        assert_eq!(why_not("Failed to connect: something new"), "Bluetooth said: Failed to connect: something new");
+    }
 
     #[test]
     fn a_player_is_named_as_people_say_it() {
