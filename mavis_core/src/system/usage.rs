@@ -1,6 +1,6 @@
 // mavis_core/src/system/usage.rs
-// What's using the processor, memory and graphics card right now, and how
-// hot they are: read from /proc, /sys and nvidia-smi when asked, so the
+// What's using the processor, memory, disks and graphics card right now,
+// and how hot they are: read from /proc, /sys and nvidia-smi when asked, so the
 // model words real numbers instead of running top.
 
 use std::collections::HashMap;
@@ -37,6 +37,8 @@ pub struct Usage {
     /// What a sensor is ("processor", "SSD") and degrees Celsius.
     pub temps: Vec<(String, f32)>,
     pub gpus: Vec<Gpu>,
+    /// Where a disk is mounted, and bytes used and total.
+    pub disks: Vec<(String, u64, u64)>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -52,8 +54,9 @@ pub struct Gpu {
 
 /// Everything at once; anything that can't be read is left out.
 pub async fn read() -> Usage {
-    let (sampled, nvidia) = tokio::join!(tokio::task::spawn_blocking(sample), nvidia());
+    let (sampled, nvidia, disks) = tokio::join!(tokio::task::spawn_blocking(sample), nvidia(), disks());
     let mut usage = sampled.unwrap_or_default();
+    usage.disks = disks;
     usage.gpus.extend(nvidia);
     usage.gpus.extend(amd_gpus());
     usage
@@ -74,6 +77,14 @@ pub fn describe(u: &Usage) -> String {
             _ => String::new(),
         };
         parts.push(format!("Memory: {} of {} GB in use ({:.0}%){}.", gb(used), gb(total), used as f64 * 100.0 / total.max(1) as f64, swap));
+    }
+    if !u.disks.is_empty() {
+        let list: Vec<String> = u
+            .disks
+            .iter()
+            .map(|(at, used, total)| format!("{} has {} GB free of {} GB", at, gb(total.saturating_sub(*used)), gb(*total)))
+            .collect();
+        parts.push(format!("Disk space: {}.", list.join("; ")));
     }
     if !u.top_cpu.is_empty() {
         let list: Vec<String> = u.top_cpu.iter().map(|(n, p)| format!("{} {:.0}%", n, p)).collect();
@@ -299,6 +310,26 @@ fn sensor_kind(chip: &str) -> Option<&'static str> {
     })
 }
 
+/// Real disks, through df: no memory-backed or read-only image mounts.
+async fn disks() -> Vec<(String, u64, u64)> {
+    let args = ["-B1", "--output=target,used,size", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "-x", "squashfs", "-x", "overlay"];
+    output("df", &args).await.map(|out| parse_df(&out)).unwrap_or_default()
+}
+
+/// "/home  120000  500000" per mount, after the header; the system's own
+/// small mounts (/boot, /efi and the like, under a gigabyte) are left out.
+fn parse_df(out: &str) -> Vec<(String, u64, u64)> {
+    out.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let (at, used, total) = (f.next()?, f.next()?.parse().ok()?, f.next()?.parse::<u64>().ok()?);
+            (total >= GB as u64).then(|| (at.to_string(), used, total))
+        })
+        .take(4)
+        .collect()
+}
+
 /// NVIDIA cards, through nvidia-smi.
 async fn nvidia() -> Vec<Gpu> {
     let query = ["--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"];
@@ -430,12 +461,22 @@ mod tests {
             top_memory: vec![("beta".into(), 2 * 1024 * 1024 * 1024), ("gamma".into(), 300 * 1024 * 1024)],
             temps: vec![("processor".into(), 61.0), ("SSD".into(), 41.0)],
             gpus: vec![Gpu { name: "Card One".into(), busy: Some(5), memory: Some((1024, 6144)), temp: Some(48.0), apps: vec![] }],
+            disks: vec![],
         };
         let line = describe(&u);
         for part in ["23% busy across 8 threads", "at 61°C", "9.0 of 16.0 GB in use (56%)", "alpha 12%", "beta 2.0 GB, gamma 300 MB", "Card One: 5% busy, 1.0 of 6.0 GB of its memory, 48°C", "SSD 41°C"] {
             assert!(line.contains(part), "{} in {}", part, line);
         }
         assert!(!line.contains("swap"), "no swap, not mentioned");
+    }
+
+    #[test]
+    fn disks_come_from_df_without_small_system_mounts() {
+        let out = "Mounted on  Used  1B-blocks\n/  50000000000  250000000000\n/boot  100000000  500000000\n/home  1000000000  2000000000\n";
+        let disks = parse_df(out);
+        assert_eq!(disks, vec![("/".into(), 50_000_000_000, 250_000_000_000), ("/home".into(), 1_000_000_000, 2_000_000_000)]);
+        let line = describe(&Usage { disks, ..Default::default() });
+        assert!(line.contains("Disk space: / has 186.3 GB free of 232.8 GB; /home has 0.9 GB free of 1.9 GB."), "{}", line);
     }
 
     #[test]
