@@ -207,7 +207,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "volume to 50%", "brightness to 30 percent" | Sets that level |
 | "turn off bluetooth", "turn on Wi-Fi" | Switches the radio (`bluetoothctl` or `rfkill`; `nmcli` or `rfkill`) |
 | "connect my earbuds", "disconnect the keyboard" | Connects or disconnects a paired Bluetooth device by its name, turning Bluetooth on first (`bluetoothctl`) |
-| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?" | Reads, right then, how busy the processor, memory and graphics cards are, the apps using the most of each, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card) |
+| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Reads, right then, how busy the processor, memory and graphics cards are, the apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card) |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen" | Window-manager actions (niri; workspaces also on Sway and Hyprland) |
 | "pause", "resume", "next song" | Media control |
