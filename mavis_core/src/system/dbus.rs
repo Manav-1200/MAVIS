@@ -184,6 +184,40 @@ pub async fn player_status(player: &str) -> Option<String> {
     text.split('"').nth(1).map(String::from)
 }
 
+/// What's playing (or paused), for the facts: "playing \"Song\" by Band in
+/// firefox". A player playing comes before one paused.
+pub async fn now_playing() -> Option<String> {
+    let mut found: Option<(bool, String)> = None;
+    for player in media_players().await.ok()? {
+        let status = player_status(&player).await;
+        let playing = match status.as_deref() {
+            Some("Playing") => true,
+            Some("Paused") => false,
+            _ => continue,
+        };
+        if found.as_ref().is_some_and(|(p, _)| *p || !playing) {
+            continue;
+        }
+        let out = busctl(&["--json=short", "get-property", &player, MPRIS_PATH, MPRIS_PLAYER, "Metadata"]).await.ok()?;
+        let Some(track) = describe_track(&String::from_utf8_lossy(&out.stdout)) else { continue };
+        let how = if playing { "playing" } else { "paused on" };
+        found = Some((playing, format!("{} {} in {}", how, track, player_name(&player))));
+    }
+    found.map(|(_, line)| line)
+}
+
+/// MPRIS metadata as busctl prints it in JSON: "\"Song\" by Band".
+fn describe_track(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let data = &value["data"];
+    let title = data["xesam:title"]["data"].as_str().map(str::trim).filter(|t| !t.is_empty())?;
+    let artists: Vec<&str> = data["xesam:artist"]["data"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+    Some(match artists.as_slice() {
+        [] => format!("\"{}\"", title),
+        names => format!("\"{}\" by {}", title, names.join(", ")),
+    })
+}
+
 /// Ask a player to Pause, Play, PlayPause, Next or Previous.
 pub async fn player_call(player: &str, method: &str) -> bool {
     busctl(&["call", player, MPRIS_PATH, MPRIS_PLAYER, method]).await.is_ok_and(|o| o.status.success())
@@ -291,6 +325,13 @@ async fn media_control(action: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_is_named_with_its_artist() {
+        let json = r#"{"type":"a{sv}","data":{"xesam:title":{"type":"s","data":"Song One"},"xesam:artist":{"type":"as","data":["Band X"]}}}"#;
+        assert_eq!(describe_track(json).unwrap(), "\"Song One\" by Band X");
+        assert!(describe_track(r#"{"type":"a{sv}","data":{}}"#).is_none());
+    }
 
     #[test]
     fn bluetooth_failures_are_said_in_words() {
