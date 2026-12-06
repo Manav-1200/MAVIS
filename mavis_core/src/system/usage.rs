@@ -98,7 +98,7 @@ pub fn describe(u: &Usage) -> String {
             String::new()
         } else {
             let list: Vec<String> = g.apps.iter().map(|(n, m)| format!("{} {}", n, size(m * 1024 * 1024))).collect();
-            format!(" (using it: {})", list.join(", "))
+            format!("; the apps using it: {}", list.join(", "))
         };
         parts.push(format!("Graphics, {}: {}{}.", g.name, bits.join(", "), apps));
     }
