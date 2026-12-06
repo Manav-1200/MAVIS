@@ -26,14 +26,17 @@ pub struct State {
     pub bluetooth: Option<(bool, Vec<String>)>,
     /// Names of paired devices, which can be connected by name.
     pub paired: Vec<String>,
+    /// What's playing: "playing \"Song\" by Band in firefox".
+    pub media: Option<String>,
 }
 
 /// Everything at once; each part is missing if it couldn't be read.
 pub async fn read() -> State {
-    let (volume, wifi, wifi_name, bluetooth, paired) =
-        tokio::join!(volume(), wifi(), wifi_name(), bluetooth(), paired_devices());
+    let media = async { tokio::time::timeout(READ_FOR, super::dbus::now_playing()).await.ok().flatten() };
+    let (volume, wifi, wifi_name, bluetooth, paired, media) =
+        tokio::join!(volume(), wifi(), wifi_name(), bluetooth(), paired_devices(), media);
     let paired = paired.into_iter().map(|(_, name)| name).collect();
-    State { battery: battery(), volume, brightness: brightness(), wifi, wifi_name, bluetooth, paired }
+    State { battery: battery(), volume, brightness: brightness(), wifi, wifi_name, bluetooth, paired, media }
 }
 
 /// One fact line for the model, or None when nothing could be read.
@@ -69,6 +72,9 @@ pub fn describe(state: &State) -> Option<String> {
         let others: Vec<&str> = state.paired.iter().filter(|p| !devices.contains(p)).map(String::as_str).collect();
         let paired = if others.is_empty() { String::new() } else { format!("; also paired, not connected: {}", others.join(", ")) };
         parts.push(format!("Bluetooth: {}{}{}.", on(*powered), link, paired));
+    }
+    if let Some(media) = &state.media {
+        parts.push(format!("Media: {}.", media));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -287,6 +293,7 @@ mod tests {
             bluetooth: Some((true, vec![])),
             paired: vec![],
             wifi_name: None,
+            media: None,
         }
     }
 
