@@ -26,6 +26,7 @@ from mavis.inference import (
     report_messages,
     spoken,
     summary_messages,
+    tidy,
     tool_grammar,
     user_name,
     with_tools,
@@ -309,6 +310,7 @@ class WorkerServer:
                 )
 
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            content = tidy(content) or content
             # The name now and then, as rule 11 lets it: not again so soon.
             name = user_name(working_memory)
             if self.replied_once and name_used_lately(name, working_memory):
