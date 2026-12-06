@@ -3276,4 +3276,25 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 86. Disk space in the reading, offers anywhere, and the time with it
+
+**What happened:** `check_seventeen.py` scored requests 28/28, outcomes 9/9, personality 7/8 (the name in 4 replies of 8). The joke was told, talk got replies, and the closers went from the end of replies. Left over:
+
+1. **"How much disk space is free?" and "What time is it?" picked `system_usage`** (the check said "tell", which now goes on to the look-up), and the reading had neither disk space nor the time.
+2. **Offers in the middle stayed:** "If you need anything else, feel free to ask. Have a great day!"; "I'm here to help you with anything you need!" wasn't caught.
+3. **"Ugh, my code won't compile again"** was taken for something to do and went to the look-up.
+4. **The timed-out answer** came out as "You've already timed out."
+
+**Decision:**
+- **The reading has free disk space** for each real disk (df, without memory-backed and image mounts, or the system's own mounts under a gigabyte), and **the note has the date and time** with the device and window facts.
+- **Any sentence that's an offer is dropped,** not just the last, and "here to help" counts. A reply that's nothing but an offer stays.
+- **The timed-out fact says whose question it was:** "the question you asked them had timed out before they answered".
+- **Left:** a frustrated remark taken for something to do. It reaches the look-up, which answers from the question; it's one remark in eight.
+
+**Evidence:**
+- **Measured:** `check_seventeen.py` as above.
+- **Proven:** 328 + 331 tests pass, including disks from df and their description. Clippy shows the same 25 warnings; ruff is clean. The tidy step on the replies seen: "You're welcome! If you need anything else, feel free to ask. Have a great day!" becomes "You're welcome! Have a great day!"
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
