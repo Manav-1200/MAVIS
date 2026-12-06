@@ -3227,4 +3227,26 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 84. A personality, the user's name now and then, and a word while it works
+
+**Request:** after seeing how assistants that feel human do it, the user wanted MAVIS to have a personality: "warm and friendly and cheeky sidekick, I want both", using their name sometimes (greeting, thanks, after a long task), and a quick acknowledgement before slow jobs.
+
+**Also measured** (`check_fifteen.py`): requests 28/28, outcomes 9/9; with the window facts in the note, the active window, battery, workspaces and internet were answered from a usage reading. "What's using my GPU?" mixed up apps and numbers.
+
+**Decision:**
+- **A personality paragraph opens the system prompt:** a warm, friendly sidekick with a cheeky streak; playful only when the moment is relaxed, never about mistakes, worries or anything serious; plain and helpful when something failed. Four example lines show the tone and carry no facts, so there's nothing to copy into a reply as if it were true.
+- **The name:** rule 11 allows it once, for a greeting, thanks or the end of something long, not in most replies. It's taken out only if one of MAVIS's last three replies already used it (it was taken out of every reply after the first before).
+- **A quick line when an answer is slow:** if nothing has come back two seconds after a request, MAVIS says one of the lines under `[persona]` in config.toml, never the same twice running, unless it's already speaking. It's an aside: kept out of the conversation the model sees. An empty list or 0 turns it off.
+
+**Considered:**
+- **Model-written acknowledgements:** the model is the thing that's busy. The lines are the user's to change, like the sites under `[media]`.
+- **A filter for stock closers ("let me know if…"):** a list of phrases. The personality and its examples come first; the check counts them.
+- **Speaking before the whole reply is written:** worth doing, but it touches streaming in the worker and the executor; later.
+
+**Evidence:**
+- **Proven:** 327 + 330 tests pass, including the lines read from config, not repeating, a slow answer acknowledged once as an aside, and none when the answer comes in time. Clippy shows the same 25 warnings; ruff is clean.
+- **Reasoned, not run:** how the built-in model takes to the personality, how often it uses the name, and whether stock closers go. `check_sixteen.py` measures tone on eight remarks, alongside the earlier checks.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
