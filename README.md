@@ -131,7 +131,7 @@ Without the built-in model, the work model does everything. Without the work mod
 **Deciding, then acting.** Before answering, the built-in model decides in one word how to handle what you said:
 - **A reply:** small talk, and questions it can answer from what it knows or from the facts it's given. Those facts include the battery, volume, brightness, Wi-Fi and Bluetooth, read each time, so "what's the battery at?" needs no command.
 - **One of its actions** (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…): picked straight away, about half a second on a graphics card and two seconds on the processor.
-- **Thinking**, a command or a look-up (a sum, a plan, disk space, a file): handed to the work model, which thinks it through, then replies or acts.
+- **Thinking**, a command or a look-up (a sum, a plan, a file): handed to the work model, which thinks it through, then replies or acts.
 
 More details:
 - Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
@@ -206,8 +206,10 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "volume up", "louder", "mute" | Adjusts volume |
 | "volume to 50%", "brightness to 30 percent" | Sets that level |
 | "turn off bluetooth", "turn on Wi-Fi" | Switches the radio (`bluetoothctl` or `rfkill`; `nmcli` or `rfkill`) |
-| "connect my earbuds", "disconnect the keyboard" | Connects or disconnects a paired Bluetooth device by its name, turning Bluetooth on first (`bluetoothctl`) |
-| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Reads, right then, how busy the processor, memory and graphics cards are, the apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card) |
+| "connect my earbuds", "disconnect the keyboard" | Connects or disconnects a paired Bluetooth device by its name, turning Bluetooth on first (`bluetoothctl`). A misheard name still finds the device; a device nobody named isn't guessed, MAVIS asks which |
+| "forget the keyboard", "remove my earbuds from the paired list" | Asks first, then unpairs that device (`bluetoothctl remove`) |
+| "what Wi-Fi am I on?", "what's connected over Bluetooth?" | Answered from the facts: the Wi-Fi network's name, the connected devices, and the paired ones that aren't connected |
+| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the three apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen" | Window-manager actions (niri; workspaces also on Sway and Hyprland) |
 | "pause", "resume", "next song" | Media control |
