@@ -328,11 +328,10 @@ class STTEngine:
             compression = getattr(seg, "compression_ratio", 1.0)
             if (no_speech > 0.6 and logprob < -1.0) or compression > 2.4:
                 logger.info(
-                    "STT: dropping segment (no_speech=%.2f logprob=%.2f compression=%.2f): %s",
+                    "STT: dropping segment (no_speech=%.2f logprob=%.2f compression=%.2f)",
                     no_speech,
                     logprob,
                     compression,
-                    seg.text[:80],
                 )
                 continue
             raw_parts.append(seg.text)
@@ -350,27 +349,20 @@ class STTEngine:
         # Confidence gate: drop ambient noise / hallucinations
         if not bypass_confidence and avg_confidence < self.confidence_threshold:
             logger.info(
-                "STT: low confidence, dropping (avg=%.3f < %.3f): %s",
+                "STT: low confidence, dropping (avg=%.3f < %.3f)",
                 avg_confidence,
                 self.confidence_threshold,
-                text[:80],
-            )
-            print(
-                f"[stt] Low confidence ({avg_confidence:.3f} < {self.confidence_threshold}), "
-                f"dropping utterance: '{text[:80]}'",
-                flush=True,
             )
             return "", 0.0
 
-        if text != raw_text:
-            logger.info("STT dedup: '%s' -> '%s'", raw_text[:80], text[:80])
-
+        # No words in the log: what wasn't said to MAVIS isn't kept, and
+        # only the core knows who it was said to. It logs what was.
         logger.info(
-            "Transcribed (%s, prob=%.2f, conf=%.2f): %s",
+            "Transcribed (%s, prob=%.2f, conf=%.2f): %d words",
             info.language,
             info.language_probability,
             avg_confidence,
-            text[:120],
+            len(text.split()),
         )
         return text, avg_confidence
 
