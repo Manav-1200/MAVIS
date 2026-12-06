@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **A personality:** a warm, friendly sidekick with a cheeky streak, plain and helpful when something goes wrong.
+- **Your name now and then:** greetings, thanks, finishing something long; never in most replies.
+- **"On it." while a slow answer is worked out,** from lines under `[persona]` in config.toml.
 - **Connect or disconnect a paired Bluetooth device by name:** "connect my earbuds".
 - **System usage on request:** how busy the processor, memory and graphics cards are, which apps use the most, and how hot everything is.
 - **Two models:** a built-in Qwen3-1.7B for everyday things (actions, questions about the computer, chat, the yes check), always loaded and running on any computer; and the Qwen3-4B as the work model, loaded only for what the built-in model hands over (thinking, commands, look-ups) and unloaded 5 minutes after. Without the 1.7B file, the 4B does everything as before.
