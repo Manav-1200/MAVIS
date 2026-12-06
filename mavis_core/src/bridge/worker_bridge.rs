@@ -1,3 +1,4 @@
+// mavis_core/src/bridge/worker_bridge.rs
 //! Bridges WorkerRequest events to the Python worker over UDS.
 //! Protocol: length-prefixed JSON, both directions.
 
@@ -112,7 +113,7 @@ impl WorkerBridge {
 
         let response_str = self.lifecycle.send_request(&request_json).await?;
 
-        let resp_event: Event = serde_json::from_str(&response_str).unwrap_or_else(|_| Event {
+        let mut resp_event: Event = serde_json::from_str(&response_str).unwrap_or_else(|_| Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "worker_bridge".to_string(),
@@ -123,6 +124,10 @@ impl WorkerBridge {
             }),
         });
 
+        // Which request this answers, so the planner can drop a stale one.
+        if let (Some(id), true) = (event.payload.get("intent_id"), resp_event.payload.is_object()) {
+            resp_event.payload["intent_id"] = id.clone();
+        }
         let _ = bus.publish(resp_event);
         Ok(())
     }
