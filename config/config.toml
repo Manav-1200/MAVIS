@@ -18,6 +18,13 @@ level = "INFO"
 [ui]
 theme = "dark"
 
+[persona]
+# A quick line when an answer is taking a while (a job for the work model
+# can take several seconds). One is picked each time, never the same twice
+# running. An empty list, or 0, turns it off.
+acknowledgements = "On it. | Give me a sec. | Hmm, let me think. | Ooh, okay, one moment. | Hang on, I'm on it."
+acknowledge_after_ms = "2000"
+
 [voice]
 enabled = true
 # "always" listens all the time, and the hotkey or a tap on the orb
