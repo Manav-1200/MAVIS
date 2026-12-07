@@ -10,6 +10,8 @@ from typing import Any
 
 from .prompts import (
     AGREED_GRAMMAR,
+    MORE_GRAMMAR,
+    NEXT_PART,
     REFUSED_GRAMMAR,
     REPLY_GRAMMAR,
     THINK_FIRST,
@@ -17,6 +19,7 @@ from .prompts import (
     agreed_messages,
     calls_only,
     decide_prompt,
+    more_messages,
     wants_messages,
     without_confirm,
 )
@@ -410,7 +413,8 @@ class LlamaEngine:
         text = re.sub(r"^\[(?:mavis|user|[a-z_]+)\]\s*", "", text, flags=re.IGNORECASE)
 
         # 6. Truncate to the first few sentences.
-        sentences = re.split(r"(?<=[.!?])\s+", text)
+        # A closing quote can end a sentence too: 'the code." It' was one.
+        sentences = re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+", text)
         text = " ".join(sentences)
         if len(sentences) > MAX_SENTENCES:
             text = " ".join(sentences[:MAX_SENTENCES])
@@ -610,6 +614,7 @@ class LlamaEngine:
         decide: bool = False,
         answering: str = "",
         hand_over: bool = False,
+        follow_up: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
@@ -632,6 +637,21 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
+            if follow_up and grammar:
+                # Something was just done: the rest of the request, if any of
+                # it is left ("…and make it full screen"), else it's told.
+                check = more_messages(follow_up.get("asked", ""), follow_up.get("done", ""))
+                more = self._one_word([*messages, *check], MORE_GRAMMAR, "More")
+                if more == "more":
+                    quick = self._complete(
+                        self._format_chat_prompt([*messages, NEXT_PART]),
+                        max_tokens,
+                        temperature,
+                        {"grammar": self._grammar(calls_only(grammar))},
+                        early=False,
+                    )
+                    return self._result(quick, started)
+                grammar, deciding = REPLY_GRAMMAR, False
             if answering and deciding and grammar:
                 answer = self._agreed(messages, answering)
                 if answer in ("yes", "no"):
@@ -643,17 +663,18 @@ class LlamaEngine:
                 answering = ""
                 if hand_over:
                     return {"hand_over": "think", "grammar": grammar}
-            decision = self._decide(messages, bool(answering)) if deciding else None
-            # A second opinion on what they want: "open the file manager" was
-            # taken for words and promised instead of done; "thank you" was
-            # thought through.
+            # What they want comes first, and settles most of it: talk is
+            # answered at once; something to do or a question goes to the
+            # quick pick, which tells a named action from a look-up. Deciding
+            # first took "open the file manager" for words and thought
+            # "thank you" and "what's my battery at?" through, for seconds.
+            # Notes (outcomes to tell) still decide.
             wants = ""
-            if decision in ("words", "think") and grammar and self._think and not answering:
-                wants = "do" if note(messages) else self._wants(messages)
-                if decision == "words" and wants == "do":
-                    decision = "function"
-                elif decision == "think" and wants == "chat":
-                    decision = "words"
+            if deciding and grammar and self._think and not answering and not note(messages):
+                wants = self._wants(messages)
+                decision = "words" if wants == "chat" else "function"
+            else:
+                decision = self._decide(messages, bool(answering)) if deciding else None
             if decision == "words":
                 grammar = REPLY_GRAMMAR
             elif decision == "think" and hand_over:
