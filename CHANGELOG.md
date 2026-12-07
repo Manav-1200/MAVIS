@@ -99,7 +99,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **Follow-ups said while MAVIS says "one sec", or straight over its answer, are heard,** and a request finished after a pause is answered whole, not its first half.
 - **Simple questions stay quick after a long job:** the work model only stays for what's handed to it, 90 seconds.
-- **No more "let me check" with nothing after it,** and no markdown read out.
+- **No more "let me check" with nothing after it,** no markdown read out, and no "Hmm" said as "hum".
 - **A file name heard a little off is looked for,** and commands run from your home folder.
 - **The worker no longer logs what it transcribed,** so speech not said to MAVIS isn't kept anywhere.
 - **Bluetooth names misheard** ("Kidbird S Pro" for "Kick Buds S Pro") now find the device, and **a device nobody named** ("connect to your pipe") is asked about instead of guessed.
