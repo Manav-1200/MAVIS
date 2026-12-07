@@ -38,9 +38,10 @@ use util::supervise;
 /// covers the band above it, where Whisper returns fluent-but-wrong text.
 const UNCLEAR_CONFIDENCE: f32 = 0.5;
 
-/// An unclear bit starting this soon after the last thing said is the tail
-/// of a sentence split by a pause: dropped, not met with "say that again".
-const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Speech starting this soon after the last utterance ended (which is the
+/// end-of-speech silence after its last word) is the rest of a sentence
+/// split by a pause.
+const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -339,25 +340,10 @@ async fn main() -> Result<()> {
         }
     });
 
-    // STT mute controller
-    let tts_active_for_mute = tts_active.clone();
-    let bus_for_mute = Arc::clone(&bus);
-    let mute_handle = tokio::spawn(async move {
-        let mut rx = bus_for_mute.subscribe();
-        while let Ok(event) = rx.recv().await {
-            if let EventType::UiStateChange = event.event_type {
-                if let Some(state) = event.payload.get("state").and_then(|v| v.as_str()) {
-                    match state {
-                        "speaking" => tts_active_for_mute.store(true, Ordering::SeqCst),
-                        "idle" | "error" => {
-                            tts_active_for_mute.store(false, Ordering::SeqCst);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    });
+    // Whether MAVIS's voice is playing is set by the speech queue alone, as
+    // it starts and stops. A listener here that also cleared it on any
+    // "idle" or "error" (a plan finishing mid-speech) left its voice
+    // unguarded, heard as the user, and could set it late and leave it on.
 
     // Intent router — interrupt TTS when user speaks during playback
     let tts_active_for_router = tts_active.clone();
@@ -375,9 +361,8 @@ async fn main() -> Result<()> {
                         event_type: EventType::TtsInterrupt,
                         payload: serde_json::json!({}),
                     });
-                    // Do NOT clear tts_active here — let the mute controller
-                    // clear it when the TTS queue emits 'idle'. This prevents
-                    // the STT from capturing the dying tail of TTS audio.
+                    // Not cleared here: the speech queue clears it once
+                    // the voice has actually stopped.
                 }
             }
         }
@@ -452,9 +437,10 @@ async fn main() -> Result<()> {
         use tokio::net::UnixStream;
         use tokio::time::{sleep, timeout, Duration};
 
-        while let Some((audio, ended)) = utterance_rx.recv().await {
-            let spoken_for = std::time::Duration::from_secs_f32(audio.len() as f32 / 16000.0);
-            let fragment = last_ended.is_some_and(|prev| ended.saturating_duration_since(prev) < spoken_for + FRAGMENT_GAP);
+        // Measured from when speech was heard, not from the audio's length,
+        // which includes the pre-roll before it.
+        while let Some((audio, started, ended)) = utterance_rx.recv().await {
+            let fragment = last_ended.is_some_and(|prev| started.saturating_duration_since(prev) < FRAGMENT_GAP);
             last_ended = Some(ended);
             let socket_ready = timeout(Duration::from_secs(30), async {
                 while !std::path::Path::new(WORKER_SOCKET).exists() {
@@ -1068,7 +1054,6 @@ async fn main() -> Result<()> {
         tokio::time::timeout(timeout, watcher_handle),
         tokio::time::timeout(timeout, bridge_handle),
         tokio::time::timeout(timeout, stt_task),
-        tokio::time::timeout(timeout, mute_handle),
         tokio::time::timeout(timeout, warmup_handle),
         tokio::time::timeout(timeout, orb_handle),
         tokio::time::timeout(timeout, router_handle),
