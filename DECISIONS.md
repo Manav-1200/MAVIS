@@ -3377,4 +3377,40 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 89. The fourteenth run: promises, a second opinion, and misheard file names
+
+**What happened:** the fourteenth hardware run, about 12 minutes. Follow-ups over "one sec" were heard, and halves of requests were superseded by the rest five times, as intended. Wi-Fi, volume and brightness, the CPU and RAM answers, and "what packages were updated today?" were right. Wrong:
+
+1. **"I'll …" with nothing after it, six times:** "I'll check for a TXT file…", "I'll open the File Manager to check…", "I'll keep an eye on it." The promise filter missed them: the model writes a curly apostrophe ("I’ll"), and the verbs listed were too few. A reply that's only a promise was also kept whole, as nothing else was left.
+2. **"Mavis, open File Manager" was decided as words,** twice, and answered with a promise. "Thank you, Mavis" was decided as think (4.6 s).
+3. **Bare answers again:** "79%" for the battery, and "Wayland-protocols: Manages communication…" as a label.
+4. **A file heard as "Mavis Test Log"** (mavis-test.log in home) wasn't found: the model searched ~/Logs and gave up, asking the user to check.
+5. **"Move Firefox to workspace 2"** switched workspace: there was no way to move a window. "Open Firefox on workspace 2 and fullscreen it" did only the first part.
+6. **Saying it again over "say that again?"** was dropped as not said to MAVIS: the unclear try didn't count as talking to it.
+7. **"Hello" got "one moment" first,** as the answer took just over the 2 s before one is said. The voice tripped over "54°C".
+8. **The worker still logged transcripts** in one more place ("STT result").
+
+**Decision:**
+- **Any "I'll …", "let me …" or "I'm going to …" sentence is dropped from what's spoken,** curly apostrophe or not ("let me know" stays an offer). **A reply that's nothing but a promise to do something MAVIS has actions for is acted on:** handed to the work model to think through, where it calls the action or answers.
+- **A second opinion on words and think:** the do/tell/chat check (already run for actions) now also runs when the model decides on words or thinking. Words it wants done become an action; thinking it was just talk becomes a reply.
+- **A reply that's only a number or a label is worded again** as a sentence by the work model.
+- **A missing file comes back with the closest names in the home folder** (every word of it in the name, or close to it as a whole; three levels down, hidden folders skipped, five at most), so the model can use the right one.
+- **`move_to_workspace <number> <app>`** moves an app's window (or the one in front) to a workspace, on niri and sway.
+- **An unclear try said to MAVIS counts as talking to it.**
+- **"One moment" waits 3 seconds,** and "54°C" is said as "54 degrees".
+- **No transcript words in the worker's logs anywhere.**
+
+**Considered:**
+- **Acting on every "I'll …":** "I'll keep an eye on it" isn't an action; only promises to do what MAVIS has actions for are acted on.
+- **Running the second opinion on think-and-tell too** ("is my Bluetooth connected?" was thought through): sums and plans are "tell" as well, and need the thinking.
+
+**Left:** doing two things from one request ("open Firefox on workspace 2 and fullscreen it") still does the first only; chaining actions is its own piece of work.
+
+**Evidence:**
+- **Reasoned:** from the run's log, as above.
+- **Proven:** 338 + 341 tests pass, including a misheard file name finding the file and hidden ones skipped. The new grammar compiles with llama.cpp. The promise and fit-to-say checks were run against this run's replies. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the fifteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
