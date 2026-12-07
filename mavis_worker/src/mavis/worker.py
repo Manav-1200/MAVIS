@@ -298,7 +298,13 @@ class WorkerServer:
             result = await loop.run_in_executor(
                 self.llm_executor,
                 lambda: self._answer(
-                    chat_messages, grammar, actions, answering, max_tokens, temperature
+                    chat_messages,
+                    grammar,
+                    actions,
+                    answering,
+                    max_tokens,
+                    temperature,
+                    payload.get("follow_up") if actions else None,
                 ),
             )
             if result.get("action"):
@@ -348,7 +354,9 @@ class WorkerServer:
             return self.engine
         return self.builtin
 
-    def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
+    def _answer(
+        self, messages, grammar, actions, answering, max_tokens, temperature, follow_up=None
+    ) -> dict:
         """The built-in model answers; what it hands over goes to the work model."""
         # Everyday use of the work model doesn't keep it loaded: only what's
         # handed to it does, so simple things soon go back to the quick model.
@@ -361,6 +369,7 @@ class WorkerServer:
             decide=bool(actions),
             answering=answering,
             hand_over=everyday is self.builtin,
+            follow_up=follow_up,
         )
         kind = result.get("hand_over")
         if not kind:
