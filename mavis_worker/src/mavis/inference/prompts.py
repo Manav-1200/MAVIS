@@ -67,6 +67,9 @@ PROMISE = re.compile(
     re.IGNORECASE,
 )
 
+# "Hmm" is read out as "hum"; dropped, the sentence reads the same.
+HMM = re.compile(r"\b[Hh]m+\b[,.!]*\s*")
+
 # Markdown is read out as symbols.
 MARKDOWN = re.compile(r"\*\*|__|`|^\s*[-*#]+\s+", re.MULTILINE)
 
@@ -76,6 +79,8 @@ def tidy(reply: str) -> str:
     look things up after the answer. A reply that's nothing but those is
     kept as it is."""
     text = MARKDOWN.sub("", EMOJI.sub("", reply)).strip()
+    text = HMM.sub("", text).strip()
+    text = text[:1].upper() + text[1:]
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = [s for s in sentences if not OFFER.search(s) and not PROMISE.search(s)]
     return " ".join(kept).strip() or text
