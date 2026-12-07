@@ -344,6 +344,20 @@ impl WindowTracker for LinuxWindowTracker {
         ran.then_some(()).ok_or_else(|| PlatformError("couldn't make it full screen".into()))
     }
 
+    fn move_window_to_workspace(&self, id: u64, index: u64) -> Result<(), PlatformError> {
+        let n = index.to_string();
+        let ran = match self.compositor {
+            // Focused first; the window is followed to its new workspace.
+            Compositor::Niri => {
+                self.focus_window(id)?;
+                run_ok("niri", &["msg", "action", "move-window-to-workspace", &n])
+            }
+            Compositor::Sway => run_ok("swaymsg", &[&format!("[con_id={}]", id), "move", "container", "to", "workspace", "number", &n]),
+            _ => return Err(PlatformError("moving windows between workspaces isn't supported on this desktop yet".into())),
+        };
+        ran.then_some(()).ok_or_else(|| PlatformError(format!("couldn't move it to workspace {}", index)))
+    }
+
     /// Resolve the project for a window by walking its process tree.
     /// Verified against real /proc output: a GUI editor's own cwd is
     /// usually just $HOME, but its shell children sit in the real project
