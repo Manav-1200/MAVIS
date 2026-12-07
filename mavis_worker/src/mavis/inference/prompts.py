@@ -62,13 +62,14 @@ OFFER = re.compile(
 
 # A promise to look something up in a reply that doesn't: nothing follows
 # it, so the user waits for an answer that never comes.
-PROMISE = re.compile(
-    r"\b(?:let me|i'll|i will) (?:check|look|see|find|search)\b",
-    re.IGNORECASE,
-)
+# Any "I'll …": a spoken reply does nothing, so it can't be kept.
+PROMISE = re.compile(r"\b(?:let me|i['’]ll|i will|i['’]m going to)\b(?! know)", re.IGNORECASE)
 
 # "Hmm" is read out as "hum"; dropped, the sentence reads the same.
 HMM = re.compile(r"\b[Hh]m+\b[,.!]*\s*")
+
+# "54°C" trips up the voice.
+DEGREES = re.compile(r"(\d)\s*°\s*[CF]?")
 
 # Markdown is read out as symbols.
 MARKDOWN = re.compile(r"\*\*|__|`|^\s*[-*#]+\s+", re.MULTILINE)
@@ -80,6 +81,7 @@ def tidy(reply: str) -> str:
     kept as it is."""
     text = MARKDOWN.sub("", EMOJI.sub("", reply)).strip()
     text = HMM.sub("", text).strip()
+    text = DEGREES.sub(r"\1 degrees", text)
     text = text[:1].upper() + text[1:]
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = [s for s in sentences if not OFFER.search(s) and not PROMISE.search(s)]
@@ -252,6 +254,13 @@ ARG_KINDS = {
     "<number>": ("number", {"type": "integer", "minimum": 1}),
     "<app>": ("app", {"type": "string", "description": "an installed app"}),
     "<website>": ("website", {"type": "string", "description": "a domain"}),
+    "<number> <app>": (
+        "where",
+        {
+            "type": "string",
+            "description": 'the workspace number, then the app if one is named: "2 Firefox"',
+        },
+    ),
 }
 
 # The grammar rule for each kind of argument; anything else is a string.
@@ -261,6 +270,7 @@ ARG_RULES = {
     "<app>": "app",
     "<website>": "website",
     "<command>": "cmd",
+    "<number> <app>": "spot",
 }
 
 
@@ -330,6 +340,8 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     names = [t.replace('"', "") for t in dict.fromkeys(targets or []) if t.strip()]
     quote = literal('"')
     app = f"{quote} ({' | '.join(literal(t) for t in names)}) {quote}" if names else "str"
+    named = f"({' | '.join(literal(t) for t in names)})" if names else '[^"\\n]+'
+    spot = f'{quote} [1-9] [0-9]? (" " {named})? {quote}'
     return "\n".join(
         [
             "root ::= reply | call",
@@ -339,6 +351,7 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
             'level ::= "100" | [1-9] [0-9] | [0-9]',
             "number ::= [1-9] [0-9]?",
             f"app ::= {app}",
+            f"spot ::= {spot}",
             f'website ::= {quote} [a-zA-Z0-9-]+ ("." [a-zA-Z0-9-]+)+ {quote}',
             # Escaped quotes and backslashes are allowed: commands need them.
             f'str ::= {quote} ([^"\\\\\\n] | "\\\\" ["\\\\/nt])+ {quote}',
@@ -546,6 +559,41 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
     return messages[:-1] + example + [task(fact)]
 
 
+# Not a sentence: just a number ("79%"), or a label ("Name: what it is").
+BARE = re.compile(r"^[\W\d_]*\d[\W\d_]*$")
+LABEL = re.compile(r"^\s*\w[\w .+-]{0,30}:\s")
+
+
 def spoken(reply: str) -> bool:
     """Whether a reply is fit to say out loud."""
-    return not NOT_SPOKEN.search(reply)
+    text = reply.strip()
+    return not (NOT_SPOKEN.search(text) or BARE.match(text) or LABEL.match(text))
+
+
+# A promise to do something MAVIS has actions for, as opposed to "I'll keep
+# an eye on it".
+PROMISED_ACT = re.compile(
+    r"\b(?:let me|i['’]ll|i will|i['’]m going to) (?:go ahead and )?(?:check|look|open|search|find|"
+    r"read|run|close|play|connect|set|turn|move|switch|summari[sz]e|start|launch|show)\b",
+    re.IGNORECASE,
+)
+
+
+def promise_only(reply: str) -> bool:
+    """A reply that's nothing but saying what it will do ("I'll open the
+    file manager"): it meant to act."""
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+    return (
+        bool(sentences)
+        and any(PROMISED_ACT.search(s) for s in sentences)
+        and all(PROMISE.search(s) or OFFER.search(s) for s in sentences)
+    )
+
+
+def reword_messages(messages: list[dict[str, str]], said: str) -> list[dict[str, str]]:
+    """Ask for a reply again, as a sentence that can be said."""
+    note = (
+        f'[Not from the user. Your reply was "{said}", which isn\'t a natural spoken sentence. '
+        "Say the same thing to them as one or two full sentences, no labels or lists.]"
+    )
+    return [*messages, {"role": "user", "content": note}]
