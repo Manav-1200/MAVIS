@@ -637,6 +637,7 @@ const ACTIONS: &[Action] = &[
     act("workspace", "<number>", "switch to a workspace", None, false),
     act("fullscreen", "<app>", "make an app's window full screen", None, true),
     act("fullscreen_focused", "", "make the window in front full screen", None, false),
+    act("move_to_workspace", "<number> <app>", "move an app's window (or, without an app, the one in front) to a workspace", None, false),
     act("volume_set", "<0-100>", "set the speaker volume in percent", Some("volume_set"), false),
     act("volume_up", "", "turn the volume up a step", Some("volume_up"), false),
     act("volume_down", "", "turn the volume down a step", Some("volume_down"), false),
@@ -820,15 +821,89 @@ fn close_app(
 }
 
 /// Full screen for an app's window, or with None the focused one.
-fn fullscreen_plan(target: Option<&str>, windows: &[WindowInfo], apps: &[AppEntry]) -> Step {
-    let window = match target {
+/// Names a failed command couldn't find: the paths in its "No such file"
+/// errors, and what was quoted in the command.
+fn missing_names(printed: &str, command: &str) -> Vec<String> {
+    let quoted = |text: &str| -> Vec<String> {
+        text.split(['\'', '"', '‘', '’'])
+            .skip(1)
+            .step_by(2)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            .collect()
+    };
+    let mut names: Vec<String> = printed.lines().filter(|l| l.contains("No such file")).flat_map(quoted).collect();
+    names.extend(quoted(command));
+    names.dedup();
+    names
+}
+
+/// Files and folders in the home folder, a few levels down, whose names are
+/// like one of these: every word of it in the name, or close to it as a
+/// whole ("downwards" for "Downloads"). Hidden ones are skipped.
+fn like_named(missing: &[String], home: &std::path::Path) -> Vec<String> {
+    use crate::system::state::{likeness, squash};
+    const DEPTH: usize = 3;
+    const LOOKED_AT: usize = 20_000;
+    const FOUND: usize = 5;
+    let stem = |name: &str| squash(name.rsplit_once('.').map_or(name, |(s, _)| if s.is_empty() { name } else { s }));
+    let wanted: Vec<(Vec<String>, String)> = missing
+        .iter()
+        .map(|m| m.rsplit('/').next().unwrap_or(m))
+        .filter(|m| !m.is_empty())
+        .map(|m| {
+            let words = m.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).filter(|w| w.len() >= 2).collect();
+            (words, stem(m))
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut looked = 0;
+    let mut queue = std::collections::VecDeque::from([(home.to_path_buf(), 0usize)]);
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            looked += 1;
+            if looked > LOOKED_AT || found.len() >= FOUND {
+                return found;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            let like = wanted.iter().any(|(words, whole)| {
+                (!words.is_empty() && words.iter().all(|w| lower.contains(w.as_str())))
+                    || likeness(whole, &stem(&name)) >= 0.6
+            });
+            let path = entry.path();
+            if like {
+                found.push(path.display().to_string());
+            }
+            if depth + 1 < DEPTH && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+    found
+}
+
+/// The window an app name means (the focused one of its windows), or the
+/// focused window when no app is named.
+fn window_for<'a>(target: Option<&str>, windows: &'a [WindowInfo], apps: &[AppEntry]) -> Option<&'a WindowInfo> {
+    match target {
         None => windows.iter().find(|w| w.is_focused),
         Some(t) => {
             let app = find_named_app(t, apps).or_else(|| apps_of_kind(t, apps).into_iter().next());
             windows.iter().filter(|w| app_owns(app, t, w)).max_by_key(|w| w.is_focused)
         }
-    };
-    match window.and_then(|w| w.id) {
+    }
+}
+
+fn fullscreen_plan(target: Option<&str>, windows: &[WindowInfo], apps: &[AppEntry]) -> Step {
+    match window_for(target, windows, apps).and_then(|w| w.id) {
         Some(id) => Ok(serde_json::json!([{"type": "fullscreen", "window": id}])),
         None => Err(match target {
             None => "Nothing changed: you can't tell which window they mean.".to_string(),
@@ -1337,6 +1412,25 @@ impl Planner {
                 _ => Err("Nothing changed: no workspace number was given. Ask which one.".into()),
             },
             "fullscreen" => fullscreen_plan(Some(arg), &windows, &self.apps),
+            "move_to_workspace" => {
+                let (number, app) = match arg.split_once(' ') {
+                    Some((n, a)) => (n, Some(a.trim()).filter(|a| !a.is_empty())),
+                    None => (arg, None),
+                };
+                let Ok(index) = number.parse::<u64>() else {
+                    return Err("Nothing changed: no workspace number was given. Ask which one.".into());
+                };
+                if let Some(app) = app.filter(|a| !just_opened && !grounded(a, said, &self.apps)) {
+                    return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", app));
+                }
+                match window_for(app, &windows, &self.apps).and_then(|w| w.id) {
+                    Some(id) => Ok(serde_json::json!([{"type": "move_to_workspace", "window": id, "index": index}])),
+                    None => Err(match app {
+                        None => "Nothing changed: you can't tell which window they mean.".to_string(),
+                        Some(t) => format!("Nothing changed: {} isn't open.", t),
+                    }),
+                }
+            }
             "fullscreen_focused" => fullscreen_plan(None, &windows, &self.apps),
             "play" | "search" => {
                 let (query, on) = match arg.rsplit_once(" on ") {
@@ -1458,12 +1552,21 @@ impl Planner {
                     (true, false) => format!("The command `{}` printed:\n{}", command, printed),
                     (false, _) => format!("The command `{}` failed: {}", command, printed),
                 };
-                // A spoken name is often heard or written a little off.
+                // A spoken name is often heard or written a little off: the
+                // closest names in the home folder go with the failure.
                 let fact = if printed.contains("No such file or directory") {
-                    format!(
-                        "{} The name may have been misheard or written differently (spaces, dashes, capitals, an extension): look for something like it, in their home folder, before telling them it isn't there.",
-                        fact
-                    )
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+                    let missing = missing_names(printed, command);
+                    let found = tokio::task::spawn_blocking(move || like_named(&missing, &home)).await.unwrap_or_default();
+                    if found.is_empty() {
+                        format!("{} Nothing in their home folder has a name like it.", fact)
+                    } else {
+                        format!(
+                            "{} The name may have been misheard; in their home folder, these have a name like it: {}. Use the one that fits.",
+                            fact,
+                            found.join(", ")
+                        )
+                    }
                 } else {
                     fact
                 };
@@ -2973,6 +3076,23 @@ mod tests {
             event_type: EventType::WorkerResponse,
             payload: serde_json::json!({ "type": "command", "command": action, "text": said }),
         }
+    }
+
+    /// A file name heard a little off finds the file it meant.
+    #[test]
+    fn a_misheard_file_name_finds_the_file() {
+        let home = std::env::temp_dir().join(format!("mavis-like-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(home.join("Downloads")).unwrap();
+        std::fs::create_dir_all(home.join(".hidden")).unwrap();
+        std::fs::write(home.join("notes-test.txt"), "").unwrap();
+        std::fs::write(home.join(".hidden").join("notes-test.txt"), "").unwrap();
+        let missing = missing_names("cat: 'Notes Test': No such file or directory", "cat 'Notes Test'");
+        assert_eq!(missing, vec!["Notes Test".to_string()]);
+        let found = like_named(&missing, &home);
+        assert_eq!(found, vec![home.join("notes-test.txt").display().to_string()], "hidden ones are skipped");
+        let found = like_named(&["/x/downwards".to_string()], &home);
+        assert_eq!(found, vec![home.join("Downloads").display().to_string()]);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// "Could you…" then the rest: the answer to the first half is dropped,
