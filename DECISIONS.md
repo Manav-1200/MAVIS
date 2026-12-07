@@ -3366,6 +3366,8 @@ The work model, given the answers that are neither with confirm taken away, said
 - **Answering any speech while MAVIS works:** within 45 s of its name, as before; nearby talk after a quick answer still needs the name.
 - **Unloading the work model right after each job:** reloading it for follow-ups costs seconds each; 90 s keeps a run of related questions on it.
 
+- **"Hmm" is read out as "hum"** by the voice: the quick line is now "Okay, let me think.", and a "Hmm" the model writes is dropped from what's spoken.
+
 **Left:** "pause whatever's playing" was heard as "post whatever's playing" and opened a search; "how many packages can be updated" ran `pacman -Qu`, which doesn't sync first (update counting is planned).
 
 **Evidence:**
