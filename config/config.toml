@@ -23,7 +23,7 @@ theme = "dark"
 # can take several seconds). One is picked each time, never the same twice
 # running. An empty list, or 0, turns it off.
 acknowledgements = "On it. | Give me a sec. | Okay, let me think. | Ooh, okay, one moment. | Hang on, I'm on it."
-acknowledge_after_ms = "3000"
+acknowledge_after_ms = "5000"
 
 [voice]
 enabled = true
