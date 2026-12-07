@@ -3432,6 +3432,13 @@ The work model, given the answers that are neither with confirm taken away, said
 - **A sentence can end at a closing quote** when trimming a reply.
 - **One request can take several actions.** After an action is done, the model is asked (with worked examples) whether any of the request is left: if so it picks the next action, otherwise it tells everything done for the request together. At most three steps; the same action twice in one request isn't done again.
 
+**Found on review, before the run** (all in hearing the user straight after MAVIS speaks; the first should have been caught in earlier reviews):
+- **The first 250 ms after MAVIS stopped were ignored outright,** to let its echo fade, so a reply started at once lost its first word. Now they're heard against the fading echo, as during playback.
+- **MAVIS counted as still speaking for 1.2 s after its last word,** during the orb's flourish: a reply then was handled as talking over it (a barge-in, with echo thresholds). The voice flag now clears when the voice stops.
+- **A listener cleared the voice flag on any "idle" or "error",** including a plan finishing while MAVIS was mid-sentence, leaving its voice unguarded; and it set the flag from events that could arrive late, leaving it on. It's gone: the speech queue alone sets and clears it.
+- **Split-sentence timing counted the pre-roll** (up to a second of audio before the speech), so "the rest of the last request" reached nearly 3 s. The utterance now carries when speech was heard; the gap is from the end of the last one, 1 s.
+- **Facts from elsewhere** (the mic too quiet) were told together with what was just done for the request; they're told alone.
+
 **Considered:**
 - **Keeping decide and adding the wants check,** as in §89: four calls before a reply. Wants alone separates talk, doing and asking; the quick pick separates answering from looking up.
 - **Deciding whether to chain from the words** ("and"): a phrase rule. The more-or-done check reads the request.
@@ -3440,7 +3447,7 @@ The work model, given the answers that are neither with confirm taken away, said
 
 **Evidence:**
 - **Reasoned:** from the run's log, as above.
-- **Proven:** 340 + 343 tests pass, including speech kept when MAVIS starts talking, a misheard word in a file name, and one request taking several actions without repeating one. The more-or-done grammar compiles with llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
+- **Proven:** 341 + 344 tests pass, including speech kept when MAVIS starts talking, speech straight after MAVIS heard from its first word (fails on the old code), a misheard word in a file name, and one request taking several actions without repeating one. The more-or-done grammar compiles with llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
 - **Not yet run:** the sixteenth hardware run.
 
 ---
