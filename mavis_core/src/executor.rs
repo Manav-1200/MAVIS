@@ -651,6 +651,9 @@ impl TtsQueue {
                     let held = held_for_task.lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default();
                     resume_media(&held).await;
                     hands_off_for_task.store(false, Ordering::SeqCst);
+                    // The voice has stopped: what's said now is a reply, not
+                    // talking over MAVIS. The orb's flourish is only a look.
+                    tts_active_clone.store(false, Ordering::SeqCst);
                     Self::emit_state(&bus_clone, "celebrating").await;
                     sleep(Duration::from_millis(1200)).await;
                 }
