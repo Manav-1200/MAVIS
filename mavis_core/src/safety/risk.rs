@@ -342,7 +342,7 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
         "system" => assess_system(action),
 
         // Switching workspace or going full screen: undone the same way.
-        "workspace" | "fullscreen" => allow(1, "changes only what's on screen"),
+        "workspace" | "fullscreen" | "move_to_workspace" => allow(1, "changes only what's on screen"),
 
         // Puts back files MAVIS itself saved; the user asked for it.
         "undo" => allow(2, "restores files MAVIS backed up"),
