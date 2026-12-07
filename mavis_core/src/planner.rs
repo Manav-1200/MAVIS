@@ -678,12 +678,14 @@ const ACTIONS: &[Action] = &[
 
 /// What was done, in words rather than as the call: "Done: volume_set 30"
 /// tends to be read out as it is.
+const DONE: &str = "You have just done this for them: ";
+
 fn done(line: &str) -> String {
     let (name, arg) = line.split_once(' ').map_or((line, ""), |(n, a)| (n, a.trim()));
     match ACTIONS.iter().find(|a| a.name == name) {
-        Some(action) if arg.is_empty() => format!("You have just done this for them: {}.", action.what),
-        Some(action) => format!("You have just done this for them: {} ({}).", action.what, arg),
-        None => format!("You have just done this for them: {}.", line),
+        Some(action) if arg.is_empty() => format!("{}{}.", DONE, action.what),
+        Some(action) => format!("{}{} ({}).", DONE, action.what, arg),
+        None => format!("{}{}.", DONE, line),
     }
 }
 
@@ -839,55 +841,70 @@ fn missing_names(printed: &str, command: &str) -> Vec<String> {
 }
 
 /// Files and folders in the home folder, a few levels down, whose names are
-/// like one of these: every word of it in the name, or close to it as a
-/// whole ("downwards" for "Downloads"). Hidden ones are skipped.
+/// like one of these, best first: most of its words in the name, each word
+/// as it is or misheard ("text" for "test"), or close to it as a whole
+/// ("downwards" for "Downloads"). Hidden ones are skipped.
 fn like_named(missing: &[String], home: &std::path::Path) -> Vec<String> {
     use crate::system::state::{likeness, squash};
     const DEPTH: usize = 3;
     const LOOKED_AT: usize = 20_000;
     const FOUND: usize = 5;
     let stem = |name: &str| squash(name.rsplit_once('.').map_or(name, |(s, _)| if s.is_empty() { name } else { s }));
+    let words_of = |name: &str| -> Vec<String> {
+        name.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).filter(|w| w.len() >= 3).collect()
+    };
     let wanted: Vec<(Vec<String>, String)> = missing
         .iter()
         .map(|m| m.rsplit('/').next().unwrap_or(m))
         .filter(|m| !m.is_empty())
-        .map(|m| {
-            let words = m.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).filter(|w| w.len() >= 2).collect();
-            (words, stem(m))
-        })
+        .map(|m| (words_of(m), stem(m)))
         .collect();
     if wanted.is_empty() {
         return Vec::new();
     }
-    let mut found = Vec::new();
+    // How alike a name is to what's missing, 0 to 1.
+    let score = |name: &str| -> f32 {
+        let lower = name.to_lowercase();
+        let tokens = words_of(name);
+        wanted
+            .iter()
+            .map(|(words, whole)| {
+                let by_words = if words.is_empty() {
+                    0.0
+                } else {
+                    let hit = |w: &String| lower.contains(w.as_str()) || tokens.iter().any(|t| likeness(w, t) >= 0.7);
+                    words.iter().filter(|w| hit(w)).count() as f32 / words.len() as f32
+                };
+                by_words.max(likeness(whole, &stem(name)))
+            })
+            .fold(0.0, f32::max)
+    };
+    let mut found: Vec<(f32, usize, String)> = Vec::new();
     let mut looked = 0;
     let mut queue = std::collections::VecDeque::from([(home.to_path_buf(), 0usize)]);
-    while let Some((dir, depth)) = queue.pop_front() {
+    'walk: while let Some((dir, depth)) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             looked += 1;
-            if looked > LOOKED_AT || found.len() >= FOUND {
-                return found;
+            if looked > LOOKED_AT {
+                break 'walk;
             }
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
                 continue;
             }
-            let lower = name.to_lowercase();
-            let like = wanted.iter().any(|(words, whole)| {
-                (!words.is_empty() && words.iter().all(|w| lower.contains(w.as_str())))
-                    || likeness(whole, &stem(&name)) >= 0.6
-            });
             let path = entry.path();
-            if like {
-                found.push(path.display().to_string());
+            let alike = score(&name);
+            if alike >= 0.6 {
+                found.push((alike, depth, path.display().to_string()));
             }
             if depth + 1 < DEPTH && entry.file_type().is_ok_and(|t| t.is_dir()) {
                 queue.push_back((path, depth + 1));
             }
         }
     }
-    found
+    found.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+    found.into_iter().take(FOUND).map(|(_, _, path)| path).collect()
 }
 
 /// The window an app name means (the focused one of its windows), or the
@@ -1047,6 +1064,10 @@ pub struct Planner {
     /// dropped, as the next request has both parts.
     unanswered: std::sync::Mutex<Option<uuid::Uuid>>,
     superseded: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
+    /// This request's actions so far, and what was told of them: one
+    /// request can take several ("open Firefox and make it full screen").
+    tried: std::sync::Mutex<Vec<String>>,
+    told: std::sync::Mutex<Vec<String>>,
     /// What the user said last, for telling how its actions went.
     last_said: std::sync::Mutex<String>,
     /// Lines of conversation sent to be summarised, while that's under way.
@@ -1128,6 +1149,8 @@ impl Planner {
             interrupted_at: std::sync::Mutex::new(None),
             unanswered: std::sync::Mutex::new(None),
             superseded: std::sync::Mutex::new(std::collections::HashSet::new()),
+            tried: std::sync::Mutex::new(Vec::new()),
+            told: std::sync::Mutex::new(Vec::new()),
             last_said: std::sync::Mutex::new(String::new()),
             summarising: std::sync::Mutex::new(None),
             steps: std::sync::atomic::AtomicUsize::new(0),
@@ -1188,10 +1211,23 @@ impl Planner {
             EventType::TtsInterrupt if event.source != "planner" && event.payload["pause"] != true => {
                 *self.interrupted_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
             }
+            // Something done is told with what else was done for the same
+            // request, and the model may do the next part of it first.
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                self.report(&said, &fact).await;
+                let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                let (all, did) = {
+                    let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner());
+                    told.push(fact.clone());
+                    let did: Vec<&str> = told.iter().filter_map(|f| f.strip_prefix(DONE)).collect();
+                    (told.join(" "), did.join(" "))
+                };
+                if fact.starts_with(DONE) && step < MAX_STEPS {
+                    self.report_with(&said, &all, false, Some(&did)).await;
+                } else {
+                    self.report(&said, &all).await;
+                }
             }
             _ => {}
         }
@@ -1212,6 +1248,8 @@ impl Planner {
         };
         *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
         // The rest of what's still being worked out: that answer is dropped.
         let before = self.unanswered.lock().unwrap_or_else(|p| p.into_inner()).replace(event.id);
         if let Some(before) = before.filter(|_| event.payload["continues"] == true) {
@@ -1297,6 +1335,20 @@ impl Planner {
     /// Carry out the action the model called (`line`; `call` is the call
     /// as it wrote it). What happened goes back to the model to tell.
     async fn carry_out(&self, line: &str, said: &str, call: &str) {
+        // The same action again for one request: what's done is told.
+        let again = {
+            let mut tried = self.tried.lock().unwrap_or_else(|p| p.into_inner());
+            let again = tried.iter().any(|t| t == line.trim());
+            tried.push(line.trim().to_string());
+            again
+        };
+        if again {
+            let told = self.told.lock().unwrap_or_else(|p| p.into_inner()).join(" ");
+            if !told.is_empty() {
+                info!("Planner: \"{}\" was already done for this request — telling what's done", line);
+                return self.report(said, &told).await;
+            }
+        }
         match self.action_plan(line, said).await {
             Ok(plan) if plan.is_null() => {}
             Ok(plan) => {
@@ -1574,7 +1626,7 @@ impl Planner {
                 // A root command that failed may have been a password box
                 // they closed: it isn't tried again another way.
                 let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
-                self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root)).await;
+                self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root), None).await;
                 return;
             }
             (_, true) => return,
@@ -1619,12 +1671,14 @@ impl Planner {
 
     /// Have the model tell what happened, in its own words.
     async fn report(&self, said: &str, fact: &str) {
-        self.report_with(said, fact, false).await;
+        self.report_with(said, fact, false, None).await;
     }
 
     /// As `report`; with `tools`, the model may act again instead (another
     /// command after one that failed or didn't show enough).
-    async fn report_with(&self, said: &str, fact: &str, tools: bool) {
+    /// With `did` (what was done so far), the model first checks whether
+    /// any of the request is left, and does the next part if so.
+    async fn report_with(&self, said: &str, fact: &str, tools: bool, did: Option<&str>) {
         info!("Planner: telling the outcome — {}", crate::util::truncate_bytes(fact, 200));
         // The conversation as it stands, then the fact as the last message,
         // so it's what gets answered rather than the user's last question.
@@ -1642,7 +1696,8 @@ impl Planner {
                 "max_tokens": 96,
                 "temperature": if tools { 0.3 } else { 0.6 },
                 "working_memory": working_memory,
-                "actions": if tools { action_menu(self.question_open()) } else { Vec::new() },
+                "actions": if tools || did.is_some() { action_menu(self.question_open()) } else { Vec::new() },
+                "follow_up": did.map(|did| serde_json::json!({"asked": said, "done": did})),
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "targets": self.targets().await,
             }),
@@ -3092,6 +3147,8 @@ mod tests {
         assert_eq!(found, vec![home.join("notes-test.txt").display().to_string()], "hidden ones are skipped");
         let found = like_named(&["/x/downwards".to_string()], &home);
         assert_eq!(found, vec![home.join("Downloads").display().to_string()]);
+        let found = like_named(&["Notes Text Log On".to_string()], &home);
+        assert_eq!(found, vec![home.join("notes-test.txt").display().to_string()], "a word misheard");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3243,6 +3300,38 @@ mod tests {
         assert!(!events.iter().any(|e| e.event_type == EventType::PlanReady));
         let asked = events.iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
         assert_eq!(told(asked), ["the mic is too quiet"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Something done is told along with what else was done for the same
+    /// request, and the model is let do the next part; the same action
+    /// twice is never done again.
+    #[tokio::test]
+    async fn one_request_can_take_several_actions() {
+        let (planner, mut rx, dir) = planner_with_pending_change("several");
+        planner.handle_event(utterance("open the file manager and switch to workspace 3")).await.unwrap();
+        drain(&mut rx);
+        let tell = |fact: &str| Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "executor".into(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": fact }),
+        };
+        planner.handle_event(tell(&done("workspace 3"))).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert_eq!(asked.payload["follow_up"]["done"], "switch to a workspace (3).");
+        assert!(!asked.payload["actions"].as_array().unwrap().is_empty());
+        planner.handle_event(tell(&done("volume_up"))).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert_eq!(asked.payload["follow_up"]["done"], "switch to a workspace (3). turn the volume up a step.");
+        planner.handle_event(tell(&done("volume_down"))).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert!(asked.payload["follow_up"].is_null(), "no more steps after the last");
+        planner.handle_event(model_did("mute", "and mute it")).await.unwrap();
+        assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::PlanReady));
+        planner.handle_event(model_did("mute", "and mute it")).await.unwrap();
+        assert!(!drain(&mut rx).iter().any(|e| e.event_type == EventType::PlanReady), "not done twice");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
