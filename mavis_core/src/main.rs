@@ -671,6 +671,9 @@ async fn main() -> Result<()> {
                         "STT: unclear (confidence {:.2} < {:.2}): {}",
                         confidence, UNCLEAR_CONFIDENCE, text
                     );
+                    // Said to MAVIS, if not clearly: saying it again over
+                    // "say that again?" is still talking to it.
+                    last_addressed = Some(ended);
                     bus_for_stt.publish(Event {
                         id: uuid::Uuid::new_v4(),
                         timestamp: chrono::Utc::now(),
