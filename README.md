@@ -211,7 +211,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "what Wi-Fi am I on?", "what's connected over Bluetooth?", "what song is playing?" | Answered from the facts: the Wi-Fi network's name, the connected devices and the paired ones that aren't connected, and the track and artist in your media player |
 | "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the three apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
-| "switch to workspace 2", "full screen the file manager", "make it full screen" | Window-manager actions (niri; workspaces also on Sway and Hyprland) |
+| "switch to workspace 2", "full screen the file manager", "make it full screen", "move Firefox to workspace 3" | Window-manager actions (niri; switching workspaces also on Sway and Hyprland, moving windows also on Sway) |
 | "pause", "resume", "next song" | Media control |
 | "close the browser", "quit the file manager" | Asks first, then closes that app's windows (niri for now) |
 | "close it", "close this window" | Asks first, then closes the focused window. The terminal MAVIS runs in is never closed |
