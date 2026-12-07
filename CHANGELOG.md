@@ -14,6 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Several things in one request:** "open Firefox on workspace 2 and make it full screen" does each part, up to three.
 - **Move a window to another workspace:** "move Firefox to workspace 2".
 - **"What song is playing?"** is answered from the media player's track and artist.
 - **The details of an update name its packages.**
@@ -98,6 +99,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Quicker replies to chat and questions:** what you want is worked out first, so talk is answered straight away.
+- **Talking straight after MAVIS is heard:** speech already under way when it starts speaking is no longer thrown away.
+- **"One moment" no longer comes just before a quick answer** (it waits 5 seconds).
+- **A file name with a misheard word** ("text" for "test") is found.
+- **No stray word at the end of an answer** after a quote.
 - **"I'll open the file manager" with nothing after it:** a reply that only promises an action now does it, and other "I'll…" sentences aren't spoken.
 - **Commands taken for chat** ("open file manager" answered in words) and **thanks thought through** for seconds: a second check of what you want now runs on those too.
 - **Bare answers like "79%"** are said again as a sentence.
