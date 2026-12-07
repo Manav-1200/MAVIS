@@ -483,6 +483,7 @@ WANTS_EXAMPLES = [
     ("Which workspace am I on?", "tell"),
     ("Oops, never mind.", "chat"),
     ("I want the file manager open.", "do"),
+    ("Tell me something funny.", "chat"),
 ]
 
 
@@ -493,6 +494,35 @@ def wants_messages(said: str) -> list[dict[str, str]]:
         turns.append({"role": "user", "content": WANTS_PROMPT.format(said=example)})
         turns.append({"role": "assistant", "content": answer})
     turns.append({"role": "user", "content": WANTS_PROMPT.format(said=said)})
+    return turns
+
+
+# After doing something: is any of their request left to do? Worked
+# examples first, as with the do/tell/chat check.
+MORE_PROMPT = (
+    '[Not from the user. They asked: "{asked}" You have done: {done} '
+    "Is a part of what they asked still not done? Answer in one word: more or done.]"
+)
+MORE_GRAMMAR = 'root ::= "more" | "done"\n'
+MORE_EXAMPLES = [
+    ("Turn the volume up.", "turn the volume up a step.", "done"),
+    ("Open Firefox and make it full screen.", "open an installed app (Firefox).", "more"),
+    ("Switch to workspace 3 and open the terminal.", "switch to a workspace (3).", "more"),
+    ("Open the file manager.", "open an installed app (Files).", "done"),
+]
+NEXT_PART = {
+    "role": "user",
+    "content": "[Not from the user. Do the next part of their request, the one not done yet.]",
+}
+
+
+def more_messages(asked: str, done: str) -> list[dict[str, str]]:
+    """The more-or-done check, after worked examples, as the last messages."""
+    turns: list[dict[str, str]] = []
+    for example, did, answer in MORE_EXAMPLES:
+        turns.append({"role": "user", "content": MORE_PROMPT.format(asked=example, done=did)})
+        turns.append({"role": "assistant", "content": answer})
+    turns.append({"role": "user", "content": MORE_PROMPT.format(asked=asked, done=done)})
     return turns
 
 
