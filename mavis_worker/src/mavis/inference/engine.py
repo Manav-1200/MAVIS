@@ -644,6 +644,16 @@ class LlamaEngine:
                 if hand_over:
                     return {"hand_over": "think", "grammar": grammar}
             decision = self._decide(messages, bool(answering)) if deciding else None
+            # A second opinion on what they want: "open the file manager" was
+            # taken for words and promised instead of done; "thank you" was
+            # thought through.
+            wants = ""
+            if decision in ("words", "think") and grammar and self._think and not answering:
+                wants = "do" if note(messages) else self._wants(messages)
+                if decision == "words" and wants == "do":
+                    decision = "function"
+                elif decision == "think" and wants == "chat":
+                    decision = "words"
             if decision == "words":
                 grammar = REPLY_GRAMMAR
             elif decision == "think" and hand_over:
@@ -673,7 +683,7 @@ class LlamaEngine:
                     # Asked whether it wants an action at all, an answer, or
                     # was just talk. Talk and questions are answered here; a
                     # question for a command still goes on to it.
-                    wants = "do" if note(messages) else self._wants(messages)
+                    wants = wants or ("do" if note(messages) else self._wants(messages))
                     quick_action = bool(name) and name not in THINK_FIRST
                     told = quick_action and wants == "tell"
                     if wants == "chat" or told:
