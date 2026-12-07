@@ -45,6 +45,10 @@ pub trait WindowTracker {
     fn fullscreen_window(&self, _id: u64) -> Result<(), PlatformError> {
         Err(PlatformError("full screen isn't supported on this desktop yet".into()))
     }
+    /// Move a window to workspace `index`. Default: not supported.
+    fn move_window_to_workspace(&self, _id: u64, _index: u64) -> Result<(), PlatformError> {
+        Err(PlatformError("moving windows between workspaces isn't supported on this desktop yet".into()))
+    }
 }
 
 // ---------------------------------------------------------------------------
