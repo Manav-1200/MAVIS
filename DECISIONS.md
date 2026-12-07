@@ -3413,4 +3413,36 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 90. The fifteenth run: speed, speaking straight after, and two things at once
+
+**What happened:** the fifteenth hardware run, about five minutes (a debug build of the core; the models run in the worker either way). The greeting, the CPU answer in degrees, "what am I looking at?", and superseding half a request all worked. Wrong:
+
+1. **Follow-ups were slow,** 3.5–4.5 s for chat ("I did not get that joke"): four model calls in a row (decide, quick pick, wants, reply). "Tell me a joke" was a "tell", handed to the work model: 10.7 s.
+2. **"One moment" came just before quick answers:** at 3 s, with the answer at 3.4 s.
+3. **Speaking straight after MAVIS wasn't registered:** speech that started before MAVIS's voice began was thrown away when it did. The VAD started over at the start of playback, in the middle of the user's sentence.
+4. **The misheard file wasn't found:** "Mavis Text Log On" for mavis-test.log needed every word in the name.
+5. **An answer ended in a stray word** ("…in the code." It): a closing quote after a full stop didn't count as the end of a sentence when trimming to three.
+6. **"Open Firefox on workspace 2 and fullscreen it"** did only the first part, again.
+
+**Decision:**
+- **What they want is asked first, and decides most of it:** chat is answered at once (no decide, no quick pick); something to do or a question goes straight to the quick pick, which tells a named action (acted on, or answered from the facts) from a look-up (thought through). Deciding is kept for outcomes to tell. "Tell me something funny" is a worked example of chat.
+- **"One moment" waits 5 seconds.**
+- **Speech already under way when MAVIS starts speaking is kept;** talking on pauses MAVIS as any barge-in does.
+- **Misheard file names are scored:** each word found as it is or misheard (edit likeness 0.7), most of the words enough (two thirds), or close as a whole; the best five, best first.
+- **A sentence can end at a closing quote** when trimming a reply.
+- **One request can take several actions.** After an action is done, the model is asked (with worked examples) whether any of the request is left: if so it picks the next action, otherwise it tells everything done for the request together. At most three steps; the same action twice in one request isn't done again.
+
+**Considered:**
+- **Keeping decide and adding the wants check,** as in §89: four calls before a reply. Wants alone separates talk, doing and asking; the quick pick separates answering from looking up.
+- **Deciding whether to chain from the words** ("and"): a phrase rule. The more-or-done check reads the request.
+
+**Trade-off:** a question that needs reasoning but no look-up (a sum, a plan) is now answered by the quick model without thinking it through first, unless the quick pick picks a look-up.
+
+**Evidence:**
+- **Reasoned:** from the run's log, as above.
+- **Proven:** 340 + 343 tests pass, including speech kept when MAVIS starts talking, a misheard word in a file name, and one request taking several actions without repeating one. The more-or-done grammar compiles with llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the sixteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
