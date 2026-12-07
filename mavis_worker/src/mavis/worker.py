@@ -23,7 +23,9 @@ from mavis.inference import (
     name_used_lately,
     open_question,
     parse_action,
+    promise_only,
     report_messages,
+    reword_messages,
     spoken,
     summary_messages,
     tidy,
@@ -364,7 +366,7 @@ class WorkerServer:
         if not kind:
             said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
             if everyday is not self.builtin or result.get("action") or spoken(said):
-                return result
+                return self._kept(result, messages, grammar, actions, max_tokens, temperature)
             # The built-in model read out words meant for it.
             print("[worker] Reply not fit to say — the work model words it", flush=True)
             self.builtin.unload()
@@ -385,7 +387,32 @@ class WorkerServer:
         with Usage("work model"):
             # Narrowed by the built-in model: not a yes or no can't confirm.
             narrowed = result.get("grammar") or grammar
-            return self.engine.work(messages, narrowed, kind, max_tokens, temperature)
+            result = self.engine.work(messages, narrowed, kind, max_tokens, temperature)
+        return self._kept(result, messages, grammar, actions, max_tokens, temperature)
+
+    def _kept(self, result, messages, grammar, actions, max_tokens, temperature) -> dict:
+        """A reply that only promises to do something is done instead, and
+        one too bare to say ("79%") is said again in a sentence."""
+        said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+        if result.get("action") or not said:
+            return result
+        if actions and grammar and promise_only(said):
+            print("[worker] Promised to act without acting — the work model acts", flush=True)
+            if self.builtin is not None:
+                self.builtin.unload()
+            self.work_last_used = time.time()
+            with Usage("work model"):
+                # Thought through, so it can still answer in words.
+                return self.engine.work(messages, grammar, "think", max_tokens, temperature)
+        if not spoken(said) and self.engine.is_loaded():
+            print("[worker] Reply not fit to say — worded again", flush=True)
+            with Usage("work model"):
+                return self.engine.chat(
+                    messages=reword_messages(messages, said),
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
+        return result
 
     async def _summarise(self, payload: dict) -> dict:
         """Fold new lines of the conversation into the running summary."""
@@ -485,8 +512,8 @@ class WorkerServer:
                     hints=str(payload.get("hints") or ""),
                 ),
             )
-            shown = text if len(text) <= 80 else text[:80] + "..."
-            print(f"[worker] STT result ({confidence:.2f}): '{shown}'", flush=True)
+            # No words: the core logs what was said to MAVIS, and only that.
+            print(f"[worker] STT result ({confidence:.2f}): {len(text.split())} words", flush=True)
             return _make_event(
                 {
                     "type": "response",
