@@ -945,7 +945,9 @@ Next, in order:
   - [x] `check_seventeen.py`: 28/28, 9/9, personality 7/8 ([§86](DECISIONS.md#86-disk-space-in-the-reading-offers-anywhere-and-the-time-with-it)); disk space and the time added to the reading.
   - [x] Twelfth hardware run ([§87](DECISIONS.md#87-the-twelfth-run-bluetooth-names-wi-fi-and-usage-as-a-fact)): Bluetooth names, Wi-Fi network, forgetting devices, plain connection errors, split sentences, usage moved into the facts.
   - [x] Thirteenth hardware run ([§88](DECISIONS.md#88-the-thirteenth-run-carrying-on-talking-the-work-model-and-promises)): follow-ups over "one sec" and answers kept, halves of requests superseded, work model kept only for its jobs, promises dropped, what's playing.
-  - [ ] Fourteenth hardware run.
+  - [x] Fourteenth hardware run ([§89](DECISIONS.md#89-the-fourteenth-run-promises-a-second-opinion-and-misheard-file-names)): promises acted on, a second opinion on words and think, bare answers reworded, misheard file names found, windows moved between workspaces.
+  - [ ] Fifteenth hardware run.
+  - [ ] Doing two things from one request ("open Firefox on workspace 2 and fullscreen it").
 - [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
@@ -1242,4 +1244,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-06*
+*Last updated: 2026-12-07*
