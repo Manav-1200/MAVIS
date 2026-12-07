@@ -348,7 +348,12 @@ impl EnergyVad {
             return;
         }
         self.playback = on;
-        if on {
+        if on && self.is_speaking {
+            // The user was already talking when MAVIS started: their
+            // utterance is kept, and talking on pauses MAVIS as any
+            // barge-in does. Starting over lost what they'd said.
+            self.playback_grace = 0;
+        } else if on {
             self.echo_level = 0.0;
             self.playback_grace = PLAYBACK_GRACE_FRAMES;
             self.reset();
@@ -1360,6 +1365,24 @@ mod vad_tests {
         rest.extend(noise(0.03, 40, &mut sd));
         let got2 = feed(&mut v, &rest);
         assert!(!got.is_empty() || !got2.is_empty(), "utterance never shipped");
+    }
+
+    /// Already talking when MAVIS starts: what was said so far is kept and
+    /// the sentence ships whole.
+    #[test]
+    fn talking_when_mavis_starts_is_kept() {
+        let mut sd = 12;
+        let mut v = vad();
+        feed(&mut v, &noise(0.03, 60, &mut sd));
+        feed(&mut v, &speech(0.4, 0.03, 600, &mut sd));
+        assert!(v.is_speaking);
+        v.set_playback(true);
+        assert!(v.is_speaking, "the sentence was thrown away");
+        let mut rest = speech(0.4, 0.03, 400, &mut sd);
+        rest.extend(noise(0.03, 40, &mut sd));
+        let got = feed(&mut v, &rest);
+        assert_eq!(got.len(), 1, "never shipped");
+        assert!(got[0].0.len() > 16000 / 2, "only the end of it: {} samples", got[0].0.len());
     }
 
     /// Over MAVIS's voice: a cough doesn't pause it, a lone "stop" still
