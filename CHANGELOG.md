@@ -100,7 +100,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 - **Quicker replies to chat and questions:** what you want is worked out first, so talk is answered straight away.
-- **Talking straight after MAVIS is heard:** speech already under way when it starts speaking is no longer thrown away.
+- **Talking straight after MAVIS is heard:** speech already under way when it starts speaking is kept, the first moment after it stops is heard rather than ignored, and its closing flourish no longer counts as it still talking.
 - **"One moment" no longer comes just before a quick answer** (it waits 5 seconds).
 - **A file name with a misheard word** ("text" for "test") is found.
 - **No stray word at the end of an answer** after a quote.
