@@ -272,6 +272,11 @@ impl Executor {
                 let id = action.get("window").and_then(|v| v.as_u64()).unwrap_or(0);
                 self.window_action(move |t| t.fullscreen_window(id)).await
             }
+            "move_to_workspace" => {
+                let id = action.get("window").and_then(|v| v.as_u64()).unwrap_or(0);
+                let index = action.get("index").and_then(|v| v.as_u64()).unwrap_or(0);
+                self.window_action(move |t| t.move_window_to_workspace(id, index)).await
+            }
             other => {
                 warn!("Executor: unknown action type '{}'", other);
                 Err(anyhow::anyhow!("unknown action type: {}", other))
