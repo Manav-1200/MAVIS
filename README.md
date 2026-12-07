@@ -128,14 +128,15 @@ curl -L -o ~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf https://huggingface.
 
 Without the built-in model, the work model does everything. Without the work model, the worker falls back to a Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
 
-**Deciding, then acting.** Before answering, the built-in model decides in one word how to handle what you said:
-- **A reply:** small talk, and questions it can answer from what it knows or from the facts it's given. Those facts include the battery, volume, brightness, Wi-Fi and Bluetooth, read each time, so "what's the battery at?" needs no command.
-- **One of its actions** (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…): picked straight away, about half a second on a graphics card and two seconds on the processor.
-- **Thinking**, a command or a look-up (a sum, a plan, a file): handed to the work model, which thinks it through, then replies or acts.
+**Working out what you want, then acting.** First the built-in model works out in one word whether you want something done, want to be told something, or are just talking:
+- **Talk** is answered straight away.
+- **Something to do, or a question:** it picks straight away. One of its actions (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…) is done, about half a second on a graphics card and two seconds on the processor; a question the facts answer (battery, volume, brightness, Wi-Fi, Bluetooth, usage, what's playing, read each time) is answered from them.
+- **A command or a look-up** (a file, the system's history): handed to the work model, which thinks it through, then replies or acts.
+- **Several things in one request:** after each action it checks whether any of the request is left, and does the next part, up to three.
 
 More details:
 - Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
-- If an answer takes more than two seconds, MAVIS says a quick line ("On it."), picked from `[persona]` in `config/config.toml`; empty the list to turn it off.
+- If an answer takes more than five seconds, MAVIS says a quick line ("On it."), picked from `[persona]` in `config/config.toml`; empty the list to turn it off.
 - A plain yes to one of its questions is recognised first and goes straight ahead.
 - The thought is written to the log, never spoken, and isn't kept in the conversation.
 - `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[builtin]` and `[model]` set how much conversation each model sees and how much of it runs on the graphics card.
@@ -212,6 +213,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the three apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen", "move Firefox to workspace 3" | Window-manager actions (niri; switching workspaces also on Sway and Hyprland, moving windows also on Sway) |
+| "open Firefox on workspace 2 and make it full screen" | Several actions from one request, up to three: after each, MAVIS checks whether any of it is left |
 | "pause", "resume", "next song" | Media control |
 | "close the browser", "quit the file manager" | Asks first, then closes that app's windows (niri for now) |
 | "close it", "close this window" | Asks first, then closes the focused window. The terminal MAVIS runs in is never closed |
