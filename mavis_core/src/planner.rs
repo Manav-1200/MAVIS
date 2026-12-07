@@ -1213,6 +1213,12 @@ impl Planner {
             }
             // Something done is told with what else was done for the same
             // request, and the model may do the next part of it first.
+            // Facts from elsewhere (the mic is too quiet) are told alone.
+            EventType::Tell if event.source != "executor" => {
+                let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
+                let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                self.report(&said, &fact).await;
+            }
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
