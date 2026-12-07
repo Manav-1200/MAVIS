@@ -17,8 +17,8 @@ use crate::models::event::{Event, EventType};
 // Config
 // ---------------------------------------------------------------------------
 
-/// An utterance and when it ended.
-pub type Utterance = (Vec<f32>, std::time::Instant);
+/// An utterance, when speech in it was first heard, and when it ended.
+pub type Utterance = (Vec<f32>, std::time::Instant, std::time::Instant);
 
 /// Speech starting, and an utterance ending and being shipped.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,6 +171,9 @@ const ECHO_DECAY: f32 = 0.995;
 /// the speakers trip the barge-in, so MAVIS cuts itself off.
 /// 25 frames is 750 ms of real sound.
 const PLAYBACK_GRACE_FRAMES: usize = 25;
+
+/// How long MAVIS's echo is still allowed for after it stops speaking.
+const POST_TTS_ECHO: Duration = Duration::from_millis(250);
 
 /// Pre-roll kept while MAVIS is speaking. The full second used the rest of
 /// the time would hand Whisper a second of MAVIS's own voice.
@@ -339,10 +342,10 @@ impl EnergyVad {
         self.echo_level = (self.echo_level * ECHO_DECAY).max(level);
     }
 
-    /// Tell the VAD whether MAVIS is speaking. Entering playback forgets
-    /// any part-heard utterance and starts measuring the echo afresh;
-    /// leaving it keeps whatever the user is in the middle of saying,
-    /// because that is exactly what stopped the playback.
+    /// Tell the VAD whether MAVIS is speaking. Entering playback starts
+    /// measuring the echo afresh, unless the user is already talking, whose
+    /// utterance is kept; leaving it keeps whatever the user is in the
+    /// middle of saying, because that is exactly what stopped the playback.
     fn set_playback(&mut self, on: bool) {
         if on == self.playback {
             return;
@@ -795,6 +798,7 @@ impl SttManager {
             stream_opened_at: Instant::now(),
             was_tts_active: false,
             post_tts_cooldown: None,
+            speech_started: None,
             channels,
             device_rate: sample_rate,
             target_rate: config.sample_rate,
@@ -883,6 +887,8 @@ struct Capture {
     stream_opened_at: Instant,
     was_tts_active: bool,
     post_tts_cooldown: Option<Instant>,
+    /// When the utterance being heard started (its pre-roll aside).
+    speech_started: Option<Instant>,
     channels: usize,
     device_rate: u32,
     target_rate: u32,
@@ -1011,22 +1017,25 @@ impl Capture {
         }
 
         if playing != self.was_tts_active {
-            self.set_playback(playing);
-            if !playing {
-                // Playback ended. If the user is mid-sentence, that's the
-                // barge-in that ended it — keep listening to them. If not,
-                // let the room echo decay before trusting the microphone.
-                if !self.speaking() {
-                    self.post_tts_cooldown = Some(Instant::now());
-                }
+            if playing {
+                self.post_tts_cooldown = None;
+                self.set_playback(true);
+            } else if self.speaking() {
+                // The barge-in that ended it: keep listening to them.
+                self.set_playback(false);
+            } else {
+                // The room's echo of MAVIS fades for a moment: still heard
+                // against it, not ignored, so speech started straight
+                // after MAVIS keeps its first words.
+                self.post_tts_cooldown = Some(Instant::now());
             }
             self.was_tts_active = playing;
         }
         if let Some(start) = self.post_tts_cooldown {
-            if start.elapsed() < Duration::from_millis(250) {
-                return;
+            if start.elapsed() >= POST_TTS_ECHO || self.speaking() {
+                self.set_playback(false);
+                self.post_tts_cooldown = None;
             }
-            self.post_tts_cooldown = None;
         }
 
         let mono: Vec<f32> = if self.channels <= 1 {
@@ -1110,7 +1119,8 @@ impl Capture {
             }
             info!("STT: shipping utterance ({} samples)", utterance.len());
             let ended = std::time::Instant::now();
-            if let Err(e) = self.tx.try_send((utterance, ended)) {
+            let started = self.speech_started.take().unwrap_or(ended);
+            if let Err(e) = self.tx.try_send((utterance, started, ended)) {
                 // The transcriber is behind; say so rather than lose it silently.
                 warn!("STT: dropped an utterance — transcription is still busy ({})", e);
                 abandon(self);
@@ -1129,6 +1139,7 @@ impl Capture {
             // The VAD ended an utterance and dropped it as room noise.
             abandon(self);
         } else if !was_speaking && now_speaking {
+            self.speech_started = Some(Instant::now());
             if let Some(ref sstx) = self.speech_start {
                 let _ = sstx.try_send(Speech::Started);
             }
@@ -1229,6 +1240,7 @@ mod vad_tests {
             stream_opened_at: Instant::now() - STREAM_SETTLE_TIME * 2,
             was_tts_active: false,
             post_tts_cooldown: None,
+            speech_started: None,
             channels: 1,
             device_rate: 16_000,
             target_rate: 16_000,
@@ -1383,6 +1395,27 @@ mod vad_tests {
         let got = feed(&mut v, &rest);
         assert_eq!(got.len(), 1, "never shipped");
         assert!(got[0].0.len() > 16000 / 2, "only the end of it: {} samples", got[0].0.len());
+    }
+
+    /// Speaking the moment MAVIS stops: heard from the first word, not
+    /// ignored while its echo fades.
+    #[test]
+    fn talking_straight_after_mavis_is_heard() {
+        use std::sync::atomic::Ordering;
+        let (mut c, mut rx, _) = capture(crate::listen::ListenMode::Always);
+        let mut sd = 13;
+        shipped(&mut c, &mut rx, &noise(0.03, 60, &mut sd));
+        c.tts_active.store(true, Ordering::SeqCst);
+        shipped(&mut c, &mut rx, &speech(0.25, 0.03, 3000, &mut sd)); // MAVIS's own voice
+        c.tts_active.store(false, Ordering::SeqCst);
+        let mut reply = speech(0.6, 0.03, 1200, &mut sd);
+        reply.extend(noise(0.03, 40, &mut sd));
+        for chunk in reply.chunks(1024) {
+            c.on_samples(chunk);
+        }
+        let got: Vec<Utterance> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(got.len(), 1, "what they said straight after was lost");
+        assert!(got[0].0.len() >= 16000, "the start was cut: {} samples", got[0].0.len());
     }
 
     /// Over MAVIS's voice: a cough doesn't pause it, a lone "stop" still
