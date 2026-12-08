@@ -134,6 +134,7 @@ const READ_ONLY_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("flatpak", &["list", "info", "search"]),
     ("git", &["status", "log", "diff", "show", "branch", "remote"]),
     ("xdg-mime", &["query"]),
+    ("mmsg", &["get"]),
     ("brightnessctl", &["", "get", "info", "max", "-l", "-m"]),
 ];
 
