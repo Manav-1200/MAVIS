@@ -388,8 +388,8 @@ DECIDE_CHOICES = {
 }
 
 # Functions picked straight away need no thought: they're named actions.
-# These are commands and look-ups, which do: a quick pick of one is
-# thought through before it's used.
+# These are commands and look-ups. A look-up picked for a question is used
+# as it is; for anything else, these are thought through first.
 THINK_FIRST = {
     "run_command",
     "system_changes",
@@ -598,6 +598,9 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
             "It hasn't run, so don't say it has."
         ),
         {"role": "assistant", "content": "Should I close Firefox? Anything unsaved might be lost."},
+        # A "no": what wasn't done, said back plainly.
+        task("They said no, so you didn't delete notes.txt. Nothing ran."),
+        {"role": "assistant", "content": "Okay, notes.txt stays."},
     ]
     return messages[:-1] + example + [task(fact)]
 
