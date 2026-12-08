@@ -3452,4 +3452,41 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 91. A full review of the conversation path
+
+**What happened:** asked to check everything for hidden bugs, odd replies and MAVIS talking to itself, the whole path was read end to end: hearing (VAD, transcription, who it was said to), the planner, the permission gate, the executor and speech queue, the worker bridge and its lifecycle, and the worker (request handling, model choice, the reply's shaping). Found, several from earlier rounds of mine:
+
+1. **Its own voice could be answered.** The own-voice check only ran while MAVIS was still speaking when the transcript came back; heard over its voice but transcribed after it stopped, MAVIS's words were taken for the user's. Clearing the speaking flag sooner (§90) widened that window.
+2. **"One moment" was never treated as an aside** (§88 didn't work): the permission gate passed on only the plan, dropping the "aside" mark, so the speech queue recorded every "one sec" as an answer.
+3. **One failed request killed the worker.** A lost answer was treated as a crash: dropping the process handle killed it (it's spawned to die with its handle), every model reloaded, and the request was sent again on top; two in a minute marked the worker unavailable for good. The worker also closed the connection, rather than answering, when a request raised an unexpected error. And the reword check (§89) called a property as a method, which raised exactly such an error.
+4. **Stopping and pausing MAVIS waited for commands:** the executor handled them in the same queue as plans, so while a command ran (up to 30 s), talking over MAVIS or "stop" did nothing.
+5. **A pause before a sentence started was ignored,** so MAVIS began speaking over the user; and a resume then could leave it held for good.
+6. **Lists were cut to their first line:** replies were trimmed at the first line break, and generation stopped there.
+7. **Short answers vanished from the conversation:** a user turn found anywhere inside MAVIS's previous reply ("no", "okay") was dropped as an echo, so the model never saw it in the history.
+8. **"One moment" was cancelled by the wrong answer:** any response from the worker stopped it, including a summary or the answer to half a request.
+9. **Errors were read out raw** ("Sorry, I encountered an error: …"), including ones from a background summary.
+10. **"One moment" lines went into the conversation summary.**
+11. **"I'll close it if you say so" lost its first sentence** to the empty-promise filter.
+12. **The bridge's idle unload was dead code** (health checks kept it from ever being idle) that would have unloaded speech recognition, against the worker's own rule.
+
+**Decision:** each fixed where it starts:
+- **Utterances say whether they were heard over MAVIS's voice or its fading echo,** and those are checked against what it said, whenever the transcript comes back.
+- **The gate passes the whole plan event on.**
+- **A lost answer is a crash only if the worker process is gone;** otherwise the request fails and the worker keeps running. A worker that's alive but doesn't answer three health checks in a row is restarted. **The worker answers every request,** with an error if one fails. The reword check reads the property.
+- **Stopping, pausing and resuming speech have their own listener** in the speech queue, apart from plans.
+- **A pause holds the next sentence even before it plays;** resuming always clears it.
+- **Line breaks become sentence ends,** both when trimming a reply and when deciding it's complete; three sentences still the most.
+- **Only a whole reply heard back, or a long piece of one, counts as an echo** in the history.
+- **Only the answer to the request waited on stops its "one moment".**
+- **Errors are logged in full and said plainly** ("something went wrong on my side"); a failed summary is retried quietly.
+- **Asides are kept out of the summary;** conditional and question sentences aren't empty promises.
+- **The bridge no longer unloads the worker's models;** the worker manages its own.
+
+**Evidence:**
+- **Reasoned:** from reading the code paths above.
+- **Proven:** 344 + 347 tests pass, including an aside staying an aside through the gate, a pause between sentences holding and releasing, "one moment" not cancelled by another request's answer, speech heard over the echo marked for the own-voice check, and speech in a quiet room not. List joining, the history's echo rule and the promise filter were run on examples. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the sixteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
