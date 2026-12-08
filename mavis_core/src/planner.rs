@@ -1504,12 +1504,25 @@ impl Planner {
                 if let Some(app) = app.filter(|a| !just_opened && !grounded(a, said, &self.apps)) {
                     return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", app));
                 }
-                match window_for(app, &windows, &self.apps).and_then(|w| w.id) {
-                    Some(id) => Ok(serde_json::json!([{"type": "move_to_workspace", "window": id, "index": index}])),
-                    None => Err(match app {
-                        None => "Nothing changed: you can't tell which window they mean.".to_string(),
-                        Some(t) => format!("Nothing changed: {} isn't open.", t),
-                    }),
+                match (window_for(app, &windows, &self.apps).and_then(|w| w.id), app) {
+                    (Some(id), _) => Ok(serde_json::json!([{"type": "move_to_workspace", "window": id, "index": index}])),
+                    (None, None) => Err("Nothing changed: you can't tell which window they mean.".to_string()),
+                    // Not open yet: opened there ("open Firefox on workspace
+                    // 2" was told "Firefox isn't open").
+                    (None, Some(t)) => match open_plan(t, &self.apps) {
+                        Ok(open) => {
+                            if let Some(name) = launched_app(&open, &self.apps) {
+                                if let Ok(mut last) = self.last_opened.lock() {
+                                    *last = Some(name);
+                                }
+                            }
+                            let mut plan = vec![serde_json::json!({"type": "workspace", "index": index})];
+                            plan.extend(open.as_array().cloned().unwrap_or_else(|| vec![open.clone()]));
+                            plan.push(serde_json::json!({"type": "note", "text": format!("{}open {} on workspace {}.", DONE, t, index)}));
+                            Ok(serde_json::Value::Array(plan))
+                        }
+                        Err(_) => Err(format!("Nothing changed: {} isn't open.", t)),
+                    },
                 }
             }
             "fullscreen_focused" => fullscreen_plan(None, &windows, &self.apps),
@@ -3094,6 +3107,18 @@ mod tests {
             "Nothing was done: the user is already on workspace 2."
         );
         assert!(planner.action_plan("workspace 1", "switch to workspace one").await.is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Moving an app that isn't open to a workspace opens it there.
+    #[tokio::test]
+    async fn an_app_not_open_is_opened_on_the_workspace() {
+        let (planner, _rx, dir) = planner_with_pending_change("open_on");
+        let plan = planner.action_plan("move_to_workspace 2 Webby", "open webby on workspace two").await.unwrap();
+        let plan = with_tell(plan, "move_to_workspace 2 Webby");
+        assert_eq!(plan[0], serde_json::json!({"type": "workspace", "index": 2}));
+        assert_eq!(plan.as_array().unwrap().last().unwrap()["fact"], format!("{}open Webby on workspace 2.", DONE));
+        assert!(plan.as_array().unwrap().len() >= 3, "nothing launched: {}", plan);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
