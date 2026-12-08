@@ -10,6 +10,7 @@ from typing import Any
 
 from .prompts import (
     AGREED_GRAMMAR,
+    COMMANDS,
     MORE_GRAMMAR,
     NEXT_PART,
     REFUSED_GRAMMAR,
@@ -699,22 +700,10 @@ class LlamaEngine:
                 if not self._think:
                     grammar = calls_only(grammar)
                 else:
-                    quick = self._complete(
-                        manual_prompt,
-                        max_tokens,
-                        temperature,
-                        {"grammar": self._grammar(calls_only(grammar))},
-                        early=False,
-                    )
-                    picked = re.search(r'"name": "(\w+)"', quick[0])
-                    name = picked.group(1) if picked else ""
                     # Asked whether it wants an action at all, an answer, or
-                    # was just talk. Talk and questions are answered here; a
-                    # question for a command still goes on to it.
+                    # was just talk. Talk is answered here.
                     wants = wants or ("do" if note(messages) else self._wants(messages))
-                    quick_action = bool(name) and name not in THINK_FIRST
-                    told = quick_action and wants == "tell"
-                    if wants == "chat" or told:
+                    if wants == "chat":
                         reply = self._complete(
                             manual_prompt,
                             max_tokens,
@@ -723,10 +712,47 @@ class LlamaEngine:
                             early=True,
                         )
                         return self._result(reply, started)
-                    if quick_action:
-                        return self._result(quick, started)
-                    # Wanting words ("tell me a joke") may end in words.
-                    kind = "function" if wants == "do" else "think"
+                    if wants == "tell":
+                        # A question: answered from the facts at once, or a
+                        # look-up it chose (not one forced on it). Only a
+                        # command is thought through: forcing a call and
+                        # thinking about it took 4-13 s for answers the
+                        # facts already had.
+                        first = self._complete(
+                            manual_prompt,
+                            max_tokens,
+                            temperature,
+                            {"grammar": self._grammar(grammar)},
+                            early=True,
+                        )
+                        picked = re.search(r'"name": "(\w+)"', first[0])
+                        name = picked.group(1) if picked else ""
+                        if name and name not in THINK_FIRST:
+                            # Something that changes things, for a question:
+                            # answered in words instead.
+                            first = self._complete(
+                                manual_prompt,
+                                max_tokens,
+                                temperature,
+                                {"grammar": self._grammar(REPLY_GRAMMAR)},
+                                early=True,
+                            )
+                        if name not in COMMANDS:
+                            return self._result(first, started)
+                        kind = "think"
+                    else:
+                        quick = self._complete(
+                            manual_prompt,
+                            max_tokens,
+                            temperature,
+                            {"grammar": self._grammar(calls_only(grammar))},
+                            early=False,
+                        )
+                        picked = re.search(r'"name": "(\w+)"', quick[0])
+                        name = picked.group(1) if picked else ""
+                        if name and name not in THINK_FIRST:
+                            return self._result(quick, started)
+                        kind = "function"
                     if hand_over:
                         return {"hand_over": kind, "grammar": grammar}
                     manual_prompt, _ = self._think_through(
