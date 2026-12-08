@@ -99,6 +99,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **MAVIS no longer answers its own voice** when what it heard is transcribed after it stopped speaking.
+- **One failed request no longer restarts the whole worker** (and every model with it); a request that fails is answered with an error instead of a dropped connection.
+- **"Stop" and talking over MAVIS work while a command is running.**
+- **"One moment" is treated as an aside,** isn't cancelled by another request's answer, and stays out of the conversation summary.
+- **Lists are spoken whole,** not just their first line; short answers like "no" stay in the conversation.
+- **Errors are said plainly,** not read out as jargon.
 - **Quicker replies to chat and questions:** what you want is worked out first, so talk is answered straight away.
 - **Talking straight after MAVIS is heard:** speech already under way when it starts speaking is kept, the first moment after it stops is heard rather than ignored, and its closing flourish no longer counts as it still talking.
 - **"One moment" no longer comes just before a quick answer** (it waits 5 seconds).
