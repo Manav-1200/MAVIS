@@ -712,47 +712,37 @@ class LlamaEngine:
                             early=True,
                         )
                         return self._result(reply, started)
-                    if wants == "tell":
-                        # A question: answered from the facts at once, or a
-                        # look-up it chose (not one forced on it). Only a
-                        # command is thought through: forcing a call and
-                        # thinking about it took 4-13 s for answers the
-                        # facts already had.
-                        first = self._complete(
+                    # Something to do or a question: a call is picked
+                    # straight away. Left free to reply, the built-in model
+                    # answered questions it hadn't looked up ("the packages
+                    # updated were: pacman, systemctl…", from the tools list).
+                    quick = self._complete(
+                        manual_prompt,
+                        max_tokens,
+                        temperature,
+                        {"grammar": self._grammar(calls_only(grammar))},
+                        early=False,
+                    )
+                    picked = re.search(r'"name": "(\w+)"', quick[0])
+                    name = picked.group(1) if picked else ""
+                    look_up = name in THINK_FIRST and name not in COMMANDS
+                    if wants == "tell" and name and name not in THINK_FIRST:
+                        # Something that changes things, for a question:
+                        # answered in words.
+                        reply = self._complete(
                             manual_prompt,
                             max_tokens,
                             temperature,
-                            {"grammar": self._grammar(grammar)},
+                            {"grammar": self._grammar(REPLY_GRAMMAR)},
                             early=True,
                         )
-                        picked = re.search(r'"name": "(\w+)"', first[0])
-                        name = picked.group(1) if picked else ""
-                        if name and name not in THINK_FIRST:
-                            # Something that changes things, for a question:
-                            # answered in words instead.
-                            first = self._complete(
-                                manual_prompt,
-                                max_tokens,
-                                temperature,
-                                {"grammar": self._grammar(REPLY_GRAMMAR)},
-                                early=True,
-                            )
-                        if name not in COMMANDS:
-                            return self._result(first, started)
-                        kind = "think"
-                    else:
-                        quick = self._complete(
-                            manual_prompt,
-                            max_tokens,
-                            temperature,
-                            {"grammar": self._grammar(calls_only(grammar))},
-                            early=False,
-                        )
-                        picked = re.search(r'"name": "(\w+)"', quick[0])
-                        name = picked.group(1) if picked else ""
-                        if name and name not in THINK_FIRST:
-                            return self._result(quick, started)
-                        kind = "function"
+                        return self._result(reply, started)
+                    # A named action, or a look-up for a question, is used
+                    # as picked; only a command is thought through.
+                    if name and (name not in THINK_FIRST or (look_up and wants == "tell")):
+                        return self._result(quick, started)
+                    # Wanting words ("tell me a joke") may end in words.
+                    kind = "function" if wants == "do" else "think"
                     if hand_over:
                         return {"hand_over": kind, "grammar": grammar}
                     manual_prompt, _ = self._think_through(
