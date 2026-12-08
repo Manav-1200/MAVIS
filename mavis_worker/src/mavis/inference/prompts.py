@@ -632,12 +632,18 @@ def parrots(reply: str, heard: str) -> bool:
     return any(tuple(back[i : i + PARROT_RUN]) in runs for i in range(len(back) - PARROT_RUN + 1))
 
 
-def spoken(reply: str, heard: str = "") -> bool:
+def spoken(reply: str, heard: str = "", before: str = "") -> bool:
     """Whether a reply is fit to say out loud: a sentence, not a number, a
-    label or their own words said back."""
+    label, their own words said back, or its own last reply again (asked
+    "Mavis.", it said the answer before word for word)."""
     text = reply.strip()
+    again = bool(before.strip()) and _words(text) == _words(before)
     return not (
-        NOT_SPOKEN.search(text) or BARE.match(text) or LABEL.match(text) or parrots(text, heard)
+        NOT_SPOKEN.search(text)
+        or BARE.match(text)
+        or LABEL.match(text)
+        or parrots(text, heard)
+        or again
     )
 
 
@@ -665,7 +671,8 @@ def reword_messages(messages: list[dict[str, str]], said: str) -> list[dict[str,
     """Ask for a reply again, as a sentence that can be said."""
     note = (
         f'[Not from the user. Your reply was "{said}", which isn\'t a natural spoken reply'
-        " (a label, a bare number, or their own words said back). Answer them in your own words,"
+        " (a label, a bare number, their own words said back, or your last reply again). Answer"
+        " what they just said, in your own words,"
         ' in one or two full sentences, no labels or lists, talking to them as "you".]'
     )
     return [*messages, {"role": "user", "content": note}]
