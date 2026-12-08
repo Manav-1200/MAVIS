@@ -36,7 +36,9 @@ impl ContextEngine {
     }
 
     pub async fn process_event(&mut self, event: Event) -> Result<()> {
-        {
+        // What's worth keeping: the conversation, not the screen's 2 s poll.
+        let kept = Self::conversational(&event);
+        if kept {
             let mut wm = self.memory.working.write().await;
             // Only conversational events go in the ring. ContextUpdate fires
             // every 2 s and UiStateChange on every transition, so storing
@@ -44,16 +46,7 @@ impl ContextEngine {
             // and evicted the actual conversation — which is the only thing
             // the planner reads back. The context itself isn't lost: it
             // lives in dedicated fields (active_window, project).
-            if matches!(
-                event.event_type,
-                EventType::UserIntent
-                    | EventType::WorkerResponse
-                    | EventType::PlanReady
-                    | EventType::ActionComplete
-                    | EventType::SystemWake
-            ) {
-                wm.push_event(event.clone());
-            }
+            wm.push_event(event.clone());
         }
 
         let event_type = event.event_type.clone();
@@ -91,6 +84,9 @@ impl ContextEngine {
                 self.route_worker_response(event).await?;
             }
 
+            // File changes (Downloads, Desktop) aren't a picture of the
+            // screen; read as one, every download logged a parse warning.
+            EventType::ContextUpdate if event.source == "file_watcher" => {}
             EventType::ContextUpdate => {
                 if let Some(payload) = event.payload.as_object() {
                     match serde_json::from_value::<ContextSnapshot>(serde_json::Value::Object(payload.clone())) {
@@ -139,8 +135,9 @@ impl ContextEngine {
                         let mut wm = self.memory.working.write().await;
                         wm.set_active_plan(plan.clone());
                     }
-                    // What MAVIS actually said, for later recall.
-                    if let Some(text) = plan.get("text").and_then(|t| t.as_str()) {
+                    // What MAVIS actually said, for later recall; "one
+                    // moment" isn't.
+                    if let Some(text) = plan.get("text").and_then(|t| t.as_str()).filter(|_| event.payload["aside"] != true) {
                         let recall = self.memory.recall.lock().await;
                         if let Err(e) =
                             recall.record("mavis", text, &event.timestamp.to_rfc3339())
@@ -245,10 +242,25 @@ impl ContextEngine {
             }
         }
 
-        // Phase 5 — debounced save of working memory to disk
-        self.maybe_save().await;
+        // Saved when the conversation changes, at most once a second: the
+        // screen's poll wrote it to disk every 2 s for nothing.
+        if kept {
+            self.maybe_save().await;
+        }
 
         Ok(())
+    }
+
+    /// Events that are the conversation, as the planner reads it back:
+    /// what was said, what MAVIS said or did, and what a command printed.
+    /// Worker replies repeat the plan's words, and every spoken reply's
+    /// completion took a slot too, so 50 slots held ten exchanges.
+    fn conversational(event: &Event) -> bool {
+        match event.event_type {
+            EventType::UserIntent | EventType::PlanReady | EventType::SystemWake => true,
+            EventType::ActionComplete => event.payload["action_type"] == "shell",
+            _ => false,
+        }
     }
 
     async fn route_worker_response(&self, event: Event) -> Result<()> {
@@ -344,5 +356,24 @@ impl ContextEngine {
             }
             *last = Instant::now();
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(event_type: EventType, payload: serde_json::Value) -> Event {
+        Event { id: uuid::Uuid::new_v4(), timestamp: chrono::Utc::now(), source: "test".into(), event_type, payload }
+    }
+
+    /// The ring keeps the conversation, not its echoes.
+    #[test]
+    fn only_the_conversation_takes_a_slot() {
+        assert!(ContextEngine::conversational(&event(EventType::UserIntent, serde_json::json!({}))));
+        assert!(ContextEngine::conversational(&event(EventType::PlanReady, serde_json::json!({}))));
+        assert!(ContextEngine::conversational(&event(EventType::ActionComplete, serde_json::json!({"action_type": "shell"}))));
+        assert!(!ContextEngine::conversational(&event(EventType::ActionComplete, serde_json::json!({"action_type": "say"}))));
+        assert!(!ContextEngine::conversational(&event(EventType::WorkerResponse, serde_json::json!({}))));
+        assert!(!ContextEngine::conversational(&event(EventType::ContextUpdate, serde_json::json!({}))));
     }
 }
