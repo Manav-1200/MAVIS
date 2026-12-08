@@ -102,6 +102,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **"One moment" and other replies are no longer held back while a command runs,** and choosing a command no longer cancels "one moment".
+- **MAVIS keeps far more of the conversation in mind:** only what was said and done takes up its memory.
+- **The orb:** green only while something is being done; listening is teal, apart from idle's blue.
+- **No pause after an answer when MAVIS has more to say.**
+- **The time to answer "Shall I?" starts once the question has been said.**
+- **"…, Mavis?" at the end of a request is no longer taken as part of it.**
+- **Typed requests show in the conversation; file changes no longer log warnings.**
 - **Questions are looked up again instead of answered from guesses**, which made up update lists and counts.
 - **A question asked soon after calling MAVIS is no longer dropped** because the sentence itself was long.
 - **MAVIS no longer says your words back** ("Mavis." to "Mavis.").
