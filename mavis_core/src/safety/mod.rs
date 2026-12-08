@@ -193,13 +193,17 @@ impl PermissionGate {
         }
 
         match assessment.verdict {
+            // Passed on whole: "aside" ("one moment") was dropped here, so
+            // the speech queue took every aside for an answer.
             Verdict::Allow => {
+                let mut payload = event.payload.clone();
+                payload["plan"] = plan;
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
                     timestamp: chrono::Utc::now(),
                     source: "permission_gate".to_string(),
                     event_type: EventType::PlanApproved,
-                    payload: serde_json::json!({ "plan": plan }),
+                    payload,
                 });
             }
             Verdict::Confirm => {
@@ -507,6 +511,15 @@ mod tests {
     }
 
     /// Dry run: the question says what would run, not only why it's asking.
+    #[tokio::test]
+    async fn an_aside_stays_an_aside() {
+        let mut r = rig("aside");
+        let plan = serde_json::json!({ "plan": [{ "type": "say", "text": "One sec." }], "aside": true });
+        r.gate.review(event(EventType::PlanReady, plan)).await;
+        let approved = std::iter::from_fn(|| r.rx.try_recv().ok()).find(|e| e.event_type == EventType::PlanApproved).unwrap();
+        assert_eq!(approved.payload["aside"], true);
+    }
+
     #[tokio::test]
     async fn a_held_action_is_read_out_before_it_runs() {
         let mut r = rig("echo");
