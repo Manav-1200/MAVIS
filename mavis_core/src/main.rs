@@ -1109,9 +1109,6 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Is this one of MAVIS's own windows (the orb)? By pid where the
-/// compositor reports one; by title for backends that don't (minifb sets
-/// no app_id, so it shows up as "unknown" with the title "MAVIS").
 /// What MAVIS says when it couldn't hear: the reason the worker gave, in
 /// plain words.
 fn hearing_failure_line(worker_error: Option<&str>) -> &'static str {
@@ -1133,6 +1130,9 @@ fn hand_focus_back(already: bool, since_open: std::time::Duration) -> bool {
     !already && since_open <= std::time::Duration::from_secs(20)
 }
 
+/// Is this one of MAVIS's own windows (the orb)? By pid where the
+/// compositor reports one; by title for backends that don't (minifb sets
+/// no app_id, so it shows up as "unknown" with the title "MAVIS").
 fn is_own_window(w: &WindowInfo) -> bool {
     w.pid == Some(std::process::id())
         || (w.window_title == "MAVIS" && (w.app_name.is_empty() || w.app_name == "unknown"))
