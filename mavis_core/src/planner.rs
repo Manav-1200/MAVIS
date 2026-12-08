@@ -1203,7 +1203,16 @@ impl Planner {
             }
             EventType::WorkerResponse => {
                 info!("Planner: received WorkerResponse");
-                *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                // Only the answer to the request waited on stops its "one
+                // moment": a summary, or the answer to half a request the
+                // user went on to finish, isn't it.
+                let answers = event.payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
+                {
+                    let mut waiting = self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner());
+                    if answers.is_some() && *waiting == answers {
+                        *waiting = None;
+                    }
+                }
                 self.handle_worker_response(event).await?;
             }
             EventType::ActionComplete => self.action_done(&event).await,
@@ -2232,19 +2241,25 @@ impl Planner {
             "summary_failed" => {
                 self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
             }
+            // A background summary that failed is tried again later, quietly.
+            "error" if payload["request_type"] == "summarise" => {
+                self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
+            }
             "error" => {
                 let error_msg = payload
                     .get("error")
                     .and_then(|e| e.as_str())
                     .unwrap_or("Unknown worker error");
-
+                // The detail goes to the log; read out, it was jargon.
+                warn!("Planner: the worker failed — {}", error_msg);
+                *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 let plan_event = Event {
                     id: uuid::Uuid::new_v4(),
                     timestamp: chrono::Utc::now(),
                     source: "planner".to_string(),
                     event_type: EventType::PlanReady,
                     payload: serde_json::json!({
-                        "plan": {"type": "say", "text": format!("Sorry, I encountered an error: {}", error_msg)}
+                        "plan": {"type": "say", "text": "Sorry, something went wrong on my side, so I couldn't do that."}
                     }),
                 };
                 self.bus.publish(plan_event);
@@ -3463,20 +3478,27 @@ mod tests {
         assert_eq!(said.len(), 1);
         assert_eq!(said[0].payload["aside"], true);
 
-        planner.handle_event(utterance("what time is it")).await.unwrap();
-        planner
-            .handle_event(Event {
-                id: uuid::Uuid::new_v4(),
-                timestamp: chrono::Utc::now(),
-                source: "worker".into(),
-                event_type: EventType::WorkerResponse,
-                payload: serde_json::json!({"type": "response", "result": {"content": "Nine thirty."}}),
-            })
-            .await
-            .unwrap();
+        let answer = |id: uuid::Uuid| Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "worker".into(),
+            event_type: EventType::WorkerResponse,
+            payload: serde_json::json!({"type": "response", "result": {"content": "Nine thirty."}, "intent_id": id.to_string()}),
+        };
+        let asked = utterance("what time is it");
+        planner.handle_event(asked.clone()).await.unwrap();
+        planner.handle_event(answer(asked.id)).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
         let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
         assert_eq!(asides, 0, "answered in time");
+
+        // The answer to something else doesn't count.
+        let asked = utterance("what's the weather");
+        planner.handle_event(asked).await.unwrap();
+        planner.handle_event(answer(uuid::Uuid::new_v4())).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
+        assert_eq!(asides, 1, "still waiting on its own answer");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
