@@ -107,6 +107,16 @@ def _heard(messages: list[dict]) -> str:
     return "" if last.startswith("[Not from the user") else last
 
 
+def _before(messages: list[dict]) -> str:
+    """MAVIS's last reply, when the user has just spoken."""
+    if not _heard(messages):
+        return ""
+    for m in reversed(messages[:-1]):
+        if m.get("role") == "assistant":
+            return str(m.get("content", ""))
+    return ""
+
+
 class WorkerServer:
     def __init__(self, socket_path: str = "/tmp/mavis_worker.sock"):
         self.socket_path = socket_path
@@ -390,13 +400,13 @@ class WorkerServer:
             if (
                 everyday is not self.builtin
                 or result.get("action")
-                or spoken(said, _heard(messages))
+                or spoken(said, _heard(messages), _before(messages))
             ):
                 return self._kept(result, messages, grammar, actions, max_tokens, temperature)
             if spoken(said):
-                # Their own words said back ("Mavis." to "Mavis."): the same
+                # Their own words, or its last reply, said back: the same
                 # model answers again, told so; no need for the work model.
-                print("[worker] Said their words back — worded again", flush=True)
+                print("[worker] Said back what was already said — worded again", flush=True)
                 return everyday.chat(
                     messages=reword_messages(messages, said),
                     max_tokens=max_tokens,
@@ -439,7 +449,7 @@ class WorkerServer:
             with Usage("work model"):
                 # Thought through, so it can still answer in words.
                 return self.engine.work(messages, grammar, "think", max_tokens, temperature)
-        if not spoken(said, _heard(messages)) and self.engine.is_loaded:
+        if not spoken(said, _heard(messages), _before(messages)) and self.engine.is_loaded:
             print("[worker] Reply not fit to say — worded again", flush=True)
             with Usage("work model"):
                 return self.engine.chat(
