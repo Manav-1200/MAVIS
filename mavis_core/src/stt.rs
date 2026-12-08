@@ -166,6 +166,9 @@ const BARGE_IN_CONFIRM_FRAMES: usize = 12;
 /// a 4-second memory — so it follows a quiet passage down without chasing
 /// every gap between words.
 const ECHO_DECAY: f32 = 0.995;
+/// But never below this share of the loudest MAVIS has been in this reply:
+/// after a quieter passage, its next loud word paused its own reply.
+const ECHO_FLOOR: f32 = 0.8;
 /// Frames of *audible* playback spent measuring MAVIS's own voice before
 /// barge-in can trigger. Counted from when sound actually arrives, not
 /// from when playback was requested: synthesis takes about a second, and
@@ -214,6 +217,10 @@ struct EnergyVad {
     playback: bool,
     /// The loudest MAVIS has recently been heard at, decaying.
     echo_level: f32,
+    /// The loudest MAVIS's voice has arrived during this reply.
+    echo_peak: f32,
+    /// What the user had said when MAVIS started speaking, to be sent on.
+    cut_short: Option<Vec<f32>>,
     playback_grace: usize,
     playback_preroll: usize,
     /// Frames still to measure before detection starts.
@@ -272,6 +279,8 @@ impl EnergyVad {
             noise_floor: INITIAL_NOISE_FLOOR,
             playback: false,
             echo_level: 0.0,
+            cut_short: None,
+            echo_peak: 0.0,
             playback_grace: 0,
             playback_preroll: cfg.sample_rate as usize * PLAYBACK_PREROLL_MS / 1000,
             calibration_left: CALIBRATION_FRAMES,
@@ -341,7 +350,8 @@ impl EnergyVad {
 
     /// Track the loudest recent playback, with a slow decay.
     fn note_echo(&mut self, level: f32) {
-        self.echo_level = (self.echo_level * ECHO_DECAY).max(level);
+        self.echo_peak = self.echo_peak.max(level);
+        self.echo_level = (self.echo_level * ECHO_DECAY).max(level).max(self.echo_peak * ECHO_FLOOR);
     }
 
     /// Tell the VAD whether MAVIS is speaking. Entering playback starts
@@ -354,12 +364,16 @@ impl EnergyVad {
         }
         self.playback = on;
         if on && self.is_speaking {
-            // The user was already talking when MAVIS started: their
-            // utterance is kept, and talking on pauses MAVIS as any
-            // barge-in does. Starting over lost what they'd said.
-            self.playback_grace = 0;
-        } else if on {
+            // The user was already talking when MAVIS started: what they
+            // said so far goes on as it is, and anything after is heard
+            // against MAVIS's voice. Carrying on as if MAVIS were silent
+            // took its voice for theirs and paused it at once; starting
+            // over lost what they'd said.
+            self.cut_short = self.finish("SPEECH END (MAVIS started speaking)");
+        }
+        if on {
             self.echo_level = 0.0;
+            self.echo_peak = 0.0;
             self.playback_grace = PLAYBACK_GRACE_FRAMES;
             self.reset();
         }
@@ -1063,7 +1077,7 @@ impl Capture {
             let _ = self.energy_tx.try_send(frame_energy);
         }
 
-        let (was_speaking, result, max_energy, now_speaking, loud, too_quiet) = {
+        let (was_speaking, result, max_energy, now_speaking, loud, too_quiet, cut) = {
             let mut g = match self.vad.lock() {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
@@ -1071,7 +1085,10 @@ impl Capture {
             let was = g.is_speaking;
             let r = g.process(&resampled);
             let quiet = std::mem::take(&mut g.too_quiet);
-            (was, r, g.last_max_energy, g.is_speaking, g.loud_frames(), quiet)
+            // Cut short as MAVIS started: sent on first.
+            let cut = g.cut_short.take();
+            let is_cut = cut.is_some();
+            (was, cut.or(r), g.last_max_energy, g.is_speaking, g.loud_frames(), quiet, is_cut)
         };
         if too_quiet {
             warn!(
@@ -1090,7 +1107,7 @@ impl Capture {
             self.cut_off = true;
         }
 
-        if (now_speaking || result.is_some()) && (playing || self.post_tts_cooldown.is_some()) {
+        if (now_speaking || (result.is_some() && !cut)) && (playing || self.post_tts_cooldown.is_some()) {
             self.over_voice = true;
         }
 
@@ -1141,7 +1158,9 @@ impl Capture {
                 let _ = sstx.try_send(Speech::Ended);
             }
             self.listen.shipped();
-            self.was_hearing = false;
+            // Still hearing (always on): no fresh "listening" over the
+            // "thinking" just shown. Push to talk's window closes here.
+            self.was_hearing = self.listen.hearing();
             self.cut_off = false;
             if !playing {
                 self.publish_state("thinking");
@@ -1402,6 +1421,21 @@ mod vad_tests {
         assert!(!got.is_empty() || !got2.is_empty(), "utterance never shipped");
     }
 
+    /// A quieter passage, then louder words again: still MAVIS, not the
+    /// user, so it doesn't pause itself mid-sentence.
+    #[test]
+    fn mavis_getting_louder_again_is_still_mavis() {
+        let mut sd = 15;
+        let mut v = vad();
+        feed(&mut v, &noise(0.03, 60, &mut sd));
+        v.set_playback(true);
+        let mut voice = speech(0.25, 0.03, 2000, &mut sd);
+        voice.extend(speech(0.12, 0.03, 6000, &mut sd));
+        voice.extend(speech(0.25, 0.03, 2000, &mut sd));
+        let got = feed(&mut v, &voice);
+        assert!(got.is_empty() && !v.is_speaking, "MAVIS took its own louder words for the user");
+    }
+
     /// Already talking when MAVIS starts: what was said so far is kept and
     /// the sentence ships whole.
     #[test]
@@ -1412,12 +1446,31 @@ mod vad_tests {
         feed(&mut v, &speech(0.4, 0.03, 600, &mut sd));
         assert!(v.is_speaking);
         v.set_playback(true);
-        assert!(v.is_speaking, "the sentence was thrown away");
-        let mut rest = speech(0.4, 0.03, 400, &mut sd);
-        rest.extend(noise(0.03, 40, &mut sd));
-        let got = feed(&mut v, &rest);
-        assert_eq!(got.len(), 1, "never shipped");
-        assert!(got[0].0.len() > 16000 / 2, "only the end of it: {} samples", got[0].0.len());
+        let cut = v.cut_short.take().expect("the sentence was thrown away");
+        assert!(cut.len() > 16000 / 2, "only part of it: {} samples", cut.len());
+        assert!(!v.is_speaking, "MAVIS's voice would be heard as theirs");
+        assert!(v.playback_grace > 0, "MAVIS's voice is measured before anything pauses it");
+    }
+
+    /// MAVIS starting to speak while the user is mid-sentence: what they
+    /// said is sent on, and MAVIS's own voice doesn't pause it.
+    #[test]
+    fn mavis_starting_over_the_user_doesnt_pause_itself() {
+        use std::sync::atomic::Ordering;
+        let (mut c, mut rx, _) = capture(crate::listen::ListenMode::Always);
+        let mut sd = 14;
+        shipped(&mut c, &mut rx, &noise(0.03, 60, &mut sd));
+        for chunk in speech(0.4, 0.03, 900, &mut sd).chunks(1024) {
+            c.on_samples(chunk);
+        }
+        c.tts_active.store(true, Ordering::SeqCst);
+        for chunk in speech(0.3, 0.03, 2500, &mut sd).chunks(1024) {
+            c.on_samples(chunk); // MAVIS's own voice
+        }
+        let got: Vec<Utterance> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(got.len(), 1, "what they said before MAVIS spoke");
+        assert!(!got[0].3, "said before MAVIS's voice was in the room");
+        assert!(!c.cut_off, "MAVIS paused itself on its own voice");
     }
 
     /// Speaking the moment MAVIS stops: heard from the first word, not
