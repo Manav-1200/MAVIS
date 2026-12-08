@@ -1,4 +1,5 @@
-//! Manages the Python worker process: lazy spawn, health checks, crash recovery, idle kill.
+// mavis_core/src/bridge/worker_lifecycle.rs
+//! Manages the Python worker process: lazy spawn, health checks, crash recovery.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -21,7 +22,6 @@ pub struct WorkerLifecycle {
     child: Option<Child>,
     python_path: String,
     worker_module: String,
-    last_request: Instant,
     restart_count: u32,
     first_crash: Option<Instant>,
     available: bool,
@@ -37,7 +37,6 @@ impl WorkerLifecycle {
             child: None,
             python_path: python_path.into(),
             worker_module: worker_module.into(),
-            last_request: Instant::now(),
             restart_count: 0,
             first_crash: None,
             available: true,
@@ -182,8 +181,6 @@ impl WorkerLifecycle {
             writer.write_all(req_bytes).await?;
             writer.flush().await?;
 
-            self.last_request = Instant::now();
-
             // Length-prefixed read
             let read_fut = async {
                 let mut len_bytes = [0u8; 4];
@@ -194,10 +191,17 @@ impl WorkerLifecycle {
                 Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).to_string())
             };
 
+            // A lost answer is a crash only if the worker is gone. One that
+            // failed a single request, or is slow, is left running: this
+            // used to drop its handle, which killed it and reloaded every
+            // model, and the request was sent again on top.
             match timeout(REQUEST_TIMEOUT, read_fut).await {
                 Ok(Ok(resp)) => return Ok(resp),
                 Ok(Err(e)) => {
                     error!("IO error reading worker response (attempt {}): {}", attempt, e);
+                    if !self.worker_gone().await {
+                        return Err(e.into());
+                    }
                     self.record_crash();
                     if attempt == 2 {
                         return Err(e.into());
@@ -205,6 +209,9 @@ impl WorkerLifecycle {
                 }
                 Err(_) => {
                     error!("Worker request timed out (attempt {})", attempt);
+                    if !self.worker_gone().await {
+                        anyhow::bail!("Worker request timed out");
+                    }
                     self.record_crash();
                     if attempt == 2 {
                         anyhow::bail!("Worker request timed out");
@@ -239,8 +246,13 @@ impl WorkerLifecycle {
         }
     }
 
-    pub fn is_idle(&self, idle_duration: Duration) -> bool {
-        self.last_request.elapsed() > idle_duration
+    /// Whether the worker process has exited (or, if it isn't ours, stopped
+    /// answering on its socket).
+    async fn worker_gone(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => !matches!(child.try_wait(), Ok(None)),
+            None => !(self.external && UnixStream::connect(SOCKET_PATH).await.is_ok()),
+        }
     }
 
     pub fn record_crash(&mut self) {
