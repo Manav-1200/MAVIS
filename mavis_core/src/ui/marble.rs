@@ -30,6 +30,8 @@ impl Rgb {
 /// (centre, main, deep glass)
 type Colours = (Rgb, Rgb, Rgb);
 const BLUE: Colours = (Rgb::from([160, 240, 255]), Rgb::from([20, 130, 255]), Rgb::from([4, 18, 55]));
+// Listening: teal, apart from idle's blue at a glance.
+const TEAL: Colours = (Rgb::from([200, 255, 245]), Rgb::from([0, 215, 200]), Rgb::from([0, 40, 44]));
 const ARCTIC: Colours = (Rgb::from([235, 250, 255]), Rgb::from([140, 195, 240]), Rgb::from([14, 28, 48]));
 const VIOLET: Colours = (Rgb::from([235, 205, 255]), Rgb::from([140, 60, 255]), Rgb::from([22, 6, 58]));
 const EMERALD: Colours = (Rgb::from([185, 255, 220]), Rgb::from([20, 200, 120]), Rgb::from([0, 38, 24]));
@@ -48,7 +50,7 @@ struct Look {
 fn look(state: OrbState) -> Look {
     let (colours, speed, breath_amp, breath_speed) = match state {
         OrbState::Idle => (BLUE, 0.25, 0.02, 1.2),
-        OrbState::Listening => (BLUE, 0.5, 0.03, 3.0),
+        OrbState::Listening => (TEAL, 0.5, 0.03, 3.0),
         OrbState::Thinking => (VIOLET, 0.9, 0.02, 2.0),
         // Speaking and asking are both MAVIS talking: one look.
         OrbState::Speaking | OrbState::Asking => (AMBER, 0.6, 0.03, 4.0),
