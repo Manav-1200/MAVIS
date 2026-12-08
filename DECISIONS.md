@@ -3489,4 +3489,56 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 92. The sixteenth run: its voice cut off, the orb, and slow answers
+
+**What happened:** a 5-minute run. MAVIS cut itself off and went slow:
+
+1. **It paused or stopped its own reply.** Seven times its voice through the speakers passed the talking-over check. Two kinds:
+   - **Louder words after a quieter passage:** its voice was remembered for only about 4 seconds, so a loud word after a quiet stretch looked like someone talking. Four of those came in one reply.
+   - **Starting to speak while the user was mid-sentence:** my change in §90 carried on with no time to measure MAVIS's voice first, so its first word paused it at once.
+2. **Its own sentence was answered.** "Today's update removed alacritty…" came back as "Update removed a lot." Two words of five matched in order, short of the own-voice check's four in five. It was taken for the user, cut the reply off, and started a command and a question about it: MAVIS talking to itself.
+3. **"Let me think" on almost every question, 5 to 11 seconds.** Every question got a forced call first. The forced call was almost always a command or a look-up, which the work model then thought through, even when the answer was already in the facts ("am I on a window manager?" took 4.9 s, "what's on workspace 2?" 8.8 s).
+4. **The orb was wrong half the time:**
+   - It went blue (idle) after "one moment" while the answer was still coming.
+   - It showed listening right after thinking.
+   - It stayed listening or idle after MAVIS resumed a paused reply.
+5. **"Workspace 1 has three windows: …" was taken for a label** and reworded. The rewording came out in the third person: "The user is using the mango window manager."
+6. **"What's on your mind?" ended answers,** and was copied from one answer into the next.
+7. **"No updates" with updates waiting:** `pacman -Qu` only knows what the last sync saw.
+8. **`pacman -Qo` asked first,** though it only reads.
+
+**Decision:**
+- **Its voice is remembered at no less than 80% of its loudest in the reply.** It still decays between replies.
+- **Already talking when MAVIS starts:** what was said goes on as it is. MAVIS's voice is then measured before anything can pause it.
+- **Its own voice:** two words it said one after the other, making up half of what was heard, count as its own voice.
+- **A question is answered straight away:** one completion that may reply or call. A reply is spoken. A look-up it chose is used. Only a command (or remembering) is thought through, by the work model. An action that changes something, chosen for a question, is answered in words instead.
+- **The orb:**
+  - The planner marks a request as being worked out. Until it's answered, asked about or fails, resting shows thinking, for at most a minute. A stop or an empty reply ends it.
+  - "One moment" ends in thinking.
+  - Between sentences it stays speaking.
+  - Resuming a paused reply shows speaking again.
+  - Shipping an utterance no longer resets hearing, so listening doesn't come back over thinking.
+- **A label is one to three words before a colon.** A rewording talks to them as "you".
+- **"…on your mind" and "what else can/do…" closers are dropped** like the other offers.
+- **The facts say `pacman -Qu` only knows the last sync, and that `checkupdates` looks for new updates,** when it's installed. `checkupdates`, `paru -Qua`, `yay -Qua`, `pacman -Qo` and `pacman -Qq` run without asking.
+
+**Considered:**
+- **Raising the talking-over ratio** (1.3 to 1.6): it stopped catching the user talking over MAVIS in the tests. The floor fixes the cause, a short memory.
+- **A longer memory alone** (15 s): it worked, but it left MAVIS's voice under-measured at the start of a reply.
+
+**Evidence:**
+- **Reasoned:** from the run's log, as above.
+- **Proven:**
+  - 346 + 349 tests pass. These include MAVIS getting louder after a quiet passage (fails without the floor), MAVIS starting over the user without pausing itself, "Update removed a lot" heard as its own voice while a different question about the same packages is not, and the new read-only commands.
+  - A dry run with a stand-in model:
+    - a question's reply is spoken after one completion;
+    - a chosen look-up is acted on;
+    - a volume change chosen for a question becomes words;
+    - a command is handed over;
+    - something to do still gets a forced call.
+  - Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the seventeenth hardware run, and how often the built-in model now answers a question in words that needed a look-up.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
