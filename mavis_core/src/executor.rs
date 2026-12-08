@@ -17,12 +17,15 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
 
+#[derive(Clone)]
 pub struct Executor {
     bus: Arc<EventBus>,
     tts_queue: TtsQueue,
     rollback: Rollback,
     /// The desktop, for closing windows.
     platform: Option<Arc<Box<dyn crate::platform::PlatformProvider>>>,
+    /// Plans that do something run one at a time, off the event loop.
+    acting: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Executor {
@@ -33,7 +36,7 @@ impl Executor {
         let rollback = Rollback::new(backup_root);
         // Copies left by an earlier run are past their window by now.
         rollback.prune();
-        Self { bus, tts_queue, rollback, platform: None }
+        Self { bus, tts_queue, rollback, platform: None, acting: Arc::default() }
     }
 
     /// Share what MAVIS says, for the echo check in the STT task.
@@ -70,17 +73,35 @@ impl Executor {
     /// queue's own listener, so they work while a plan here is still
     /// running (a command can take seconds).
     async fn handle_event(&self, event: Event) -> Result<()> {
-        match event.event_type {
-            EventType::PlanApproved => self.execute_plan(event).await,
-            _ => Ok(()),
+        if event.event_type != EventType::PlanApproved {
+            return Ok(());
         }
+        let plan = event.payload.get("plan").cloned().unwrap_or(serde_json::Value::Null);
+        let speech_only = Self::extract_actions(&plan).iter().all(|a| a["type"] == "say");
+        if speech_only {
+            // Only queued: in order, and never behind a running command.
+            return self.execute_plan(event).await;
+        }
+        // A command can take 30 s; "one moment" and other replies said
+        // meanwhile waited behind it. Actions still run one at a time.
+        let executor = self.clone();
+        tokio::spawn(async move {
+            let _turn = executor.acting.lock().await;
+            if let Err(e) = executor.execute_plan(event).await {
+                warn!("Executor error: {}", e);
+            }
+        });
+        Ok(())
     }
 
     async fn execute_plan(&self, event: Event) -> Result<()> {
-        self.emit_ui_state("working").await;
-
         let plan_value = event.payload.get("plan").cloned().unwrap_or(serde_json::Value::Null);
         let actions = Self::extract_actions(&plan_value);
+        // Green only while something is done: a reply going to the voice
+        // flashed it before every answer.
+        if actions.iter().any(|a| a["type"] != "say") {
+            self.emit_ui_state("working").await;
+        }
 
         if actions.is_empty() {
             warn!("Executor: approved plan contained no executable actions");
@@ -635,6 +656,7 @@ impl TtsControl {
     }
 }
 
+#[derive(Clone)]
 struct TtsQueue {
     spoken: SpokenLog,
     queue_tx: mpsc::UnboundedSender<(String, SpokenLog)>,
@@ -726,7 +748,14 @@ impl TtsQueue {
                     // talking over MAVIS. The orb's flourish is only a look.
                     tts_active_clone.store(false, Ordering::SeqCst);
                     Self::emit_state(&bus_clone, "celebrating").await;
-                    sleep(Duration::from_millis(1200)).await;
+                    // Cut short when more is queued: the question after an
+                    // answer waited out the flourish, 3 s of silence.
+                    for _ in 0..24 {
+                        if queue_depth_for_task.load(Ordering::SeqCst) > 0 {
+                            break;
+                        }
+                        sleep(Duration::from_millis(50)).await;
+                    }
                 }
 
                 tts_active_clone.store(false, Ordering::SeqCst);
@@ -943,8 +972,6 @@ impl TtsQueue {
 // Audio helpers
 // ---------------------------------------------------------------------
 
-/// Spawn the first available audio player backend. Returns the Child handle.
-/// Respects MAVIS_AUDIO_DEVICE env var for pw-play and paplay.
 /// Pause every media player that's playing; returns their names.
 /// Any player that speaks MPRIS counts, so no app is named here.
 async fn pause_playing_media() -> Vec<String> {
@@ -1030,6 +1057,7 @@ async fn follow_voice(levels: Vec<f32>, paused: Arc<AtomicBool>) {
     }
 }
 
+/// Spawn the first available audio player backend. Returns the Child handle.
 async fn spawn_audio_player(path: &Path) -> Result<tokio::process::Child> {
     if !path.exists() {
         return Err(anyhow::anyhow!("WAV file does not exist: {:?}", path));
@@ -1402,6 +1430,27 @@ mod tests {
         log.lock().unwrap().push_back(("Today's update removed abcdefgh and upgraded 10 packages.".into(), std::time::Instant::now(), false));
         assert!(is_echo("Update removed a lot.", &log));
         assert!(!is_echo("Which packages were upgraded today?", &log));
+    }
+
+    /// A slow command doesn't hold back what's said meanwhile.
+    #[tokio::test]
+    async fn speech_is_not_held_behind_a_command() {
+        let bus = Arc::new(EventBus::new());
+        let log = SpokenLog::default();
+        let executor = Executor::new(bus, Arc::new(AtomicBool::new(false)), std::env::temp_dir().join("mavis_exec_slow"))
+            .with_spoken_log(log.clone());
+        let plan = |plan: serde_json::Value| Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "test".into(),
+            event_type: EventType::PlanApproved,
+            payload: serde_json::json!({ "plan": plan }),
+        };
+        let started = std::time::Instant::now();
+        executor.handle_event(plan(serde_json::json!([{"type": "shell", "command": "sleep 2"}]))).await.unwrap();
+        executor.handle_event(plan(serde_json::json!({"type": "say", "text": "One moment."}))).await.unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500), "waited for the command");
+        assert!(log.lock().unwrap().iter().any(|(said, _, _)| said == "One moment."));
     }
 
     /// A plan's outcome is handed on to be told, not spoken from here.
