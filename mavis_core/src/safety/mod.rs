@@ -272,7 +272,9 @@ impl PermissionGate {
             self.set_awaiting(None, None);
             self.show("answered");
             self.record(&pending, "declined", "user did not confirm").await;
-            self.tell("They said no, so it was cancelled and nothing ran.".to_string());
+            // What was cancelled is named: "it was cancelled" came out as
+            // "I'll keep it open", from an example about closing Firefox.
+            self.tell(format!("They said no, so you didn't {}. Nothing ran.", pending.what));
             return;
         }
         if pending.requires_explicit && !pending.asked_twice {
@@ -558,7 +560,7 @@ mod tests {
         let (spoken, approved, _) = published(&mut r.rx);
         assert!(approved.is_empty());
         assert_eq!(spoken.len(), 1);
-        assert!(spoken[0].contains("cancelled"), "{}", spoken[0]);
+        assert!(spoken[0].contains("you didn't run rm notes.txt"), "what was cancelled is named: {}", spoken[0]);
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "declined"]);
     }
 
