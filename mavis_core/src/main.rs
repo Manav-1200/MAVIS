@@ -593,8 +593,12 @@ async fn main() -> Result<()> {
                 // counts. Without them: never during a call, and otherwise
                 // only as an answer to its question, or just after it spoke
                 // (timed from when it finished) or was called.
-                let since_spoke = executor::last_spoke(&spoken_for_stt).map(|at| at.elapsed());
-                let since_named = last_heard.map(|at| at.elapsed());
+                // Timed to when they started speaking: a long sentence and
+                // its transcription used up the window, and a question
+                // asked 9 s after MAVIS spoke was dropped as not for it.
+                let since = |at: std::time::Instant| started.saturating_duration_since(at);
+                let since_spoke = executor::last_spoke(&spoken_for_stt).map(since);
+                let since_named = last_heard.map(since);
                 let addressed: Result<&str, String> = if active_listen {
                     Ok("asked")
                 } else if planner::says_name(&text) {
@@ -606,14 +610,14 @@ async fn main() -> Result<()> {
                     paused_playback && !executor::saying_aside(&spoken_for_stt),
                     since_spoke,
                     since_named,
-                    last_addressed.map(|at| at.elapsed()),
+                    last_addressed.map(since),
                 ) {
                     Ok("reply")
                 } else {
                     Err("no name, and not a reply".to_string())
                 };
                 if matches!(addressed, Ok("asked" | "named")) {
-                    last_heard = Some(std::time::Instant::now());
+                    last_heard = Some(ended);
                 }
                 let unclear = confidence < UNCLEAR_CONFIDENCE && !answering;
                 // Heard over MAVIS's voice, even if it has stopped since:
