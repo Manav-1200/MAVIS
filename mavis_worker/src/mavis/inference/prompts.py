@@ -400,9 +400,8 @@ THINK_FIRST = {
 }
 
 
-# What a question still thinks over when the model chooses it: a command
-# has to be worked out. A look-up it chose (the rest of THINK_FIRST) is
-# used as it is.
+# Still thought through when picked: a command has to be worked out. A
+# look-up picked for a question (the rest of THINK_FIRST) is used as it is.
 COMMANDS = {"run_command", "remember"}
 
 
@@ -609,10 +608,34 @@ BARE = re.compile(r"^[\W\d_]*\d[\W\d_]*$")
 LABEL = re.compile(r"^\s*[\w.+-]+(?: [\w.+-]+){0,2}:\s")
 
 
-def spoken(reply: str) -> bool:
-    """Whether a reply is fit to say out loud."""
+# Words in a row taken from what they said that make a reply their own words
+# repeated ("I asked you a question before. What was it?").
+PARROT_RUN = 6
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def parrots(reply: str, heard: str) -> bool:
+    """Whether a reply repeats what they said instead of answering it:
+    all of it ("Mavis." to "Mavis."), or six of their words in a row."""
+    said, back = _words(heard), _words(reply)
+    if not said or not back:
+        return False
+    if back == said:
+        return True
+    runs = {tuple(said[i : i + PARROT_RUN]) for i in range(len(said) - PARROT_RUN + 1)}
+    return any(tuple(back[i : i + PARROT_RUN]) in runs for i in range(len(back) - PARROT_RUN + 1))
+
+
+def spoken(reply: str, heard: str = "") -> bool:
+    """Whether a reply is fit to say out loud: a sentence, not a number, a
+    label or their own words said back."""
     text = reply.strip()
-    return not (NOT_SPOKEN.search(text) or BARE.match(text) or LABEL.match(text))
+    return not (
+        NOT_SPOKEN.search(text) or BARE.match(text) or LABEL.match(text) or parrots(text, heard)
+    )
 
 
 # A promise to do something MAVIS has actions for, as opposed to "I'll keep
@@ -638,8 +661,8 @@ def promise_only(reply: str) -> bool:
 def reword_messages(messages: list[dict[str, str]], said: str) -> list[dict[str, str]]:
     """Ask for a reply again, as a sentence that can be said."""
     note = (
-        f'[Not from the user. Your reply was "{said}", which isn\'t a natural spoken sentence. '
-        "Say the same thing to them as one or two full sentences, no labels or lists, talking"
-        ' to them as "you".]'
+        f'[Not from the user. Your reply was "{said}", which isn\'t a natural spoken reply'
+        " (a label, a bare number, or their own words said back). Answer them in your own words,"
+        ' in one or two full sentences, no labels or lists, talking to them as "you".]'
     )
     return [*messages, {"role": "user", "content": note}]
