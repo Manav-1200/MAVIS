@@ -446,13 +446,19 @@ fn system_profile() -> Option<String> {
             let installed = |tool: &str| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file());
             let tools: Vec<&str> = [
                 "wpctl", "pactl", "brightnessctl", "busctl", "nmcli", "bluetoothctl", "pacman", "apt", "dnf",
-                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi",
+                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi", "checkupdates", "paru", "yay",
             ]
             .into_iter()
             .filter(|tool| installed(tool))
             .collect();
             let os = os?;
-            Some(format!("This computer runs {}. Tools installed: {}.", os, tools.join(", ")))
+            // pacman -Qu without a sync said "no updates" with updates out.
+            let updates = if tools.contains(&"checkupdates") {
+                " pacman -Qu only knows updates from the last sync; checkupdates looks for new ones."
+            } else {
+                ""
+            };
+            Some(format!("This computer runs {}. Tools installed: {}.{}", os, tools.join(", "), updates))
         })
         .clone()
 }
@@ -1265,6 +1271,14 @@ impl Planner {
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
         self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
         self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        // The orb thinks until this is answered.
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "planner".to_string(),
+            event_type: EventType::UiStateChange,
+            payload: serde_json::json!({ "state": "thinking" }),
+        });
         // The rest of what's still being worked out: that answer is dropped.
         let before = self.unanswered.lock().unwrap_or_else(|p| p.into_inner()).replace(event.id);
         if let Some(before) = before.filter(|_| event.payload["continues"] == true) {
@@ -2199,6 +2213,14 @@ impl Planner {
                 // Nothing came out: nothing is said, rather than a stock line.
                 let plan = if content.is_empty() {
                     info!("Planner: the model's reply was empty");
+                    // Done, with nothing to say: the orb stops thinking.
+                    self.bus.publish(Event {
+                        id: uuid::Uuid::new_v4(),
+                        timestamp: chrono::Utc::now(),
+                        source: "planner".to_string(),
+                        event_type: EventType::UiStateChange,
+                        payload: serde_json::json!({ "state": "idle" }),
+                    });
                     serde_json::json!([])
                 } else {
                     serde_json::json!({"type": "say", "text": content})
