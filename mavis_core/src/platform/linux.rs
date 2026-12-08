@@ -51,6 +51,8 @@ enum Compositor {
     Niri,
     Sway,
     Hyprland,
+    /// MangoWC, through `mmsg`.
+    Mango,
     X11,
     None,
 }
@@ -88,7 +90,7 @@ impl LinuxWindowTracker {
             if std::env::var("SWAYSOCK").is_ok() {
                 candidates.push(Compositor::Sway);
             }
-            for c in [Compositor::Niri, Compositor::Hyprland, Compositor::Sway] {
+            for c in [Compositor::Niri, Compositor::Hyprland, Compositor::Sway, Compositor::Mango] {
                 if !candidates.contains(&c) {
                     candidates.push(c);
                 }
@@ -108,6 +110,9 @@ impl LinuxWindowTracker {
                     }
                     Compositor::Sway => Self::run_cmd(&["swaymsg", "-t", "get_tree"])
                         .filter(|o| o.starts_with('{'))
+                        .is_some(),
+                    Compositor::Mango => Self::run_cmd(&["mmsg", "get", "all-clients"])
+                        .filter(|o| o.starts_with('['))
                         .is_some(),
                     _ => false,
                 };
@@ -203,6 +208,29 @@ impl LinuxWindowTracker {
             .unwrap_or_default()
     }
 
+    /// `mmsg get all-clients`: each client's id, appid, title, pid, tags
+    /// (the first is its workspace) and is_focused.
+    fn parse_mango_clients(json: &str) -> Option<Vec<WindowInfo>> {
+        let v: Value = serde_json::from_str(json).ok()?;
+        Some(
+            v.as_array()?
+                .iter()
+                .map(|c| WindowInfo {
+                    app_name: c.get("appid").and_then(|a| a.as_str()).unwrap_or("unknown").to_string(),
+                    window_title: c.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                    pid: c.get("pid").and_then(|p| p.as_u64()).map(|p| p as u32),
+                    workspace_id: c.get("tags").and_then(|t| t.as_array()).and_then(|t| t.first()).and_then(|t| t.as_u64()),
+                    is_focused: c.get("is_focused").and_then(|f| f.as_bool()).unwrap_or(false),
+                    id: c.get("id").and_then(|i| i.as_u64()),
+                })
+                .collect(),
+        )
+    }
+
+    fn mango_clients() -> Option<Vec<WindowInfo>> {
+        Self::run_cmd(&["mmsg", "get", "all-clients"]).and_then(|j| Self::parse_mango_clients(&j))
+    }
+
     fn parse_sway_tree(json: &str) -> Option<(String, String, u32)> {
         let v: Value = serde_json::from_str(json).ok()?;
         Self::sway_find_focused(&v)
@@ -254,6 +282,9 @@ impl WindowTracker for LinuxWindowTracker {
                 .and_then(|j| Self::parse_sway_tree(&j)),
             Compositor::Hyprland => Self::run_cmd(&["hyprctl", "activewindow", "-j"])
                 .and_then(|j| Self::parse_hypr_active(&j)),
+            Compositor::Mango => Self::mango_clients()
+                .and_then(|list| list.into_iter().find(|w| w.is_focused))
+                .map(|w| (w.app_name, w.window_title, w.pid.unwrap_or(0))),
             Compositor::X11 => Self::xdotool_active(),
             Compositor::None => None,
         }
@@ -270,6 +301,9 @@ impl WindowTracker for LinuxWindowTracker {
                     }
                 }
             }
+        }
+        if self.compositor == Compositor::Mango {
+            return Ok(Self::mango_clients().unwrap_or_default());
         }
         if self.compositor == Compositor::None {
             return Ok(Vec::new());
@@ -304,7 +338,8 @@ impl WindowTracker for LinuxWindowTracker {
                     Err(PlatformError(format!("niri could not close window {}", id)))
                 }
             }
-            // Only niri reports every window with an id so far.
+            Compositor::Mango if run_ok("mmsg", &["dispatch", "killclient", &format!("client,{}", id)]) => Ok(()),
+            Compositor::Mango => Err(PlatformError(format!("mango could not close window {}", id))),
             _ => Err(PlatformError("closing windows isn't supported on this desktop yet".into())),
         }
     }
@@ -326,6 +361,8 @@ impl WindowTracker for LinuxWindowTracker {
             Compositor::Niri => run_ok("niri", &["msg", "action", "focus-workspace", &n]),
             Compositor::Sway => run_ok("swaymsg", &["workspace", "number", &n]),
             Compositor::Hyprland => run_ok("hyprctl", &["dispatch", "workspace", &n]),
+            // Workspaces are tags in mango.
+            Compositor::Mango => run_ok("mmsg", &["dispatch", &format!("view,{},0", n)]),
             _ => return Err(PlatformError("switching workspaces isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError(format!("couldn't switch to workspace {}", index)))
@@ -339,6 +376,7 @@ impl WindowTracker for LinuxWindowTracker {
                 self.focus_window(id)?;
                 run_ok("niri", &["msg", "action", "fullscreen-window"])
             }
+            Compositor::Mango => run_ok("mmsg", &["dispatch", "togglefullscreen", &format!("client,{}", id)]),
             _ => return Err(PlatformError("full screen isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError("couldn't make it full screen".into()))
@@ -353,6 +391,7 @@ impl WindowTracker for LinuxWindowTracker {
                 run_ok("niri", &["msg", "action", "move-window-to-workspace", &n])
             }
             Compositor::Sway => run_ok("swaymsg", &[&format!("[con_id={}]", id), "move", "container", "to", "workspace", "number", &n]),
+            Compositor::Mango => run_ok("mmsg", &["dispatch", &format!("tag,{},0", n), &format!("client,{}", id)]),
             _ => return Err(PlatformError("moving windows between workspaces isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError(format!("couldn't move it to workspace {}", index)))
@@ -692,6 +731,17 @@ fn run_ok(program: &str, args: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mango's client list: workspace from the first tag, focus, ids.
+    #[test]
+    fn mango_clients_are_read() {
+        let json = r#"[{"id":36,"pid":84,"title":"~","appid":"kitty","monitor":"eDP-1","tags":[3],"is_focused":true},
+                       {"id":40,"pid":90,"title":"New Tab","appid":"firefox","tags":[1],"is_focused":false}]"#;
+        let list = LinuxWindowTracker::parse_mango_clients(json).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].app_name.as_str(), list[0].workspace_id, list[0].is_focused, list[0].id), ("kitty", Some(3), true, Some(36)));
+        assert_eq!((list[1].app_name.as_str(), list[1].workspace_id, list[1].id), ("firefox", Some(1), Some(40)));
+    }
 
     #[test]
     fn launcher_categories_become_words() {
