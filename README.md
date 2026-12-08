@@ -152,10 +152,10 @@ A glass marble with rings of light inside, turning slowly in every direction. It
 | Colour | State | What moves |
 |---|---|---|
 | Blue | Idle | Turns slowly |
-| Blue | Listening | A ring spreads from the centre; the centre follows your voice |
+| Teal | Listening | A ring spreads from the centre; the centre follows your voice |
 | Violet | Thinking: from when you've asked until the answer starts, "one moment" included | Pulses of light run outward along the rings |
 | Amber | Speaking, or asking "Shall I?" | Moves with MAVIS's voice: a slight pulse, the centre and rings brighten, and the rings light further out the louder it speaks |
-| Green | Working | A light sweeps round the rim |
+| Green | Working: doing something (a command, opening an app, a setting), not just about to speak | A light sweeps round the rim |
 | Pale, dim | Asleep (listening switched off) | Almost still |
 | Red | Error | Turns fast |
 
@@ -269,7 +269,7 @@ Every plan is scored for risk before anything runs:
 | Risk | What happens |
 |------|--------------|
 | 0–2 | Runs silently — speaking, notifications, volume, launching an app |
-| 3–7 | Asks first, saying what it would do, and waits up to 20 seconds for your answer, or a tap on the orb. An answer you gave in time still counts while MAVIS works it out; a late one is told the question timed out |
+| 3–7 | Asks first, saying what it would do, and waits up to 20 seconds from when it finished asking for your answer, or a tap on the orb. An answer you gave in time still counts while MAVIS works it out; a late one is told the question timed out |
 | 8+ | Asked twice, the second time saying it can't be undone. Only a spoken answer counts; a tap is not enough |
 | Irreversible | Refused, whatever you say |
 
