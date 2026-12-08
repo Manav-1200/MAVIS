@@ -15,7 +15,7 @@ use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
 
 const HEALTH_INTERVAL: Duration = Duration::from_secs(30);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(300); // 5 min
+const UNHEALTHY_RESTART: u32 = 3;
 
 pub struct WorkerBridge {
     lifecycle: WorkerLifecycle,
@@ -42,6 +42,9 @@ impl WorkerBridge {
 
         let mut rx = bus.subscribe();
         let mut health_tick = interval(HEALTH_INTERVAL);
+        // Checks failed in a row: a worker that's alive but stuck is
+        // restarted after a few, not on the first (it may just be busy).
+        let mut unhealthy = 0;
 
         loop {
             tokio::select! {
@@ -59,6 +62,8 @@ impl WorkerBridge {
                                             event_type: EventType::WorkerResponse,
                                             payload: serde_json::json!({
                                                 "request_id": event.id.to_string(),
+                                                "request_type": event.payload["request_type"].clone(),
+                                                "intent_id": event.payload["intent_id"].clone(),
                                                 "error": e.to_string(),
                                                 "type": "error"
                                             }),
@@ -81,13 +86,17 @@ impl WorkerBridge {
                 _ = health_tick.tick() => {
                     if self.lifecycle.is_running() {
                         if !self.lifecycle.health_check().await {
-                            warn!("Worker unhealthy; recording crash");
-                            self.lifecycle.record_crash();
-                        } else if self.lifecycle.is_idle(IDLE_TIMEOUT) {
-                            info!("Worker idle — requesting model unload");
-                            let _ = self.lifecycle
-                                .send_request(r#"{"type":"unload"}"#)
-                                .await;
+                            unhealthy += 1;
+                            warn!("Worker didn't answer its health check ({} in a row)", unhealthy);
+                            if unhealthy >= UNHEALTHY_RESTART {
+                                warn!("Worker stuck; restarting it");
+                                self.lifecycle.record_crash();
+                                unhealthy = 0;
+                            }
+                        } else {
+                            // The worker unloads its own models when idle,
+                            // keeping speech recognition loaded.
+                            unhealthy = 0;
                         }
                     } else {
                         // Try to respawn if not running
