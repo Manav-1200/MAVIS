@@ -439,7 +439,7 @@ async fn main() -> Result<()> {
 
         // Measured from when speech was heard, not from the audio's length,
         // which includes the pre-roll before it.
-        while let Some((audio, started, ended)) = utterance_rx.recv().await {
+        while let Some((audio, started, ended, over_voice)) = utterance_rx.recv().await {
             let fragment = last_ended.is_some_and(|prev| started.saturating_duration_since(prev) < FRAGMENT_GAP);
             last_ended = Some(ended);
             let socket_ready = timeout(Duration::from_secs(30), async {
@@ -605,9 +605,21 @@ async fn main() -> Result<()> {
                     last_heard = Some(std::time::Instant::now());
                 }
                 let unclear = confidence < UNCLEAR_CONFIDENCE && !answering;
-                if paused_playback && executor::is_echo(&text, &spoken_for_stt) {
+                // Heard over MAVIS's voice, even if it has stopped since:
+                // MAVIS heard back is never taken for the user.
+                if (paused_playback || over_voice) && executor::is_echo(&text, &spoken_for_stt) {
                     info!("STT: that was my own voice — ignored: {}", text);
-                    resume("my own voice");
+                    if paused_playback {
+                        resume("my own voice");
+                    } else {
+                        bus_for_stt.publish(Event {
+                            id: uuid::Uuid::new_v4(),
+                            timestamp: chrono::Utc::now(),
+                            source: "stt".to_string(),
+                            event_type: EventType::UiStateChange,
+                            payload: serde_json::json!({ "state": "idle" }),
+                        });
+                    }
                 } else if text.is_empty() && paused_playback {
                     resume("nothing but noise");
                 } else if text.is_empty() {
