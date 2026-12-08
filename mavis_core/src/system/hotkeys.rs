@@ -101,8 +101,11 @@ async fn handle_connection(stream: tokio::net::UnixStream, bus: Arc<EventBus>) -
             timestamp: chrono::Utc::now(),
             source: "hotkey_manager".to_string(),
             event_type,
+            // "text" as speech has it: typed requests were missing from
+            // the conversation the model sees.
             payload: serde_json::json!({
                 "intent": intent,
+                "text": intent,
                 "trigger": "hotkey",
             }),
         };
