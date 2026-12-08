@@ -69,7 +69,8 @@ impl Default for SttConfig {
             // Measured speech median is 0.104, silence median 0.033. This
             // gate rejects whole utterances that never got loud enough to
             // be real speech.
-            min_max_energy: 0.10,
+            // 0.10 dropped whole sentences from a quieter microphone.
+            min_max_energy: 0.07,
         }
     }
 }
@@ -93,8 +94,11 @@ impl Default for SttConfig {
 // ratios were tried in simulation and went deaf to speech only ~2.4x louder
 // than the room; these still catch it, and steady noise that wobbles ±90%
 // frame to frame produced no false utterances over a minute.
-const SPEECH_START_MIN: f32 = 0.075;
-const SPEECH_END_MIN: f32 = 0.06;
+// Lowered from 0.075 and 0.06: with the microphone a step quieter, speech
+// at 0.05-0.07 never started an utterance and MAVIS seemed not to listen.
+// Confirmation frames and the worker's own speech check keep noise out.
+const SPEECH_START_MIN: f32 = 0.05;
+const SPEECH_END_MIN: f32 = 0.04;
 const START_RATIO: f32 = 1.8;
 const END_RATIO: f32 = 1.5;
 
@@ -1343,8 +1347,21 @@ mod vad_tests {
         audio.extend(noise(0.033, 60, &mut s));
         let got = feed(&mut v, &audio);
         assert_eq!(got.len(), 1, "exactly one utterance");
-        assert!((v.start_threshold() - SPEECH_START_MIN).abs() < 1e-6);
-        assert!((v.end_threshold() - SPEECH_END_MIN).abs() < 1e-6);
+        // Set by the room here, above the minimums.
+        assert!(v.start_threshold() >= SPEECH_START_MIN && v.end_threshold() >= SPEECH_END_MIN);
+    }
+
+    /// A quieter microphone: speech well above the room but under the old
+    /// 0.075 minimum is still heard, and the room alone isn't.
+    #[test]
+    fn a_quiet_microphone_is_still_heard() {
+        let mut s = 21;
+        let mut v = vad();
+        let mut audio = noise(0.01, 80, &mut s);
+        assert!(feed(&mut v, &audio).is_empty(), "the room alone");
+        audio = speech(0.065, 0.01, 1500, &mut s);
+        audio.extend(noise(0.01, 60, &mut s));
+        assert_eq!(feed(&mut v, &audio).len(), 1, "speech at 0.065 wasn't heard");
     }
 
     #[test]
