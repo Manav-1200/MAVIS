@@ -14,6 +14,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **MangoWC:** open windows, workspaces, moving windows, full screen and closing.
+- **"Open Firefox on workspace 2"** opens it there when it isn't open yet.
 - **Counting updates:** with `checkupdates` installed, MAVIS uses it, as `pacman -Qu` only knows the last sync.
 - **Several things in one request:** "open Firefox on workspace 2 and make it full screen" does each part, up to three.
 - **Move a window to another workspace:** "move Firefox to workspace 2".
@@ -100,8 +102,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Questions are looked up again instead of answered from guesses**, which made up update lists and counts.
+- **A question asked soon after calling MAVIS is no longer dropped** because the sentence itself was long.
+- **MAVIS no longer says your words back** ("Mavis." to "Mavis.").
+- **Saying no to a question names what wasn't done.**
 - **MAVIS no longer cuts off its own replies:** its voice after a quieter passage, or as it started over you, no longer reads as you talking over it, and its own sentence heard with words wrong is ignored.
-- **Questions are answered at once** from the facts, without "let me think"; only commands are thought through.
 - **The orb shows thinking until the answer starts,** "one moment" included, and speaking again when a paused reply carries on.
 - **No "What's on your mind?" after answers,** and reworded answers talk to you, not about "the user".
 - **MAVIS no longer answers its own voice** when what it heard is transcribed after it stopped speaking.
