@@ -112,7 +112,7 @@ impl LinuxWindowTracker {
                         .filter(|o| o.starts_with('{'))
                         .is_some(),
                     Compositor::Mango => Self::run_cmd(&["mmsg", "get", "all-clients"])
-                        .filter(|o| o.starts_with('['))
+                        .and_then(|o| Self::parse_mango_clients(&o))
                         .is_some(),
                     _ => false,
                 };
@@ -128,6 +128,21 @@ impl LinuxWindowTracker {
                 .is_some()
         {
             return Compositor::X11;
+        }
+
+        // On mango but mmsg didn't answer as expected: say what it gave, so
+        // the next log shows why.
+        if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_lowercase().contains("mango")) {
+            let said = Command::new("mmsg").args(["get", "all-clients"]).output();
+            match said {
+                Ok(out) => warn!(
+                    "Window tracker: `mmsg get all-clients` exited {:?}: {:?} {:?}",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout).chars().take(200).collect::<String>(),
+                    String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()
+                ),
+                Err(e) => warn!("Window tracker: mmsg couldn't run: {}", e),
+            }
         }
 
         // GNOME Wayland and other unsupported compositors land here. Window
@@ -212,9 +227,14 @@ impl LinuxWindowTracker {
     /// (the first is its workspace) and is_focused.
     fn parse_mango_clients(json: &str) -> Option<Vec<WindowInfo>> {
         let v: Value = serde_json::from_str(json).ok()?;
+        // A list, or an object holding one ({"clients": [...]}).
+        let list = match &v {
+            Value::Array(list) => list,
+            Value::Object(map) => map.values().find_map(|x| x.as_array())?,
+            _ => return None,
+        };
         Some(
-            v.as_array()?
-                .iter()
+            list.iter()
                 .map(|c| WindowInfo {
                     app_name: c.get("appid").and_then(|a| a.as_str()).unwrap_or("unknown").to_string(),
                     window_title: c.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string(),
