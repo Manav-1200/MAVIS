@@ -3579,4 +3579,57 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 94. A full sweep before moving on
+
+**What happened:** asked to go through all of MAVIS before moving on, I read every part a request passes through, plus the UI and the system parts beside it:
+- hearing (capture, VAD, who it was said to);
+- the planner, the permission gate, the executor and speech queue;
+- the context engine and working memory;
+- the worker bridge, and the worker (request handling, both models, prompts, speech in and out);
+- the orb, system state, the platform tracker, hotkeys and the file watcher.
+
+Found:
+
+1. **A command blocked everything said meanwhile.** The executor ran plans one after another on its event loop, so while a command ran (up to 30 s), "one moment" and any other reply waited behind it.
+2. **"One moment" was cancelled by choosing a command.** Choosing a command counted as the answer. A command that then ran for seconds left MAVIS silent, and the notes telling its result didn't say which request they answered.
+3. **The conversation fell out of memory after about ten exchanges.** Every reply's worker response, and the completion of every spoken line, took one of the 50 slots, though nothing reads them back. Working memory was also written to disk every 2 seconds by the screen poll.
+4. **The orb flashed green (working) before every reply,** even when MAVIS was only about to speak. **Listening and idle were the same blue.**
+5. **A 1.2-second flourish after each answer held back whatever was queued next.** In the run, a question waited 3 seconds after "I'm here".
+6. **The 20 seconds to answer "Shall I?" started when the action was held,** not when the question had been said. In the run, 15 of them were gone before the user could answer.
+7. **MAVIS's name in passing stayed in the request:** "how many packages are pending, Mavis?" was answered as "pending for Mavis".
+8. **The system fact said "Tools installed: pacman, systemctl, …"**, which was read back as a list of updated packages.
+9. **Background projects were added only when the request matched a list of phrases,** against the rule that no phrase list decides understanding.
+10. **"One moment" lines went into the searchable memory.**
+11. **File changes in Downloads were published as screen context:** every download logged a parse warning.
+12. **Typed requests were missing from the conversation the model sees** (no "text").
+13. **Comments in the wrong places:** four doc comments sat on the wrong function. One block still said speech could never reach a command, which hasn't been true since run_command.
+
+**Decision:**
+- **Plans that do something run in their own task, one at a time; plans that only speak are queued at once, in order.**
+- **Choosing a command doesn't stop "one moment".** Notes, and answers from memory, carry the request's id, and their spoken answer stops it. "Stop" ends it at once.
+- **The conversation memory keeps what was said, MAVIS's plans and what commands printed.** It's saved when that changes, at most once a second.
+- **Green only while something is done. Listening is teal.**
+- **The flourish ends as soon as more is queued.**
+- **The answer window restarts when the voice finishes saying the question,** once per question.
+- **The name in passing comes out of the request,** with its question mark or full stop kept; "the MAVIS project" keeps it.
+- **The fact reads "Commands available for run_command: …".**
+- **The projects line is added for every request,** three at most, and the model decides whether it matters.
+- **Asides stay out of recall; file events stay out of the screen context, and are logged at debug level; typed requests carry their text.**
+- **Every misplaced comment is moved to its function,** and the stale block is rewritten.
+- **A worked example of a "no"** is added to the outcome examples.
+
+**Checked and left as they are:**
+- **The worker answers requests one at a time on its language model:** both models share one graphics card, and speech in and out have their own threads.
+- **The bridge sends requests in order:** the bus holds 256 events, far more than arrive during a reply.
+- **Locking the screen uses loginctl,** which needs a locker that listens to it (most shells do).
+
+**Evidence:**
+- **Reasoned:** from reading the code paths above, and the last run's log for 5 and 6.
+- **Proven:**
+  - 353 + 356 tests pass. These include speech not held behind a 2-second command, "one moment" still coming after a command is chosen, the answer window restarting once when the question is heard, the name in passing removed while "the MAVIS project" keeps it, and only the conversation taking memory slots. The first two fail on the old code.
+  - Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the eighteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
