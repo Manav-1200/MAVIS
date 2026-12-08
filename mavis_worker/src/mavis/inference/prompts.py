@@ -55,7 +55,7 @@ EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\ufe0f\u200d]+")
 # anything else…", "Feel free to ask"). Sentences that are that are dropped.
 OFFER = re.compile(
     r"\b(?:let me know|anything else|how can i (?:help|assist)|feel free|happy to help|"
-    r"here if you need|here to help)\b",
+    r"here if you need|here to help|on your mind|what else (?:can|do|would|should))\b",
     re.IGNORECASE,
 )
 
@@ -400,6 +400,12 @@ THINK_FIRST = {
 }
 
 
+# What a question still thinks over when the model chooses it: a command
+# has to be worked out. A look-up it chose (the rest of THINK_FIRST) is
+# used as it is.
+COMMANDS = {"run_command", "remember"}
+
+
 def calls_only(grammar: str) -> str:
     """A tool grammar that allows a call and nothing else."""
     return grammar.replace("root ::= reply | call", "root ::= call", 1)
@@ -599,7 +605,8 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
 
 # Not a sentence: just a number ("79%"), or a label ("Name: what it is").
 BARE = re.compile(r"^[\W\d_]*\d[\W\d_]*$")
-LABEL = re.compile(r"^\s*\w[\w .+-]{0,30}:\s")
+# A label is a word or three: "Workspace 1 has three windows: …" is a sentence.
+LABEL = re.compile(r"^\s*[\w.+-]+(?: [\w.+-]+){0,2}:\s")
 
 
 def spoken(reply: str) -> bool:
@@ -632,6 +639,7 @@ def reword_messages(messages: list[dict[str, str]], said: str) -> list[dict[str,
     """Ask for a reply again, as a sentence that can be said."""
     note = (
         f'[Not from the user. Your reply was "{said}", which isn\'t a natural spoken sentence. '
-        "Say the same thing to them as one or two full sentences, no labels or lists.]"
+        "Say the same thing to them as one or two full sentences, no labels or lists, talking"
+        ' to them as "you".]'
     )
     return [*messages, {"role": "user", "content": note}]
