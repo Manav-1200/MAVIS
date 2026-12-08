@@ -488,7 +488,18 @@ fn mostly_said(heard: &str, said: &str) -> bool {
             found += 1;
         }
     }
-    found as f32 / heard.len() as f32 >= ECHO_SHARE
+    found as f32 / heard.len() as f32 >= ECHO_SHARE || said_run(&heard, &said)
+}
+
+/// Two words MAVIS said one after the other make up half of what was heard:
+/// "update removed a lot" from "update removed alacritty", the rest misheard.
+fn said_run(heard: &[&str], said: &[&str]) -> bool {
+    let pairs = |w: &[&str]| -> Vec<(String, String)> {
+        w.windows(2).filter(|p| p[0].len() >= 3 && p[1].len() >= 3).map(|p| (p[0].to_string(), p[1].to_string())).collect()
+    };
+    let said_pairs = pairs(said);
+    let shared = pairs(heard).iter().filter(|p| said_pairs.contains(p)).count();
+    shared > 0 && (shared + 1) * 2 >= heard.len()
 }
 
 /// Whether a transcript heard during playback is MAVIS's own words, picked
@@ -699,6 +710,14 @@ impl TtsQueue {
                     continue;
                 }
 
+                // "One moment" said, the answer still coming: the orb goes
+                // back to thinking, not idle, and media stays paused for it.
+                if was_last && saying_aside(&spoken) {
+                    tts_active_clone.store(false, Ordering::SeqCst);
+                    Self::emit_state(&bus_clone, "thinking").await;
+                    continue;
+                }
+
                 if was_last {
                     let held = held_for_task.lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default();
                     resume_media(&held).await;
@@ -711,7 +730,7 @@ impl TtsQueue {
                 }
 
                 tts_active_clone.store(false, Ordering::SeqCst);
-                Self::emit_state(&bus_clone, "idle").await;
+                Self::emit_state(&bus_clone, if was_last { "idle" } else { "speaking" }).await;
             }
 
             tts_active_clone.store(false, Ordering::SeqCst);
@@ -1380,6 +1399,9 @@ mod tests {
         log.lock().unwrap().push_back(("Sure. Let me check aaa bbb days for you.".into(), std::time::Instant::now(), false));
         assert!(is_echo("Let me check aaa bbb one.", &log));
         assert!(!is_echo("Check the weather for me please.", &log));
+        log.lock().unwrap().push_back(("Today's update removed abcdefgh and upgraded 10 packages.".into(), std::time::Instant::now(), false));
+        assert!(is_echo("Update removed a lot.", &log));
+        assert!(!is_echo("Which packages were upgraded today?", &log));
     }
 
     /// A plan's outcome is handed on to be told, not spoken from here.
