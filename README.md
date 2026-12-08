@@ -130,8 +130,9 @@ Without the built-in model, the work model does everything. Without the work mod
 
 **Working out what you want, then acting.** First the built-in model works out in one word whether you want something done, want to be told something, or are just talking:
 - **Talk** is answered straight away.
-- **Something to do, or a question:** it picks straight away. One of its actions (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…) is done, about half a second on a graphics card and two seconds on the processor; a question the facts answer (battery, volume, brightness, Wi-Fi, Bluetooth, usage, what's playing, read each time) is answered from them.
-- **A command or a look-up** (a file, the system's history): handed to the work model, which thinks it through, then replies or acts.
+- **Something to do:** it picks straight away. One of its actions (open, close, volume, brightness, Bluetooth, Wi-Fi, workspace, lock, media…) is done, about half a second on a graphics card and two seconds on the processor.
+- **A question:** answered straight away from the facts (battery, volume, brightness, Wi-Fi, Bluetooth, usage, what's playing, the windows, read each time), or with a look-up it chooses (the system's history, an update's packages).
+- **A command** (a file, anything the facts don't say): handed to the work model, which thinks it through, then replies or acts.
 - **Several things in one request:** after each action it checks whether any of the request is left, and does the next part, up to three.
 
 More details:
@@ -151,7 +152,7 @@ A glass marble with rings of light inside, turning slowly in every direction. It
 |---|---|---|
 | Blue | Idle | Turns slowly |
 | Blue | Listening | A ring spreads from the centre; the centre follows your voice |
-| Violet | Thinking | Pulses of light run outward along the rings |
+| Violet | Thinking: from when you've asked until the answer starts, "one moment" included | Pulses of light run outward along the rings |
 | Amber | Speaking, or asking "Shall I?" | Moves with MAVIS's voice: a slight pulse, the centre and rings brighten, and the rings light further out the louder it speaks |
 | Green | Working | A light sweeps round the rim |
 | Pale, dim | Asleep (listening switched off) | Almost still |
@@ -165,7 +166,7 @@ Set `listen_mode` under `[voice]` in `config/config.toml`:
 
 - **Always** (the default) — MAVIS hears everything but answers only what's said to it:
   - **Its name counts anywhere:** "Mavis, what's the battery at?" or "…, Mavis?".
-  - **Replies without its name count for 15 seconds** after MAVIS finished speaking or was last called, while it's still working on what you asked (up to 45 seconds), and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS needs its name too.
+  - **Replies without its name count for 15 seconds** after MAVIS finished speaking or was last called, while it's still working on what you asked (up to 45 seconds), and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS's answer needs its name too, unless you'd been talking to it just before; its own voice coming back through the speakers is recognised and ignored.
   - **During a call, only its name counts.** A call means another program is recording from your microphone (a browser call, Discord, a phone-link app), as PipeWire reports it.
   - **Speech not said to MAVIS is dropped:** not answered, not kept in the conversation, and not written to the log.
   - **Your hotkey (or a tap on the orb) switches listening off,** and on again. While it's off, MAVIS hears nothing at all and the orb sleeps. Use it for calls, meetings, or whenever you want quiet.
@@ -210,7 +211,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "connect my earbuds", "disconnect the keyboard" | Connects or disconnects a paired Bluetooth device by its name, turning Bluetooth on first (`bluetoothctl`). A misheard name still finds the device; a device nobody named isn't guessed, MAVIS asks which |
 | "forget the keyboard", "remove my earbuds from the paired list" | Asks first, then unpairs that device (`bluetoothctl remove`) |
 | "what Wi-Fi am I on?", "what's connected over Bluetooth?", "what song is playing?" | Answered from the facts: the Wi-Fi network's name, the connected devices and the paired ones that aren't connected, and the track and artist in your media player |
-| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the three apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
+| "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the five apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen", "move Firefox to workspace 3" | Window-manager actions (niri; switching workspaces also on Sway and Hyprland, moving windows also on Sway) |
 | "open Firefox on workspace 2 and make it full screen" | Several actions from one request, up to three: after each, MAVIS checks whether any of it is left |
@@ -314,7 +315,7 @@ Each source is switched on or off under `[context]` in `config/config.toml`. Not
 | `calendar` | off | Next event from Evolution's local calendar |
 | `browser` | off | Tab URL/title, if something writes to `/tmp/mavis_browser.sock` |
 
-The date and time and which system this is (its name and the tools installed) are always there. Anything else, such as the volume, the battery or what's playing, the model looks up with a command when you ask.
+The date and time, which system this is (its name and the tools installed), and the volume, brightness, battery, Wi-Fi, Bluetooth, what's playing and how busy the computer is are always there. Anything else the model looks up with a command when you ask; to count updates it uses `checkupdates` when installed, as `pacman -Qu` only knows of updates since the last sync.
 
 ### All environment variables
 
