@@ -66,7 +66,7 @@ impl FileWatcher {
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect();
             let kind = format!("{:?}", event.kind);
-            info!("FileWatcher: {} — {:?}", kind, paths);
+            log::debug!("FileWatcher: {} — {:?}", kind, paths);
 
             let bus_event = Event {
                 id: uuid::Uuid::new_v4(),
