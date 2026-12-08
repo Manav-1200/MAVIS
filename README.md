@@ -152,7 +152,7 @@ A glass marble with rings of light inside, turning slowly in every direction. It
 | Colour | State | What moves |
 |---|---|---|
 | Blue | Idle | Turns slowly |
-| Teal | Listening | A ring spreads from the centre; the centre follows your voice |
+| Blue | Listening | A ring spreads from the centre; the centre follows your voice |
 | Violet | Thinking: from when you've asked until the answer starts, "one moment" included | Pulses of light run outward along the rings |
 | Amber | Speaking, or asking "Shall I?" | Moves with MAVIS's voice: a slight pulse, the centre and rings brighten, and the rings light further out the louder it speaks |
 | Green | Working: doing something (a command, opening an app, a setting), not just about to speak | A light sweeps round the rim |
