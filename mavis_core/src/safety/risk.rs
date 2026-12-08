@@ -82,7 +82,7 @@ const READ_ONLY_PROGRAMS: &[&str] = &[
     "whereis", "type", "echo", "printf", "lsblk", "lscpu", "lsusb", "lspci", "lsmod", "lsof",
     "findmnt", "ss", "ping", "dig", "host", "nslookup", "sensors", "nvidia-smi", "who", "w", "last",
     "basename", "dirname", "realpath", "readlink", "tree", "locate", "jq", "xxd", "md5sum", "sha256sum",
-    "upower", "acpi", "fc-list", "glxinfo", "inxi", "neofetch", "fastfetch",
+    "upower", "acpi", "fc-list", "glxinfo", "inxi", "neofetch", "fastfetch", "checkupdates",
 ];
 
 /// Where secrets and private history live. A command that names one asks
@@ -125,7 +125,9 @@ const READ_ONLY_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("localectl", &["", "status"]),
     ("hostnamectl", &["", "status"]),
     ("bluetoothctl", &["show", "devices", "info", "list", "paired-devices"]),
-    ("pacman", &["-Q", "-Qi", "-Ql", "-Qe", "-Qs", "-Si", "-Ss", "-Qu", "-Qm", "-Qdt"]),
+    ("pacman", &["-Q", "-Qi", "-Ql", "-Qe", "-Qs", "-Si", "-Ss", "-Qu", "-Qm", "-Qdt", "-Qo", "-Qq"]),
+    ("paru", &["-Qua", "-Qu", "-Q", "-Qi", "-Si", "-Ss"]),
+    ("yay", &["-Qua", "-Qu", "-Q", "-Qi", "-Si", "-Ss"]),
     ("apt", &["list", "show", "search", "policy"]),
     ("dpkg", &["-l", "-L", "-s", "--list"]),
     ("dnf", &["list", "info", "search"]),
@@ -169,7 +171,7 @@ fn program_and_args(segment: &str) -> Option<(String, Vec<String>)> {
 /// The verb: the first argument that isn't a flag, except for the package
 /// tools, whose verbs are flags.
 fn verb<'a>(program: &str, args: &'a [String]) -> &'a str {
-    if matches!(program, "pacman" | "dpkg") {
+    if matches!(program, "pacman" | "paru" | "yay" | "dpkg") {
         args.first().map(String::as_str).unwrap_or("")
     } else {
         args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("")
@@ -553,6 +555,9 @@ mod tests {
             "systemctl --user status pipewire",
             "pacman -Qi bash 2>/dev/null",
             "sensors && uptime",
+            "checkupdates | wc -l",
+            "paru -Qua",
+            "pacman -Qo /usr/bin/ls",
         ] {
             let a = shell(reads);
             assert_eq!((a.score, &a.verdict), (1, &Verdict::Allow), "{}", reads);
