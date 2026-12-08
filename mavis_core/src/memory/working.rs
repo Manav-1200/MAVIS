@@ -132,6 +132,15 @@ impl WorkingMemory {
         self.current_intent = None;
         self.active_plan = None;
         self.ui_state = None;
+        // The screen as it was last run is not the screen now: restored, it
+        // told the model "you're on workspace 2" with no tracker running.
+        self.active_window = None;
+        self.open_windows.clear();
+        self.active_workspace = None;
+        self.project = None;
+        self.next_event = None;
+        self.browser_tab = None;
+        self.context_timestamp = None;
         dropped
     }
 
@@ -177,5 +186,28 @@ impl WorkingMemory {
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new run keeps the name, not the last run's screen.
+    #[test]
+    fn a_new_session_forgets_the_old_screen() {
+        let mut wm = WorkingMemory::new();
+        wm.set_user_name("Sam".into());
+        wm.active_workspace = Some(2);
+        wm.open_windows.push(WindowInfo {
+            app_name: "alpha".into(),
+            window_title: String::new(),
+            pid: None,
+            workspace_id: Some(2),
+            is_focused: true,
+            id: Some(1),
+        });
+        wm.start_new_session();
+        assert_eq!(wm.user_name.as_deref(), Some("Sam"));
+        assert!(wm.active_workspace.is_none() && wm.open_windows.is_empty() && wm.active_window.is_none());
     }
 }
