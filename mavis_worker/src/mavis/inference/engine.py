@@ -387,9 +387,16 @@ class LlamaEngine:
         text = text.lstrip()
 
         # 2. Split on structural separators and keep only the first segment
-        for sep in ["===", "---", "***", "___", "\n\n", "\n"]:
+        for sep in ["===", "---", "***", "___"]:
             if sep in text:
                 text = text.split(sep, 1)[0]
+
+        # Lines become sentences: keeping only the first line of a list
+        # spoke its first item alone.
+        lines = [re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line.strip()) for line in text.split("\n")]
+        text = " ".join(
+            line if re.search(r"[.!?:;,]$", line) else line + "." for line in lines if line
+        )
 
         # 3. Strip markdown artifacts (bullets, numbering, headers, links, code)
         text = re.sub(r"^[-*•]\s+", "", text, flags=re.MULTILINE)
@@ -457,8 +464,6 @@ class LlamaEngine:
         # A tool call runs to its closing tag, which the grammar ends on.
         if not t or t.startswith("<"):
             return False
-        if "\n" in t:
-            return True
         if any(sep in t for sep in ("===", "---", "***", "___")):
             return True
         if len(t) > MAX_CHARS + 20:
@@ -466,7 +471,9 @@ class LlamaEngine:
         # A sentence boundary is punctuation followed by whitespace — the
         # same rule _post_process splits on, so "3.5" or a trailing "." at
         # the very end (not yet followed by anything) don't count.
-        return len(re.findall(r"[.!?]+[\"')\]]*\s", t)) >= MAX_SENTENCES
+        # A line break ends a sentence too, as _post_process joins lines.
+        ends = re.findall(r"[.!?]+[\"'”’)\]]*\s|[^.!?\s](?=[ \t]*\n\s*\S)", t)
+        return len(ends) >= MAX_SENTENCES
 
     def _stream(self, chunks, get_text, early: bool = True) -> tuple[str, str, int, float | None]:
         """Consume a streaming completion, stopping as soon as the reply is
