@@ -17,8 +17,10 @@ use crate::models::event::{Event, EventType};
 // Config
 // ---------------------------------------------------------------------------
 
-/// An utterance, when speech in it was first heard, and when it ended.
-pub type Utterance = (Vec<f32>, std::time::Instant, std::time::Instant);
+/// An utterance, when speech in it was first heard, when it ended, and
+/// whether any of it was heard while MAVIS's voice (or its echo) was in
+/// the room, so it may be MAVIS heard back.
+pub type Utterance = (Vec<f32>, std::time::Instant, std::time::Instant, bool);
 
 /// Speech starting, and an utterance ending and being shipped.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -799,6 +801,7 @@ impl SttManager {
             was_tts_active: false,
             post_tts_cooldown: None,
             speech_started: None,
+            over_voice: false,
             channels,
             device_rate: sample_rate,
             target_rate: config.sample_rate,
@@ -889,6 +892,8 @@ struct Capture {
     post_tts_cooldown: Option<Instant>,
     /// When the utterance being heard started (its pre-roll aside).
     speech_started: Option<Instant>,
+    /// Some of the utterance being heard was over MAVIS's voice or echo.
+    over_voice: bool,
     channels: usize,
     device_rate: u32,
     target_rate: u32,
@@ -1085,9 +1090,14 @@ impl Capture {
             self.cut_off = true;
         }
 
+        if (now_speaking || result.is_some()) && (playing || self.post_tts_cooldown.is_some()) {
+            self.over_voice = true;
+        }
+
         // Anything that ends without reaching the worker has to undo the
         // pause itself, or a reply stays suspended forever.
         let abandon = |c: &mut Self| {
+            c.over_voice = false;
             if playing {
                 if c.cut_off {
                     c.publish_resume();
@@ -1120,7 +1130,8 @@ impl Capture {
             info!("STT: shipping utterance ({} samples)", utterance.len());
             let ended = std::time::Instant::now();
             let started = self.speech_started.take().unwrap_or(ended);
-            if let Err(e) = self.tx.try_send((utterance, started, ended)) {
+            let over_voice = std::mem::take(&mut self.over_voice);
+            if let Err(e) = self.tx.try_send((utterance, started, ended, over_voice)) {
                 // The transcriber is behind; say so rather than lose it silently.
                 warn!("STT: dropped an utterance — transcription is still busy ({})", e);
                 abandon(self);
@@ -1241,6 +1252,7 @@ mod vad_tests {
             was_tts_active: false,
             post_tts_cooldown: None,
             speech_started: None,
+            over_voice: false,
             channels: 1,
             device_rate: 16_000,
             target_rate: 16_000,
@@ -1271,6 +1283,17 @@ mod vad_tests {
             c.on_samples(chunk);
         }
         std::iter::from_fn(|| rx.try_recv().ok()).count()
+    }
+
+    #[test]
+    fn speech_in_a_quiet_room_is_not_taken_for_mavis() {
+        let (mut c, mut rx, _) = capture(crate::listen::ListenMode::Always);
+        for chunk in sentence(1).chunks(1024) {
+            c.on_samples(chunk);
+        }
+        let got: Vec<Utterance> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].3, "never over MAVIS's voice");
     }
 
     #[test]
@@ -1416,6 +1439,8 @@ mod vad_tests {
         let got: Vec<Utterance> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert_eq!(got.len(), 1, "what they said straight after was lost");
         assert!(got[0].0.len() >= 16000, "the start was cut: {} samples", got[0].0.len());
+        assert!(got[0].3, "heard while MAVIS's echo faded, so checked against what it said");
+        assert!(got[0].1 <= got[0].2);
     }
 
     /// Over MAVIS's voice: a cough doesn't pause it, a lone "stop" still
