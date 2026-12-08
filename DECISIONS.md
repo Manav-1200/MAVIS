@@ -3632,4 +3632,31 @@ Found:
 
 ---
 
+## 95. The eighteenth run: not listening, an old screen, and the same answer twice
+
+**What happened:** a 2-minute run on MangoWC (a debug build again), after the microphone was turned down a step as I had suggested.
+
+1. **It seemed not to listen.** Turned down, the user's speech often stayed under the 0.075 start minimum. The too-quiet warning fired within 20 seconds: bursts well above the room, never heard as speech. My advice to lower the mic caused it, and the minimums were set for the old level.
+2. **No window tracker on MangoWC.** `mmsg get all-clients` didn't answer the way the detection expected. Nothing said why, so the log can't tell what it returned.
+3. **"You're already on workspace 1", then "You're on workspace 2", with no tracker running.** Working memory restores the last run's screen (windows, workspace, project) from disk, and nothing replaced it.
+4. **"Mavis." got the previous answer again, word for word:** "Yes, that's correct. You're on workspace 2."
+5. **The teal listening orb:** the user preferred the old blue.
+
+**Decision:**
+- **Speech starts above 0.05 and ends below 0.04** (from 0.075 and 0.06), and an utterance needs a peak of 0.07 (from 0.10). The room-relative part still decides in a noisier room. Confirmation frames and the worker's own speech check keep noise out.
+- **mmsg's answer is read as a list, or an object holding one.** On mango, a failed detection logs what mmsg printed and its exit code.
+- **A new run forgets the last run's screen;** the name and stored facts stay.
+- **A reply that repeats MAVIS's own last reply, after the user spoke, is asked for again** from the same model, like one that repeats the user.
+- **Listening is blue again.**
+
+**Evidence:**
+- **Measured:** the run's log, as above (speech starts at 0.08–0.21 and the too-quiet warning after the mic was lowered).
+- **Proven:**
+  - 355 + 358 tests pass. These include speech at 0.065 over a 0.01 room being heard (fails with the old minimums), the room alone not being heard, a new session keeping the name but not the old screen, and mango's list read as an object too.
+  - The repeat check catches the run's case and lets a new answer through.
+  - Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** the nineteenth hardware run. What mmsg prints on this machine is still unknown.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
