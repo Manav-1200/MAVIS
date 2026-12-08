@@ -38,6 +38,9 @@ use util::supervise;
 /// covers the band above it, where Whisper returns fluent-but-wrong text.
 const UNCLEAR_CONFIDENCE: f32 = 0.5;
 
+/// Longest the orb shows a request still being worked out.
+const ORB_WORKING_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Speech starting this soon after the last utterance ended (which is the
 /// end-of-speech silence after its last word) is the rest of a sentence
 /// split by a pause.
@@ -573,6 +576,14 @@ async fn main() -> Result<()> {
                     event_type: EventType::TtsResume,
                     payload: serde_json::json!({}),
                 });
+                // Hearing it showed listening; MAVIS is talking again.
+                bus_for_stt.publish(Event {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Utc::now(),
+                    source: "stt".to_string(),
+                    event_type: EventType::UiStateChange,
+                    payload: serde_json::json!({ "state": "speaking" }),
+                });
             };
 
             if let Some((text, confidence)) = response_text {
@@ -744,6 +755,10 @@ async fn main() -> Result<()> {
         let mut asking = false;
         // Red only while something is wrong: back to idle after a moment.
         let mut error_until: Option<tokio::time::Instant> = None;
+        // A request is being worked out (the planner said so): resting
+        // shows thinking until its answer is spoken, asked or fails, so
+        // "one moment" or speech dropped meanwhile doesn't show idle.
+        let mut working_since: Option<std::time::Instant> = None;
         loop {
             let received = match error_until {
                 Some(at) => match tokio::time::timeout_at(at, rx.recv()).await {
@@ -762,7 +777,19 @@ async fn main() -> Result<()> {
                         if let Some(state_str) =
                             event.payload.get("state").and_then(|v| v.as_str())
                         {
+                            match state_str {
+                                "thinking" if event.source == "planner" => working_since = Some(std::time::Instant::now()),
+                                "celebrating" | "asking" | "error" => working_since = None,
+                                // Stopped, or nothing to say.
+                                "idle" if event.source == "planner" => working_since = None,
+                                _ => {}
+                            }
                             let mut state = ui::OrbState::from_event(state_str, &mut asking);
+                            if state == ui::OrbState::Idle
+                                && working_since.is_some_and(|at| at.elapsed() < ORB_WORKING_FOR)
+                            {
+                                state = ui::OrbState::Thinking;
+                            }
                             // Switched off: resting means asleep, not ready.
                             if state == ui::OrbState::Idle && listen_for_orb.paused() {
                                 state = ui::OrbState::Asleep;
