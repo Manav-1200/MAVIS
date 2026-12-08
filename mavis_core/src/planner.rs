@@ -185,17 +185,10 @@ fn join_numbers(numbers: &[u64]) -> String {
 }
 
 // ---------------------------------------------------------------------
-// Action intents
+// Apps and windows named in what was said
 // ---------------------------------------------------------------------
-// Deterministic phrase matching, deliberately not LLM tool-calling: a 3.8B
-// model has been unreliable at following even simple format rules here, and
-// putting it in charge of emitting actions would make its mistakes
-// consequential rather than just wrong.
-//
-// Note what's absent: there is no path from speech to the executor's
-// `shell` action. That stays unreachable until Phase 8 builds real
-// permissions — an unrestricted `sh -c` driven by voice transcription is
-// exactly the hole the initial audit flagged.
+// The model picks the action; these find the app or window it names, and
+// every plan, a command included, passes the permission gate before it runs.
 
 /// Normalise for matching: lowercase, keep only alphanumerics and spaces.
 /// "Code - OSS" and "code oss" should compare equal.
@@ -390,6 +383,25 @@ fn strip_address(text: &str) -> &str {
 
 /// Whether MAVIS is named anywhere in what was said ("…, Mavis?"), or
 /// addressed at the start by a mishearing of its name.
+/// The request without its name said in passing: "how many are pending,
+/// Mavis?" was answered as "pending for Mavis". "The MAVIS project" keeps it.
+fn without_name(text: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let mark = word.chars().last().filter(|c| matches!(c, '?' | '.' | '!' | ','));
+        if bare.eq_ignore_ascii_case("mavis") && mark.is_some() {
+            // Its question mark or full stop goes on the word before.
+            if let (Some(last), Some(m)) = (kept.last_mut(), mark.filter(|m| *m != ',')) {
+                *last = format!("{}{}", last.trim_end_matches([',', ';']), m);
+            }
+            continue;
+        }
+        kept.push(word.to_string());
+    }
+    if kept.is_empty() { text.to_string() } else { kept.join(" ") }
+}
+
 pub fn says_name(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("mavis"))
         || strip_address(text).len() != text.trim_start().len()
@@ -458,7 +470,8 @@ fn system_profile() -> Option<String> {
             } else {
                 ""
             };
-            Some(format!("This computer runs {}. Tools installed: {}.{}", os, tools.join(", "), updates))
+            // "Tools installed: pacman, …" was read back as a list of packages.
+            Some(format!("This computer runs {}. Commands available for run_command: {}.{}", os, tools.join(", "), updates))
         })
         .clone()
 }
@@ -828,7 +841,6 @@ fn close_app(
     }
 }
 
-/// Full screen for an app's window, or with None the focused one.
 /// Names a failed command couldn't find: the paths in its "No such file"
 /// errors, and what was quoted in the command.
 fn missing_names(printed: &str, command: &str) -> Vec<String> {
@@ -925,6 +937,7 @@ fn window_for<'a>(target: Option<&str>, windows: &'a [WindowInfo], apps: &[AppEn
     }
 }
 
+/// Full screen for an app's window, or with None the focused one.
 fn fullscreen_plan(target: Option<&str>, windows: &[WindowInfo], apps: &[AppEntry]) -> Step {
     match window_for(target, windows, apps).and_then(|w| w.id) {
         Some(id) => Ok(serde_json::json!([{"type": "fullscreen", "window": id}])),
@@ -1069,6 +1082,8 @@ pub struct Planner {
     /// ("could you…" then "open the file manager"): their answers are
     /// dropped, as the next request has both parts.
     unanswered: std::sync::Mutex<Option<uuid::Uuid>>,
+    /// The request being handled, steps and all: what a report answers.
+    current: std::sync::Mutex<Option<uuid::Uuid>>,
     superseded: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
     /// This request's actions so far, and what was told of them: one
     /// request can take several ("open Firefox and make it full screen").
@@ -1154,6 +1169,7 @@ impl Planner {
             last_opened: std::sync::Mutex::new(None),
             interrupted_at: std::sync::Mutex::new(None),
             unanswered: std::sync::Mutex::new(None),
+            current: std::sync::Mutex::new(None),
             superseded: std::sync::Mutex::new(std::collections::HashSet::new()),
             tried: std::sync::Mutex::new(Vec::new()),
             told: std::sync::Mutex::new(Vec::new()),
@@ -1169,14 +1185,14 @@ impl Planner {
         self
     }
 
-    /// Share the permission gate's "question open" state, so the answer
-    /// to a confirmation isn't planned as well.
     /// Share whether MAVIS is speaking.
     pub fn with_speaking(mut self, speaking: Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.speaking = Some(speaking);
         self
     }
 
+    /// Share the permission gate's "question open" state, so the answer
+    /// to a confirmation isn't planned as well.
     pub fn with_confirmations(mut self, awaiting: SharedAwaiting) -> Self {
         self.awaiting = awaiting;
         self
@@ -1211,9 +1227,11 @@ impl Planner {
                 info!("Planner: received WorkerResponse");
                 // Only the answer to the request waited on stops its "one
                 // moment": a summary, or the answer to half a request the
-                // user went on to finish, isn't it.
+                // user went on to finish, isn't it. Nor is a command chosen:
+                // it may run for seconds before anything is said.
                 let answers = event.payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
-                {
+                let chose_command = event.payload["type"] == "command";
+                if !chose_command {
                     let mut waiting = self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner());
                     if answers.is_some() && *waiting == answers {
                         *waiting = None;
@@ -1264,13 +1282,15 @@ impl Planner {
             .unwrap_or("unknown");
         // "MAVIS, …" (or a mishearing of it) is who it's said to, not what.
         let intent = match strip_address(intent) {
-            "" => intent,
-            rest => rest,
+            "" => intent.to_string(),
+            rest => without_name(rest),
         };
+        let intent = intent.as_str();
         *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
         self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
         self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(event.id);
         // The orb thinks until this is answered.
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
@@ -1726,6 +1746,8 @@ impl Planner {
         // so it's what gets answered rather than the user's last question.
         let working_memory = self.build_working_memory("", uuid::Uuid::new_v4(), None).await;
         let note = format!("[Not from the user. Tell them, in your own words: {}]", fact);
+        // The request this tells about: its answer ends "one moment".
+        let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
@@ -1734,6 +1756,7 @@ impl Planner {
             payload: serde_json::json!({
                 "request_type": "chat",
                 "text": said,
+                "intent_id": request,
                 "messages": [{"role": "user", "content": note}],
                 "max_tokens": 96,
                 "temperature": if tools { 0.3 } else { 0.6 },
@@ -1768,6 +1791,8 @@ impl Planner {
 
     /// Go quiet: drop MAVIS's speech, or with MAVIS silent, pause media.
     fn stop(&self) {
+        // Nothing more is coming, so no "one moment" either.
+        *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
         let speaking = self.speaking.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
         let cut_off = self
             .interrupted_at
@@ -1806,6 +1831,7 @@ impl Planner {
     /// model, as a plain reply.
     async fn answer_from_memory(&self, said: &str, days: u64) {
         let working_memory = self.build_working_memory(said, uuid::Uuid::new_v4(), Some(days)).await;
+        let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
@@ -1814,6 +1840,7 @@ impl Planner {
             payload: serde_json::json!({
                 "request_type": "chat",
                 "text": said,
+                "intent_id": request,
                 "messages": [{"role": "user", "content": said}],
                 "max_tokens": 128,
                 "temperature": 0.7,
@@ -1822,9 +1849,8 @@ impl Planner {
         });
     }
 
-    /// The Sentinel's part in this turn. Failures return None, so a broken
-    /// store never blocks the actual reply.
-    /// Pending system changes to say before the reply, if any.
+    /// Pending system changes to say before the reply, if any. Failures
+    /// return None, so a broken store never blocks the actual reply.
     async fn sentinel_lead(&self) -> Option<speech::Spoken> {
         let store = self.sentinel.clone()?;
         let told = tokio::task::spawn_blocking(move || {
@@ -2052,18 +2078,13 @@ impl Planner {
             }
         }
 
-        // Entity graph — what the user habitually works on. Only surfaced
-        // for questions that actually ask, since it's background knowledge
-        // rather than current state.
+        // Entity graph — what the user habitually works on, in a line or
+        // two for what they say. Chosen by matching phrases before; the
+        // model tells whether it's asked about.
         {
-            let lower = current_intent.to_lowercase();
-            let asks_about_work = ["working on", "work on", "projects", "usually",
-                                   "what do i", "my projects", "been doing"]
-                .iter()
-                .any(|p| lower.contains(p));
-            if asks_about_work {
+            if !current_intent.trim().is_empty() {
                 let store = self.entities.lock().await;
-                if let Ok(projects) = store.top(EntityKind::Project, 4) {
+                if let Ok(projects) = store.top(EntityKind::Project, 3) {
                     if !projects.is_empty() {
                         let names: Vec<String> =
                             projects.iter().map(|p| p.name.clone()).collect();
@@ -2078,7 +2099,7 @@ impl Planner {
                 }
                 // What tends to be open alongside the current project.
                 if let Some(project) = &snapshot.project {
-                    if let Ok(related) = store.related(&project.name, EntityKind::Project, 5) {
+                    if let Ok(related) = store.related(&project.name, EntityKind::Project, 3) {
                         if !related.is_empty() {
                             let names: Vec<String> = related
                                 .iter()
@@ -2719,6 +2740,14 @@ mod tests {
         assert!(says_name("Mavus, alpha beta"));
         assert!(!says_name("alpha beta gamma"));
         assert!(!says_name("mavisalpha beta"));
+    }
+
+    /// The name said in passing comes out; the name as a word stays.
+    #[test]
+    fn its_name_in_passing_is_not_part_of_the_request() {
+        assert_eq!(without_name("how many are pending Mavis? How many can be updated?"), "how many are pending? How many can be updated?");
+        assert_eq!(without_name("open alpha, Mavis."), "open alpha.");
+        assert_eq!(without_name("what is the MAVIS project"), "what is the MAVIS project");
     }
 
     #[test]
@@ -3546,6 +3575,34 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
         let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
         assert_eq!(asides, 1, "still waiting on its own answer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A command chosen isn't the answer yet: it may run a while, so
+    /// "one moment" still comes.
+    #[tokio::test]
+    async fn a_command_chosen_still_gets_one_moment() {
+        let (mut planner, mut rx, dir) = planner_with_pending_change("ack_cmd");
+        planner.acknowledge = Acknowledge {
+            lines: vec!["On it.".into()],
+            after: std::time::Duration::from_millis(80),
+            ..Default::default()
+        };
+        let asked = utterance("how many updates are there");
+        planner.handle_event(asked.clone()).await.unwrap();
+        planner
+            .handle_event(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "worker".into(),
+                event_type: EventType::WorkerResponse,
+                payload: serde_json::json!({"type": "command", "command": "run_command checkupdates", "intent_id": asked.id.to_string()}),
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
+        assert_eq!(asides, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
