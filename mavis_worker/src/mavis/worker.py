@@ -215,6 +215,13 @@ class WorkerServer:
         self.in_flight += 1
         try:
             return await self._dispatch(request)
+        except Exception as e:  # noqa: BLE001
+            # Answered, not dropped: a closed connection reads to the core
+            # as the worker having crashed.
+            import traceback
+
+            traceback.print_exc()
+            return _make_event({"type": "error", "error": f"{type(e).__name__}: {e}"})
         finally:
             self.in_flight -= 1
 
@@ -413,7 +420,7 @@ class WorkerServer:
             with Usage("work model"):
                 # Thought through, so it can still answer in words.
                 return self.engine.work(messages, grammar, "think", max_tokens, temperature)
-        if not spoken(said) and self.engine.is_loaded():
+        if not spoken(said) and self.engine.is_loaded:
             print("[worker] Reply not fit to say — worded again", flush=True)
             with Usage("work model"):
                 return self.engine.chat(
