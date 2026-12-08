@@ -84,7 +84,13 @@ def tidy(reply: str) -> str:
     text = DEGREES.sub(r"\1 degrees", text)
     text = text[:1].upper() + text[1:]
     sentences = re.split(r"(?<=[.!?])\s+", text)
-    kept = [s for s in sentences if not OFFER.search(s) and not PROMISE.search(s)]
+    # A conditional or a question isn't an empty promise ("I'll close it
+    # if you say so").
+    kept = [
+        s
+        for s in sentences
+        if not OFFER.search(s) and not (PROMISE.search(s) and not re.search(r"\bif\b|\?", s))
+    ]
     return " ".join(kept).strip() or text
 
 
@@ -168,9 +174,11 @@ def build_chat_messages(
         elif source in ("user", "mavis"):
             role = "assistant" if source == "mavis" else "user"
             # The mic picking up MAVIS's own voice isn't the user speaking.
+            # Only a whole reply heard back, or a long piece of one: a short
+            # answer ("no", "okay") is often a word MAVIS also said.
             if role == "user" and turns and turns[-1]["role"] == "assistant":
                 said, last = content.strip().lower(), turns[-1]["content"].strip().lower()
-                if said and (said in last or last in said):
+                if said and (said == last or (len(said.split()) >= 4 and said in last)):
                     continue
             after_result = turns and turns[-1]["content"].startswith("<tool_response>")
             if turns and turns[-1]["role"] == role and not after_result:
