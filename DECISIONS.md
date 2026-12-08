@@ -3541,4 +3541,42 @@ The work model, given the answers that are neither with confirm taken away, said
 
 ---
 
+## 93. The seventeenth run: answers made up, a question dropped, and MangoWC
+
+**What happened:** a 6-minute run on MangoWC, a debug build again. Answers were fast (0.5 to 2 s) but often wrong, and I caused most of it:
+
+1. **Questions were answered without being looked up** (my §92 change). Left free to reply, the built-in model made answers up:
+   - "The packages updated were: pacman, systemctl, upower, sensors, nvidia-smi, checkupdates": the tools list from the facts.
+   - "0 packages pending, 12 could be updated", then "pacman, systemctl and upower" as the three updates.
+   - "mango desktop environment, used by Arch Linux"; "What about CUDA?" got a definition instead of the update.
+   §87 and §85 had already found that a question answered from facts that don't hold the answer is worse than a slower right one.
+2. **Its first real question was dropped as not said to it.** Called by name, then asked 12 seconds later. The 15-second window was timed from when the transcript came back, after a 6-second sentence and its transcription. It's meant to be timed from when the user started speaking.
+3. **It said their words back:** "Mavis." to "Mavis.", and "I asked you a question before. What was it?" to "Mavis, I asked you a question before."
+4. **Nothing worked on windows.** MAVIS had no window tracker for MangoWC, so it saw no windows: "Firefox isn't open", and "switching workspaces isn't supported on this desktop".
+5. **"Open Firefox on workspace 2" became "move Firefox to workspace 2"**, which failed because it wasn't open.
+6. **"No" to running a command came out as "Okay, I'll keep it open then."** The cancel note said only "it was cancelled", and the wording copied an example about closing Firefox.
+7. **Its own voice paused it twice in one reply** (both recognised as its own, then resumed after 5 s). The microphone clipped 6 times ("Input at 1.25× full scale").
+
+**Decision:**
+- **Questions pick first again.** A look-up picked for a question is used at once, without thinking. An action that changes something is answered in words from the facts. A command goes to the work model, as before §92.
+- **Who it's said to is timed from when they started speaking:** since MAVIS spoke, since it was named (now marked when that sentence ended), and since they last spoke to it.
+- **A reply that is their words back** is asked for again from the same model: all of it, or six of their words in a row. Notes from MAVIS aren't checked.
+- **MangoWC:** windows are read from `mmsg get all-clients` (appid, title, pid, the first tag as the workspace, focus, id). Switching uses `mmsg dispatch view,N,0`, moving `tag,N,0 client,<id>`, full screen `togglefullscreen client,<id>` and closing `killclient client,<id>`. `mmsg get` runs without asking.
+- **Moving an app that isn't open to a workspace switches there and opens it,** told as "open X on workspace N".
+- **A "no" names what wasn't done:** "They said no, so you didn't run …. Nothing ran."
+
+**Considered:**
+- **Keeping §92's one step and adding a rule against answering from the tools list:** that patches one made-up answer. The built-in model would still answer what it hasn't looked up.
+
+**Evidence:**
+- **Measured:** from the log, as above.
+- **Proven:**
+  - 348 + 351 tests pass, including the cancel note naming the command, an app that isn't open opened on the workspace, and mango's client list read with workspaces and ids.
+  - A dry run with a stand-in model: a picked look-up is used for a question; a volume change picked for a question becomes words; a command is handed over; something to do still gets a forced call.
+  - The parroting check passes on the run's two cases, and lets "The battery percentage is 79%" and "Firefox is open on workspace 2" through.
+  - Clippy shows the same 25 warnings; ruff is clean.
+- **Reasoned, not run:** the client fields come from published `mmsg get all-clients` output. The dispatch names (`view`, `tag`, `togglefullscreen`, `killclient`) and their tag-number arguments follow mango's key-binding functions, but haven't been run on a mango session.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
