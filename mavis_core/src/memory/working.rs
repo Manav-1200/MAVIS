@@ -75,6 +75,10 @@ impl WorkingMemory {
     /// Keep a short form of a turn leaving the ring, for the summary.
     fn remember_earlier(&mut self, event: &Event) {
         use crate::models::event::EventType;
+        // "One moment" isn't part of the conversation.
+        if event.payload["aside"] == true {
+            return;
+        }
         let (who, text) = match event.event_type {
             EventType::UserIntent => ("User", event.payload.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string()),
             EventType::PlanReady => ("MAVIS", event.payload.get("plan").map(crate::planner::plan_says).unwrap_or_default()),
