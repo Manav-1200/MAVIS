@@ -66,34 +66,12 @@ impl Executor {
         info!("Executor: shutting down");
     }
 
+    /// Pausing, resuming and stopping speech are handled by the speech
+    /// queue's own listener, so they work while a plan here is still
+    /// running (a command can take seconds).
     async fn handle_event(&self, event: Event) -> Result<()> {
         match event.event_type {
             EventType::PlanApproved => self.execute_plan(event).await,
-            EventType::TtsInterrupt => {
-                // A pause is provisional: MAVIS goes quiet at once, but the
-                // reply is kept in case what interrupted it turns out to be
-                // its own voice coming back through the microphone. The
-                // transcript decides — TtsResume carries on, a second
-                // TtsInterrupt without `pause` ends it for good.
-                let pause = event
-                    .payload
-                    .get("pause")
-                    .and_then(|p| p.as_bool())
-                    .unwrap_or(false);
-                if pause {
-                    info!("Executor: pausing playback");
-                    self.tts_queue.pause().await;
-                } else {
-                    info!("Executor: TTS interrupt received — draining queue");
-                    self.tts_queue.interrupt().await;
-                }
-                Ok(())
-            }
-            EventType::TtsResume => {
-                info!("Executor: resuming playback");
-                self.tts_queue.resume().await;
-                Ok(())
-            }
             _ => Ok(()),
         }
     }
@@ -569,14 +547,88 @@ pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
         })
 }
 
+/// Stopping, pausing and resuming what's being said; shared with the
+/// listener that does it on request.
+#[derive(Clone)]
+struct TtsControl {
+    kill_tx: mpsc::Sender<()>,
+    current_pid: Arc<AtomicU32>,
+    /// Playback is suspended, waiting to be resumed or killed.
+    paused: Arc<AtomicBool>,
+}
+
+impl TtsControl {
+    async fn interrupt(&self) {
+        let pid = self.current_pid.load(Ordering::SeqCst);
+        if pid != 0 {
+            // CONT first: a paused player is stopped, and a stopped
+            // process doesn't act on SIGTERM until it runs again.
+            let _ = Command::new("kill").arg("-CONT").arg(pid.to_string()).output().await;
+            let _ = Command::new("kill").arg("-15").arg(pid.to_string()).output().await;
+        }
+        self.paused.store(false, Ordering::SeqCst);
+        let _ = self.kill_tx.try_send(());
+    }
+
+    /// Silence playback without losing it. SIGSTOP suspends the player
+    /// mid-sample; SIGCONT picks up exactly where it stopped. Between
+    /// sentences (nothing playing yet) the flag alone holds the next one
+    /// back: ignoring the pause there let MAVIS start over the user.
+    async fn pause(&self) {
+        if self.paused.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let pid = self.current_pid.load(Ordering::SeqCst);
+        if pid != 0 {
+            let _ = Command::new("kill").arg("-STOP").arg(pid.to_string()).output().await;
+        }
+    }
+
+    async fn resume(&self) {
+        if !self.paused.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        let pid = self.current_pid.load(Ordering::SeqCst);
+        if pid != 0 {
+            let _ = Command::new("kill").arg("-CONT").arg(pid.to_string()).output().await;
+        }
+    }
+
+    /// A pause is provisional: MAVIS goes quiet at once, but the reply is
+    /// kept in case what interrupted it turns out to be its own voice
+    /// coming back through the microphone. The transcript decides —
+    /// TtsResume carries on, a TtsInterrupt without `pause` ends it.
+    fn listen(self, bus: Arc<EventBus>) {
+        let mut rx = bus.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(event) if event.event_type == EventType::TtsInterrupt => {
+                        if event.payload["pause"] == true {
+                            info!("Executor: pausing playback");
+                            self.pause().await;
+                        } else {
+                            info!("Executor: TTS interrupt received — draining queue");
+                            self.interrupt().await;
+                        }
+                    }
+                    Ok(event) if event.event_type == EventType::TtsResume => {
+                        info!("Executor: resuming playback");
+                        self.resume().await;
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+}
+
 struct TtsQueue {
     spoken: SpokenLog,
     queue_tx: mpsc::UnboundedSender<(String, SpokenLog)>,
-    kill_tx: mpsc::Sender<()>,
-    current_pid: Arc<AtomicU32>,
+    control: TtsControl,
     queue_depth: Arc<AtomicUsize>,
-    /// Playback is suspended, waiting to be resumed or killed.
-    paused: Arc<AtomicBool>,
     /// Media players MAVIS paused to be heard, to resume when it's done.
     held_media: Arc<std::sync::Mutex<Vec<String>>>,
     /// The user is controlling playback in this reply; leave it alone.
@@ -666,13 +718,13 @@ impl TtsQueue {
             Self::emit_state(&bus_clone, "idle").await;
         });
 
+        let control = TtsControl { kill_tx, current_pid, paused };
+        control.clone().listen(bus);
         Self {
             spoken: SpokenLog::default(),
             queue_tx,
-            kill_tx,
-            current_pid,
+            control,
             queue_depth,
-            paused,
             held_media,
             hands_off,
         }
@@ -700,37 +752,7 @@ impl TtsQueue {
     }
 
     async fn interrupt(&self) {
-        let pid = self.current_pid.load(Ordering::SeqCst);
-        if pid != 0 {
-            // CONT first: a paused player is stopped, and a stopped
-            // process doesn't act on SIGTERM until it runs again.
-            let _ = Command::new("kill").arg("-CONT").arg(pid.to_string()).output().await;
-            let _ = Command::new("kill")
-                .arg("-15")
-                .arg(pid.to_string())
-                .output()
-                .await;
-        }
-        self.paused.store(false, Ordering::SeqCst);
-        let _ = self.kill_tx.try_send(());
-    }
-
-    /// Silence playback without losing it. SIGSTOP suspends the player
-    /// mid-sample; SIGCONT picks up exactly where it stopped.
-    async fn pause(&self) {
-        let pid = self.current_pid.load(Ordering::SeqCst);
-        if pid == 0 || self.paused.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let _ = Command::new("kill").arg("-STOP").arg(pid.to_string()).output().await;
-    }
-
-    async fn resume(&self) {
-        let pid = self.current_pid.load(Ordering::SeqCst);
-        if pid == 0 || !self.paused.swap(false, Ordering::SeqCst) {
-            return;
-        }
-        let _ = Command::new("kill").arg("-CONT").arg(pid.to_string()).output().await;
+        self.control.interrupt().await;
     }
 
     async fn play_text(
@@ -1258,6 +1280,17 @@ mod tests {
         finished_saying(&log, "A long reply.");
         assert!(last_spoke(&log).unwrap().elapsed() < Duration::from_secs(1));
         assert_eq!(log.lock().unwrap()[1].1, started, "only what was said");
+    }
+
+    /// Paused before a sentence starts playing: held, and let go again.
+    #[tokio::test]
+    async fn a_pause_between_sentences_holds_the_next() {
+        let (kill_tx, _kill_rx) = mpsc::channel(1);
+        let control = TtsControl { kill_tx, current_pid: Arc::default(), paused: Arc::default() };
+        control.pause().await;
+        assert!(control.paused.load(Ordering::SeqCst), "the pause was ignored");
+        control.resume().await;
+        assert!(!control.paused.load(Ordering::SeqCst), "left paused for good");
     }
 
     /// "One sec" while it works isn't an answer: the user's follow-up to
