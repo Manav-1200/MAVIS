@@ -30,6 +30,8 @@ struct Pending {
     asked_at: Instant,
     /// What was asked, e.g. "close Webby".
     what: String,
+    /// MAVIS has finished saying the question.
+    spoken: bool,
 }
 
 /// How long a held action stays answerable. Short on purpose: a "yes" thirty
@@ -142,6 +144,10 @@ impl PermissionGate {
                         self.answered(approved).await
                     }
                     EventType::OrbTap => self.tapped(&event).await,
+                    // The voice finished: the question has been heard.
+                    EventType::UiStateChange if event.source == "executor" && event.payload["state"] == "celebrating" => {
+                        self.question_said()
+                    }
                     _ => {}
                 },
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -228,6 +234,7 @@ impl PermissionGate {
                     asked_twice: false,
                     asked_at,
                     what: assessment.what.clone(),
+                    spoken: false,
                 });
                 self.set_awaiting(Some(asked_at), Some(&question));
                 self.show("asking");
@@ -281,6 +288,7 @@ impl PermissionGate {
             let question = format!("whether they're sure you should {}, since it can't be undone", pending.what);
             pending.asked_twice = true;
             pending.asked_at = Instant::now();
+            pending.spoken = false;
             self.set_awaiting(Some(pending.asked_at), Some(&question));
             self.pending = Some(pending);
             self.tell(format!("Ask the user once more {}. It hasn't run, so don't say it has.", question));
@@ -297,6 +305,19 @@ impl PermissionGate {
             event_type: EventType::PlanApproved,
             payload: serde_json::json!({ "plan": pending.plan }),
         });
+    }
+
+    /// The answer window runs from when the question was heard, not from
+    /// when the action was held: worded and said after other speech, 15 of
+    /// its 20 seconds were gone before the user could answer.
+    fn question_said(&mut self) {
+        let Some(pending) = self.pending.as_mut().filter(|p| !p.spoken) else { return };
+        pending.spoken = true;
+        pending.asked_at = Instant::now();
+        let mut awaiting = self.awaiting.lock().unwrap_or_else(|p| p.into_inner());
+        if awaiting.asked_at.is_some() {
+            awaiting.asked_at = Some(pending.asked_at);
+        }
     }
 
     /// Hold a plan as `review` would. For tests in other modules.
@@ -548,6 +569,20 @@ mod tests {
         assert_eq!(shown, ["answered"]);
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "confirmed"]);
         assert!(r.awaiting.lock().unwrap().question().is_none(), "closed");
+    }
+
+    /// The window starts once the question has been said.
+    #[tokio::test]
+    async fn the_answer_window_starts_when_the_question_is_heard() {
+        let mut r = rig("heard");
+        r.gate.review(plan_ready("rm notes.txt")).await;
+        let held_at = r.awaiting.lock().unwrap().asked_at.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        r.gate.question_said();
+        let heard_at = r.awaiting.lock().unwrap().asked_at.unwrap();
+        assert!(heard_at > held_at, "timed from when it was held");
+        r.gate.question_said();
+        assert_eq!(r.awaiting.lock().unwrap().asked_at.unwrap(), heard_at, "only the first time");
     }
 
     #[tokio::test]
