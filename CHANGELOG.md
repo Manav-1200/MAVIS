@@ -14,6 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 192 commits since `v0.3.0-ai-worker`, covering Phases 4 through 8.5.
 
 ### Added
+- **Looking things up online:** release dates, prices, news, weather and anything outside the computer are searched for and read, instead of guessed. Where you are comes from your internet connection, so answers fit your city and currency. Only when a request needs it.
 - **MangoWC:** open windows, workspaces, moving windows, full screen and closing.
 - **"Open Firefox on workspace 2"** opens it there when it isn't open yet.
 - **Counting updates:** with `checkupdates` installed, MAVIS uses it, as `pacman -Qu` only knows the last sync.
