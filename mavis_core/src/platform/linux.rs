@@ -358,7 +358,7 @@ impl WindowTracker for LinuxWindowTracker {
                     Err(PlatformError(format!("niri could not close window {}", id)))
                 }
             }
-            Compositor::Mango if run_ok("mmsg", &["dispatch", "killclient", &format!("client,{}", id)]) => Ok(()),
+            Compositor::Mango if mango_ok(&["dispatch", "killclient", &format!("client,{}", id)]) => Ok(()),
             Compositor::Mango => Err(PlatformError(format!("mango could not close window {}", id))),
             _ => Err(PlatformError("closing windows isn't supported on this desktop yet".into())),
         }
@@ -382,7 +382,7 @@ impl WindowTracker for LinuxWindowTracker {
             Compositor::Sway => run_ok("swaymsg", &["workspace", "number", &n]),
             Compositor::Hyprland => run_ok("hyprctl", &["dispatch", "workspace", &n]),
             // Workspaces are tags in mango.
-            Compositor::Mango => run_ok("mmsg", &["dispatch", &format!("view,{},0", n)]),
+            Compositor::Mango => mango_ok(&["dispatch", &format!("view,{},0", n)]),
             _ => return Err(PlatformError("switching workspaces isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError(format!("couldn't switch to workspace {}", index)))
@@ -396,7 +396,7 @@ impl WindowTracker for LinuxWindowTracker {
                 self.focus_window(id)?;
                 run_ok("niri", &["msg", "action", "fullscreen-window"])
             }
-            Compositor::Mango => run_ok("mmsg", &["dispatch", "togglefullscreen", &format!("client,{}", id)]),
+            Compositor::Mango => mango_ok(&["dispatch", "togglefullscreen", &format!("client,{}", id)]),
             _ => return Err(PlatformError("full screen isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError("couldn't make it full screen".into()))
@@ -411,7 +411,7 @@ impl WindowTracker for LinuxWindowTracker {
                 run_ok("niri", &["msg", "action", "move-window-to-workspace", &n])
             }
             Compositor::Sway => run_ok("swaymsg", &[&format!("[con_id={}]", id), "move", "container", "to", "workspace", "number", &n]),
-            Compositor::Mango => run_ok("mmsg", &["dispatch", &format!("tag,{},0", n), &format!("client,{}", id)]),
+            Compositor::Mango => mango_ok(&["dispatch", &format!("tag,{},0", n), &format!("client,{}", id)]),
             _ => return Err(PlatformError("moving windows between workspaces isn't supported on this desktop yet".into())),
         };
         ran.then_some(()).ok_or_else(|| PlatformError(format!("couldn't move it to workspace {}", index)))
@@ -748,9 +748,35 @@ fn run_ok(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).status().is_ok_and(|s| s.success())
 }
 
+/// An mmsg command that worked. mmsg exits 0 even when it fails
+/// ({"error":"no client found"}), so its answer decides.
+fn mango_ok(args: &[&str]) -> bool {
+    Command::new("mmsg").args(args).output().is_ok_and(|out| out.status.success() && mango_succeeded(&out.stdout))
+}
+
+fn mango_succeeded(answer: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(answer).is_ok_and(|v| v["success"] == true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mmsg says whether it worked in its answer, not its exit code.
+    #[test]
+    fn a_mango_failure_is_read_from_its_answer() {
+        assert!(mango_succeeded(br#"{"success":true}"#));
+        assert!(!mango_succeeded(br#"{"error":"no client found"}"#));
+        assert!(!mango_succeeded(b""));
+    }
+
+    /// mango's list as it comes: an object holding the clients.
+    #[test]
+    fn mango_clients_in_an_object_are_read() {
+        let json = r#"{"clients":[{"id":8,"pid":40,"title":"A page","appid":"alpha-browser","monitor":"eDP-1","tags":[1],"is_focused":false}]}"#;
+        let list = LinuxWindowTracker::parse_mango_clients(json).unwrap();
+        assert_eq!((list[0].app_name.as_str(), list[0].workspace_id, list[0].id), ("alpha-browser", Some(1), Some(8)));
+    }
 
     /// mango's client list: workspace from the first tag, focus, ids.
     #[test]
