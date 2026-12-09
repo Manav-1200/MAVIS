@@ -242,6 +242,10 @@ TOOLS_PROMPT = """
 # Tools
 
 Call a function when the user asks you to do something now and a function does exactly that, or asks something only a function that looks things up can answer. For anything about this computer the facts don't say (a level, a device, a file, what's playing, anything), call run_command with a command that shows it, then answer from what it prints; if that fails or shows too little, try another. Prefer commands that only read. Never say you did, are doing or will do something, or that you'll check, without calling the function.
+A request with several parts gets one call for each part, in the order they should happen, at most three: "open Firefox on workspace 2 and make it full screen" is workspace 2, then open Firefox, then full screen Firefox.
+Call answer when nothing needs doing or looking up: the facts or the conversation already answer it.
+You can't look anything up on the internet yet. For news, release dates, prices, weather or anything else outside this computer and this conversation, say you can't look that up yet; never guess.
+Never say you did or tried something unless the conversation shows you did it.
 Anything else you answer in your own words. A question never changes anything.
 
 You are provided with function signatures within <tools></tools> XML tags:
@@ -333,12 +337,23 @@ def literal(text: str) -> str:
     return f'"{escaped}"'
 
 
+# Not an action: chosen when a question needs nothing done or looked up.
+# Listed with the tools so the model knows it; only a question may pick it.
+ANSWER_ACTION = (
+    "answer: nothing to do or look up, the facts above or the conversation already answer it"
+)
+ANSWER_CALL = '<tool_call>\n{"name": "answer", "arguments": {}}\n</tool_call>'
+
+
 def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
-    """GBNF allowing a spoken reply, or one tool call whose argument is of
-    the right kind: a level is 0-100, an app is one of `targets`."""
+    """GBNF allowing a spoken reply, or up to three tool calls (one for each
+    part of a request) whose arguments are of the right kind: a level is
+    0-100, an app is one of `targets`."""
     branches = []
     for entry in actions:
         name, args, _ = parse_action(entry)
+        if name == "answer":
+            continue
         if not args:
             branches.append(literal(name + '", "arguments": {}'))
             continue
@@ -352,8 +367,9 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
     spot = f'{quote} [1-9] [0-9]? (" " {named})? {quote}'
     return "\n".join(
         [
-            "root ::= reply | call",
+            "root ::= reply | calls",
             "reply ::= [^<]+",
+            'calls ::= call ("\\n" call)? ("\\n" call)?',
             "call ::= " + literal('<tool_call>\n{"name": "') + " fn " + literal("}\n</tool_call>"),
             "fn ::= " + " | ".join(branches),
             'level ::= "100" | [1-9] [0-9] | [0-9]',
@@ -406,8 +422,17 @@ COMMANDS = {"run_command", "remember"}
 
 
 def calls_only(grammar: str) -> str:
-    """A tool grammar that allows a call and nothing else."""
-    return grammar.replace("root ::= reply | call", "root ::= call", 1)
+    """A tool grammar that allows calls and nothing else."""
+    return grammar.replace("root ::= reply | calls", "root ::= calls", 1)
+
+
+def with_answer(grammar: str) -> str:
+    """Calls, or the one answer call: for a question, so it's never forced
+    into an action ("is your speech model loaded?" read out the updates)."""
+    return (
+        grammar.replace("root ::= reply | calls", "root ::= answer | calls", 1)
+        + f"answer ::= {literal(ANSWER_CALL)}\n"
+    )
 
 
 # Asked first while MAVIS waits for an answer to its question, in two
@@ -485,6 +510,7 @@ def without_confirm(grammar: str) -> str:
 WANTS_PROMPT = (
     '[Not from the user. Their last message: "{said}" Do they want you to do something,'
     " to tell them something, or are they just talking (thanks, a remark, an apology)?"
+    " Something that didn't work and still needs doing is do."
     " Answer in one word: do, tell or chat.]"
 )
 WANTS_GRAMMAR = 'root ::= "do" | "tell" | "chat"\n'
@@ -497,6 +523,9 @@ WANTS_EXAMPLES = [
     ("Oops, never mind.", "chat"),
     ("I want the file manager open.", "do"),
     ("Tell me something funny.", "chat"),
+    # A complaint that something wasn't done asks for it again.
+    ("No, it's still not full screen.", "do"),
+    ("I asked you to open the terminal, you didn't.", "do"),
 ]
 
 
@@ -507,35 +536,6 @@ def wants_messages(said: str) -> list[dict[str, str]]:
         turns.append({"role": "user", "content": WANTS_PROMPT.format(said=example)})
         turns.append({"role": "assistant", "content": answer})
     turns.append({"role": "user", "content": WANTS_PROMPT.format(said=said)})
-    return turns
-
-
-# After doing something: is any of their request left to do? Worked
-# examples first, as with the do/tell/chat check.
-MORE_PROMPT = (
-    '[Not from the user. They asked: "{asked}" You have done: {done} '
-    "Is a part of what they asked still not done? Answer in one word: more or done.]"
-)
-MORE_GRAMMAR = 'root ::= "more" | "done"\n'
-MORE_EXAMPLES = [
-    ("Turn the volume up.", "turn the volume up a step.", "done"),
-    ("Open Firefox and make it full screen.", "open an installed app (Firefox).", "more"),
-    ("Switch to workspace 3 and open the terminal.", "switch to a workspace (3).", "more"),
-    ("Open the file manager.", "open an installed app (Files).", "done"),
-]
-NEXT_PART = {
-    "role": "user",
-    "content": "[Not from the user. Do the next part of their request, the one not done yet.]",
-}
-
-
-def more_messages(asked: str, done: str) -> list[dict[str, str]]:
-    """The more-or-done check, after worked examples, as the last messages."""
-    turns: list[dict[str, str]] = []
-    for example, did, answer in MORE_EXAMPLES:
-        turns.append({"role": "user", "content": MORE_PROMPT.format(asked=example, done=did)})
-        turns.append({"role": "assistant", "content": answer})
-    turns.append({"role": "user", "content": MORE_PROMPT.format(asked=asked, done=done)})
     return turns
 
 
@@ -665,6 +665,35 @@ def promise_only(reply: str) -> bool:
         and any(PROMISED_ACT.search(s) for s in sentences)
         and all(PROMISE.search(s) or OFFER.search(s) for s in sentences)
     )
+
+
+# Saying something was done or tried: only true after an action ran, which
+# is told in a note. A chat reply said "I've tried that, but it's not working."
+CLAIMED = re.compile(
+    r"\bi(?:['’]ve| have)? (?:just |already )?(?:tried|opened|closed|made|turned|set|switched|"
+    r"moved|played|connected|launched|started|checked|ran)\b",
+    re.IGNORECASE,
+)
+
+
+def claims_done(reply: str, messages: list[dict[str, str]]) -> bool:
+    """A reply saying it did or tried something when nothing was done: no
+    note of what ran, and no action of its own in the conversation."""
+    last = str(messages[-1].get("content", "")) if messages else ""
+    acted = any(
+        m.get("role") == "assistant" and "<tool_call>" in str(m.get("content", ""))
+        for m in messages
+    )
+    return bool(CLAIMED.search(reply)) and not acted and not last.startswith("[Not from the user")
+
+
+def unbacked_messages(messages: list[dict[str, str]], said: str) -> list[dict[str, str]]:
+    """Ask again, told that nothing was done."""
+    note = (
+        f'[Not from the user. Your reply was "{said}", but you haven\'t done or tried anything'
+        " for this. Answer again without saying you did; if it needs doing, say you can do it.]"
+    )
+    return [*messages, {"role": "user", "content": note}]
 
 
 def reword_messages(messages: list[dict[str, str]], said: str) -> list[dict[str, str]]:
