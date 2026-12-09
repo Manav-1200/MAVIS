@@ -39,6 +39,7 @@ from mavis.inference import (
 from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
 from mavis.tts.engine import TTSEngine
+from mavis.web import describe, known_location, look_up
 
 
 def _now_iso() -> str:
@@ -156,6 +157,7 @@ class WorkerServer:
         self.llm_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llm")
         self.stt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt")
         self.tts_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
+        self.web_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="web")
 
         self.last_activity = time.time()
         # Reloading a model is a spike; keeping one loaded costs only memory.
@@ -253,6 +255,8 @@ class WorkerServer:
             # Each logs how much of the processor it took.
             with Usage(req_type):
                 return await getattr(self, f"_{req_type}")(payload)
+        elif req_type == "web":
+            return await self._web(payload)
         elif req_type == "warmup":
             return await self._warmup()
         elif req_type == "unload":
@@ -279,11 +283,22 @@ class WorkerServer:
             }
         )
 
+    async def _web(self, payload: dict) -> dict:
+        """Look something up online for the model to answer from."""
+        query = str(payload.get("query", "")).strip()
+        loop = asyncio.get_event_loop()
+        found = await loop.run_in_executor(self.web_executor, look_up, query)
+        return _make_event({"type": "web_result", "query": query, **found})
+
     async def _chat(self, payload: dict) -> dict:
         messages = payload.get("messages", [])
         max_tokens = payload.get("max_tokens", 256)
         temperature = payload.get("temperature", 0.7)
         working_memory = payload.get("working_memory", []) or []
+        # Where they are, once a look-up has found it; nothing is fetched here.
+        where = describe(known_location())
+        if where:
+            working_memory = [*working_memory, {"source": "location", "content": where}]
         actions = payload.get("actions") or []
 
         if not messages:
