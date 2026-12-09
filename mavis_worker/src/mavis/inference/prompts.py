@@ -134,6 +134,7 @@ LIVE_SOURCES = {
     "project",
     "calendar",
     "browser",
+    "location",
 }
 
 
@@ -244,7 +245,7 @@ TOOLS_PROMPT = """
 Call a function when the user asks you to do something now and a function does exactly that, or asks something only a function that looks things up can answer. For anything about this computer the facts don't say (a level, a device, a file, what's playing, anything), call run_command with a command that shows it, then answer from what it prints; if that fails or shows too little, try another. Prefer commands that only read. Never say you did, are doing or will do something, or that you'll check, without calling the function.
 A request with several parts gets one call for each part, in the order they should happen, at most three: "open Firefox on workspace 2 and make it full screen" is workspace 2, then open Firefox, then full screen Firefox.
 Call answer when nothing needs doing or looking up: the facts or the conversation already answer it.
-You can't look anything up on the internet yet. For news, release dates, prices, weather or anything else outside this computer and this conversation, say you can't look that up yet; never guess.
+For news, release dates, prices, weather, opening times or anything else outside this computer and this conversation, call look_up_online; never answer those from memory. Put the place in the search when it matters (a price, the weather, cinemas), from where they are in the facts.
 Never say you did or tried something unless the conversation shows you did it.
 Anything else you answer in your own words. A question never changes anything.
 
@@ -408,6 +409,7 @@ DECIDE_CHOICES = {
 # as it is; for anything else, these are thought through first.
 THINK_FIRST = {
     "run_command",
+    "look_up_online",
     "system_changes",
     "update_details",
     "user_history",
