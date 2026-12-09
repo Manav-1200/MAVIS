@@ -37,6 +37,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **A plain yes to MAVIS's question** goes straight ahead, without deciding or thinking.
 - **A new orb:** a glass marble with rings of light inside, turning in every direction, in new colours. It no longer changes size, except for a slight pulse while MAVIS speaks or asks, when it moves with MAVIS's own voice. It follows the microphone only while listening, so background noise doesn't stir it.
 - **Listening on and off:** in always-listening mode, the hotkey (or a tap on the orb) switches listening off, and on again. While it's off MAVIS hears nothing and the orb sleeps.
+- **Worker tests** (`mavis_worker/tests`, run with `pytest`) and **`scripts/check_mavis.py`**, which runs the real models on fixed requests and prints PASS or FAIL.
 - **Roadmap:** Phase 8.7, the work engine. MAVIS builds projects over hours or days, pauses and resumes them on request, and backs every completion claim with evidence.
 - **Deciding, then doing:** the default model is now Qwen3-4B. Before each answer it decides in one word whether a reply is enough, a function is needed, or there's something to work out first, then does that. It no longer says it will act instead of acting, and it thinks (up to 384 tokens) when a sum, a time or a plan needs it. `think = false` under `[model]` turns it off.
 - **Commands MAVIS works out itself:** for anything its actions and facts don't cover, the model writes a shell command, reads what it prints and answers from it, up to three commands per request. Commands that only read run without asking; anything else asks first, `sudo` goes through `pkexec`, and a command is stopped after 30 seconds. The hand-written volume, brightness, battery, what's-playing and clipboard lookups are gone. Volume, brightness, Bluetooth, Wi-Fi, media and workspace changes don't ask either.
@@ -102,6 +103,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **Requests with several parts do every part:** all parts are picked at once and run in order, and an app's window is waited for before it's made full screen. Only what really ran is told.
+- **Questions are no longer forced into an action,** and MAVIS says it can't look things up online instead of guessing.
+- **MAVIS no longer says it did or tried something it didn't.**
+- **"No, it's still not full screen" does it again.**
+- **"Can you open Mavis?" keeps the name:** only a name set off by a comma is dropped.
 - **Release builds finish faster:** no link-time optimisation.
 - **MangoWC:** a window action that failed is no longer reported as done.
 - **MAVIS hears a quieter microphone,** instead of seeming not to listen.
