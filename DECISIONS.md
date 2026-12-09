@@ -3749,4 +3749,25 @@ These kept coming back because each fix was checked once, by hand, and nothing f
 
 ---
 
+## 100. The personality never showed
+
+**What happened:** the user has never heard the cheeky sidekick from §84 in a hardware run. Three things kept it out:
+1. **The cleanup dropped its jokes.** `tidy` removed any sentence with "I'll" or "let me" in it, meant for promises like "I'll check". That also dropped "Ha, I'll pretend I didn't hear that", one of the personality's own examples.
+2. **Most of what MAVIS says is a report** of something done, and the worked examples it copies were flat ("I've opened Files.").
+3. **The personality sat at the top of a long prompt**, above twenty rules, the tool list and the facts. The 1.7B model mostly follows what it read last.
+
+**Decision:**
+- **`tidy` drops only a promise to do something** ("I'll open…", "let me check…"), the same test `promise_only` uses. A joke with "I'll" in it stays.
+- **The report examples sound like MAVIS** ("Files is open, all yours."), with the facts unchanged. The note asking for a report says: warm with a cheeky touch when it went fine, plain when it didn't.
+- **The voice is said again at the very end of the prompt**, after the facts.
+
+**Evidence:**
+- **Proven:**
+  - `tidy` keeps "Ha, I'll pretend I didn't hear that." and still drops "I'll check again later."
+  - "I'll open the file manager." is still caught as a promise to act.
+  - The prompt ends with the voice line.
+- **Not yet run:** how it sounds on the user's machine.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
