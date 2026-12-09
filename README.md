@@ -114,6 +114,11 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 python -m mavis
+
+# Checks, from mavis_worker/ with the venv active
+pip install pytest
+pytest                                 # worker tests
+python ../scripts/check_mavis.py       # the real models on fixed requests: PASS or FAIL
 ```
 
 MAVIS uses two language models, downloaded once:
@@ -134,7 +139,7 @@ Without the built-in model, the work model does everything. Without the work mod
 - **A question:** it still picks first. A look-up (the system's history, an update's packages) is used straight away; a question the facts answer (battery, volume, brightness, Wi-Fi, Bluetooth, usage, what's playing, the windows, read each time) is answered from them.
 - **A command** (a file, anything the facts don't say): handed to the work model, which thinks it through, then replies or acts.
 - **A reply that only says your words back** ("Mavis." to "Mavis.") is asked for again.
-- **Several things in one request:** after each action it checks whether any of the request is left, and does the next part, up to three.
+- **Several things in one request:** one action for each part, up to three, run in order; an app just opened is waited for before the next part.
 
 More details:
 - Setting something to what it already is changes nothing; MAVIS says so ("Bluetooth is already on").
@@ -215,7 +220,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "what's eating my RAM?", "how hot is the CPU?", "what's using the GPU?", "how much disk space is free?" | Answered from the facts: how busy the processor was while you asked, memory, the graphics cards, the five apps using the most of each, free disk space, and the temperatures (`/proc`, `/sys`, `nvidia-smi` when there's an NVIDIA card). Measured while you speak, so the answer doesn't wait for it |
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen", "move Firefox to workspace 3" | Window-manager actions (niri and MangoWC; switching workspaces also on Sway and Hyprland, moving windows also on Sway). Moving an app that isn't open opens it on that workspace |
-| "open Firefox on workspace 2 and make it full screen" | Several actions from one request, up to three: after each, MAVIS checks whether any of it is left |
+| "open Firefox on workspace 2 and make it full screen" | Several actions from one request, up to three, run in order; if one fails, the rest don't run |
 | "pause", "resume", "next song" | Media control |
 | "close the browser", "quit the file manager" | Asks first, then closes that app's windows (niri and MangoWC for now) |
 | "close it", "close this window" | Asks first, then closes the focused window. The terminal MAVIS runs in is never closed |
