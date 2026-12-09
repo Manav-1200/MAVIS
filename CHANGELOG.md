@@ -103,6 +103,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **The personality shows:** its jokes are no longer cut as if they were promises, reports sound like MAVIS, and its voice is the last thing the model reads.
 - **Requests with several parts do every part:** all parts are picked at once and run in order, and an app's window is waited for before it's made full screen. Only what really ran is told.
 - **Questions are no longer forced into an action,** and MAVIS says it can't look things up online instead of guessing.
 - **MAVIS no longer says it did or tried something it didn't.**
