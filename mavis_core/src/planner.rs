@@ -451,6 +451,20 @@ const RESULT_BYTES: usize = 300;
 
 /// What this computer is, for choosing commands that fit it: the system,
 /// and which of the usual tools are installed.
+/// The system's time zone ("Asia/Kathmandu"): a first idea of where they
+/// are, with nothing fetched.
+fn time_zone() -> Option<String> {
+    static ZONE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ZONE.get_or_init(|| {
+        let from_env = std::env::var("TZ").ok().map(|z| z.trim_start_matches(':').to_string());
+        let from_link = std::fs::read_link("/etc/localtime")
+            .ok()
+            .and_then(|p| p.to_str().and_then(|p| p.split_once("zoneinfo/").map(|(_, z)| z.to_string())));
+        from_env.filter(|z| z.contains('/')).or(from_link)
+    })
+    .clone()
+}
+
 fn system_profile() -> Option<String> {
     static PROFILE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     PROFILE
@@ -610,6 +624,23 @@ fn split_calls(action: &str, call: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What a look-up online found, or why it found nothing, as the model is told.
+fn looked_up_fact(payload: &serde_json::Value) -> String {
+    let query = payload["query"].as_str().unwrap_or_default();
+    let place = payload["location"].as_str().unwrap_or_default();
+    match payload["text"].as_str().filter(|t| !t.trim().is_empty()) {
+        Some(text) => format!(
+            "You looked up \"{}\" online. {} What the search found:\n{}\nAnswer from what it found. If it doesn't say, or it's about another place, say so or look it up again with better words.",
+            query, place, text
+        ),
+        None => format!(
+            "You tried to look up \"{}\" online, but {}. Say you couldn't look it up just now; don't guess.",
+            query,
+            payload["error"].as_str().unwrap_or("it didn't work")
+        ),
+    }
+}
+
 /// What was told for a request, in order, with things done one after
 /// another said once: "done this: a; then b." rather than each on its own.
 fn all_told(told: &[String]) -> String {
@@ -719,6 +750,7 @@ const ACTIONS: &[Action] = &[
     act("play", "<what> [on <site or app>]", "play music or a video", None, false),
     act("search", "<what> [on <site or app>]", "open a search in a site or app for the user to look at, without playing anything; you don't see the results", None, false),
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
+    act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
     act("next", "", "skip to the next track", Some("media_next"), false),
@@ -1280,7 +1312,8 @@ impl Planner {
                 // user went on to finish, isn't it. Nor is a command chosen:
                 // it may run for seconds before anything is said.
                 let answers = event.payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
-                let chose_command = event.payload["type"] == "command";
+                // Nor is what a look-up found: it's told after.
+                let chose_command = matches!(event.payload["type"].as_str(), Some("command" | "web_result"));
                 if !chose_command {
                     let mut waiting = self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner());
                     if answers.is_some() && *waiting == answers {
@@ -1447,6 +1480,8 @@ impl Planner {
         }
         *self.launched.lock().unwrap_or_else(|p| p.into_inner()) = None;
         match self.action_plan(line, said).await {
+            // A look-up goes on when its answer comes back.
+            Ok(plan) if plan.is_null() && line.trim().starts_with("look_up_online ") => {}
             // Stop, a yes or no, a look back: nothing follows them.
             Ok(plan) if plan.is_null() => self.drop_steps(),
             Ok(plan) => {
@@ -1506,6 +1541,27 @@ impl Planner {
             info!("Planner: next part of the request — \"{}\"", step);
             self.carry_out(&step, &said, &call).await;
         }
+    }
+
+    /// What a look-up online found goes to the model to answer from; it
+    /// may look again with better words, a few times at most.
+    async fn looked_up(&self, payload: &serde_json::Value) {
+        let asked = payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
+        if asked.is_some() && asked != *self.current.lock().unwrap_or_else(|p| p.into_inner()) {
+            info!("Planner: a look-up for an earlier request came back — dropped");
+            return;
+        }
+        let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let fact = looked_up_fact(payload);
+        let found = payload["text"].as_str().is_some_and(|t| !t.trim().is_empty());
+        if found && !self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+            self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
+            self.next_step(&said).await;
+            return;
+        }
+        let fact = self.done_so_far(Some(&fact));
+        let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        self.report_with(&said, &fact, found && step < MAX_STEPS).await;
     }
 
     /// Forget the parts of the request not yet done.
@@ -1675,6 +1731,19 @@ impl Planner {
                 Ok(plan)
             }
             "web_search" => Ok(serde_json::json!([{"type": "search", "query": arg, "app": null}])),
+            // Its result comes back from the worker, and is told then.
+            "look_up_online" => {
+                let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
+                info!("Planner: looking up online ({} words)", arg.split_whitespace().count());
+                self.bus.publish(Event {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Utc::now(),
+                    source: "planner".to_string(),
+                    event_type: EventType::WorkerRequest,
+                    payload: serde_json::json!({ "request_type": "web", "query": arg, "intent_id": request }),
+                });
+                Ok(serde_json::Value::Null)
+            }
             // Its result is told when it's known.
             "undo" => Ok(serde_json::json!([{"type": "undo"}])),
             "stop" => {
@@ -2125,10 +2194,14 @@ impl Planner {
         // the model guesses at anything time-related.
         items.push(serde_json::json!({
             "source": "datetime",
-            "content": format!(
-                "The current date and time is {}.",
-                chrono::Local::now().format("%A, %-d %B %Y at %-I:%M %p")
-            ),
+            "content": match time_zone() {
+                Some(zone) => format!(
+                    "The current date and time is {} (time zone {}).",
+                    chrono::Local::now().format("%A, %-d %B %Y at %-I:%M %p"),
+                    zone
+                ),
+                None => format!("The current date and time is {}.", chrono::Local::now().format("%A, %-d %B %Y at %-I:%M %p")),
+            },
         }));
 
         // What this computer is, so commands that look things up fit it.
@@ -2421,6 +2494,7 @@ impl Planner {
                     info!("Planner: conversation summary updated ({} lines folded in)", folded);
                 }
             }
+            "web_result" => self.looked_up(payload).await,
             "summary_failed" => {
                 self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
             }
@@ -3442,6 +3516,44 @@ mod tests {
         assert!(note.contains("workspace (3)") && note.contains("Webby isn't open"), "{}", note);
         assert!(!note.contains("volume"), "a part not reached isn't told: {}", note);
         assert!(planner.steps_left.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A question about the world is looked up online, and what was found
+    /// goes back to the model to answer from; a failed look-up says so;
+    /// one for an earlier request is dropped.
+    #[tokio::test]
+    async fn the_world_is_looked_up_online() {
+        let (planner, mut rx, dir) = planner_with_pending_change("online");
+        let asked = utterance("when does the new film come out here?");
+        planner.handle_event(asked.clone()).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("look_up_online new film release date", "when does it come out?")).await.unwrap();
+        let sent = drain(&mut rx).into_iter().find(|e| e.payload["request_type"] == "web").expect("a web request");
+        assert_eq!(sent.payload["query"], "new film release date");
+        assert_eq!(sent.payload["intent_id"], asked.id.to_string());
+
+        let found = |intent: uuid::Uuid, text: &str| Event {
+            payload: serde_json::json!({
+                "type": "web_result", "query": "new film release date", "text": text,
+                "error": "the search found nothing", "location": "Where they are: Alpha City.",
+                "intent_id": intent.to_string(),
+            }),
+            ..model_did("", "")
+        };
+        planner.handle_event(found(asked.id, "1. Film (example.org): out on 1 May.")).await.unwrap();
+        let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        let note = &told(&report)[0];
+        assert!(note.contains("out on 1 May") && note.contains("Alpha City"), "{}", note);
+        assert!(!report.payload["actions"].as_array().unwrap().is_empty(), "may look again");
+
+        planner.handle_event(found(asked.id, "")).await.unwrap();
+        let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert!(told(&report)[0].contains("couldn't look it up"), "{:?}", told(&report));
+        assert_eq!(report.payload["actions"], serde_json::json!([]));
+
+        planner.handle_event(found(uuid::Uuid::new_v4(), "old news")).await.unwrap();
+        assert!(drain(&mut rx).iter().all(|e| e.event_type != EventType::WorkerRequest), "an earlier request's");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
