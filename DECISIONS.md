@@ -3659,4 +3659,20 @@ Found:
 
 ---
 
+## 96. mmsg checked by hand
+
+**What happened:** after §95, the user ran `mmsg` directly.
+- `get all-clients` answers `{"clients":[...]}` (an object, which §95 already reads).
+- `dispatch view,2,0` and `dispatch togglefullscreen client,8` worked and answered `{"success":true}`.
+- `dispatch killclient` on a window that wasn't there answered `{"error":"no client found"}`, **with exit status 0**. MAVIS took the exit status as the result, so it would have said a failed mango action was done.
+
+**Decision:** for mango, an action worked only when mmsg answers `"success": true`.
+
+**Evidence:**
+- **Measured:** the user's mmsg output above.
+- **Proven:** 357 + 360 tests pass. These include a success and a failure read from mmsg's answer, and the client list read as `{"clients":[...]}`. Clippy shows the same 25 warnings.
+- **Not yet run:** moving a window (`tag,N,0 client,<id>`) and closing one, on mango.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
