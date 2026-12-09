@@ -3698,4 +3698,38 @@ Found:
 
 ---
 
+## 98. Second sweep: fixes that stay fixed
+
+**What happened:** the eighteenth run showed the same kinds of bugs as before:
+- **Multi-step requests stopped early.** Firefox wasn't made full screen; Timeshift wasn't opened after the workspace switch. After each part, the built-in model was asked "is any of it left?", and it often said no.
+- **False claims.** It said "I've opened Firefox… and made it full screen" when only part of that ran, and "I've tried… but it's not working" in a reply where nothing had run.
+- **Questions forced into actions.** "Is your speech model loaded?" became a list of system updates: a question had to pick a function.
+- **Guessing about the internet.** It made up a film's release date and ticket prices.
+- **Corrections taken for chat.** "No, it's not full screen" did nothing.
+- **Its name dropped as the object.** "Can you open Mavis?" became "can you open?".
+
+These kept coming back because each fix was checked once, by hand, and nothing failed when a later change undid it.
+
+**Decision:** each bug is fixed where it starts, and gets a test that fails if it comes back.
+- **Every part is picked at once.** The model makes one call for each part, in order, up to three, so nothing is left for a check to judge. The core runs them in turn, each after the one before worked. After an app is launched, the next part waits up to 8 s for its window. When everything has run, all of it is told once. If a part fails, the parts before it and the failure are told, and nothing after it runs. The "is any of it left?" check is gone.
+- **A question can pick "answer".** For a question, the pick is "answer" or calls. "Answer", or an action that changes something, is answered in words; a look-up is used. Something to do still gets calls only.
+- **What it can't do is in the rules.** It can't look anything up on the internet yet, so it says so instead of guessing. It never says it did or tried something the conversation doesn't show. A reply that claims that anyway, when nothing ran, is worded again.
+- **A complaint that something wasn't done counts as "do".**
+- **Its name only goes after a comma** ("open alpha, Mavis."). Without a comma, it may be what's meant.
+- **Python tests** for the worker: reply shaping, the grammars, how a request is routed (with the model's outputs scripted), and reading several calls.
+- **`scripts/check_mavis.py`** runs the real models on ten fixed requests and prints PASS or FAIL for each, so results can be seen without a full run.
+
+**Evidence:**
+- **Proven:** 361 + 364 Rust tests pass, including:
+  - every part runs in order and the window is waited for;
+  - a failed part stops the rest and nothing unreached is told;
+  - a new request drops the parts left;
+  - each part keeps its own call;
+  - "can you open Mavis?" is kept.
+  33 Python tests pass. All four grammars parse in llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
+- **Reasoned:** picking every call at once is one model step where there were up to three judgements, so the 1.7B has fewer chances to stop early.
+- **Not yet run:** `check_mavis.py` on the user's models, and the nineteenth hardware run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
