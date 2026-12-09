@@ -60,9 +60,8 @@ OFFER = re.compile(
 )
 
 
-# A promise to look something up in a reply that doesn't: nothing follows
-# it, so the user waits for an answer that never comes.
-# Any "I'll …": a spoken reply does nothing, so it can't be kept.
+# Any "I'll …" or "let me …": with an action named (PROMISED_ACT, below),
+# a promise a spoken reply can't keep.
 PROMISE = re.compile(r"\b(?:let me|i['’]ll|i will|i['’]m going to)\b(?! know)", re.IGNORECASE)
 
 # "Hmm" is read out as "hum"; dropped, the sentence reads the same.
@@ -84,12 +83,13 @@ def tidy(reply: str) -> str:
     text = DEGREES.sub(r"\1 degrees", text)
     text = text[:1].upper() + text[1:]
     sentences = re.split(r"(?<=[.!?])\s+", text)
-    # A conditional or a question isn't an empty promise ("I'll close it
-    # if you say so").
+    # Only a promise to do something goes: "I'll pretend I didn't hear
+    # that" is a joke, and was dropped along with "I'll check". A
+    # conditional or a question isn't an empty promise either.
     kept = [
         s
         for s in sentences
-        if not OFFER.search(s) and not (PROMISE.search(s) and not re.search(r"\bif\b|\?", s))
+        if not OFFER.search(s) and not (PROMISED_ACT.search(s) and not re.search(r"\bif\b|\?", s))
     ]
     return " ".join(kept).strip() or text
 
@@ -136,6 +136,15 @@ LIVE_SOURCES = {
     "browser",
     "location",
 }
+
+
+# Said again at the very end of the prompt: at the top, under the rules and
+# the tools, the built-in model answered like any assistant.
+VOICE = (
+    "Your voice: a warm sidekick with a cheeky streak. A light joke or a bit of teasing when"
+    " things are relaxed; plain and kind when something failed or matters. Never stock"
+    " assistant lines."
+)
 
 
 def build_chat_messages(
@@ -210,6 +219,8 @@ def build_chat_messages(
             "disagrees, this is correct):\n" + "\n".join(live_lines)
         )
 
+    # Last, nearest the reply: a small model keeps the voice it read last.
+    system += "\n\n" + VOICE
     messages: list[dict[str, str]] = [{"role": "system", "content": system}, *turns]
     for msg in user_messages:
         role = msg.get("role", "user")
@@ -586,15 +597,18 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
             "role": "user",
             "content": f"[Not from the user. Your note: {what}\n"
             'Now speak to the user about it in your own words, talking to them as "you": one short '
-            "sentence, or a few when they asked for a number, a list or details, giving those.]",
+            "sentence, or a few when they asked for a number, a list or details, giving those."
+            " Sound like yourself: warm, with a cheeky touch when it went fine; plain when it"
+            " didn't.]",
         }
 
     # Without a done example, it was worded from the user's side ("for me").
+    # The examples carry its voice: plain ones made every report plain.
     example = [
         task("You have just done this for them: open an installed app (Files)."),
-        {"role": "assistant", "content": "I've opened Files."},
+        {"role": "assistant", "content": "Files is open, all yours."},
         task("Nothing was done: the user's speaker is already at 40 percent."),
-        {"role": "assistant", "content": "Your volume's already at 40 percent."},
+        {"role": "assistant", "content": "It's already at 40 percent, you're ahead of me."},
         task(
             "Ask the user whether you should close Firefox, since it may lose anything unsaved. "
             "It hasn't run, so don't say it has."
@@ -602,7 +616,7 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
         {"role": "assistant", "content": "Should I close Firefox? Anything unsaved might be lost."},
         # A "no": what wasn't done, said back plainly.
         task("They said no, so you didn't delete notes.txt. Nothing ran."),
-        {"role": "assistant", "content": "Okay, notes.txt stays."},
+        {"role": "assistant", "content": "No problem, notes.txt stays put."},
     ]
     return messages[:-1] + example + [task(fact)]
 
