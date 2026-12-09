@@ -3730,4 +3730,23 @@ These kept coming back because each fix was checked once, by hand, and nothing f
 
 ---
 
+## 99. Looking things up online, where you are from your connection
+
+**What happened:** asked for a film's release date and ticket prices, MAVIS made both up. §98 had it say it can't look things up instead. That stops the guessing, but the user expects the answer: the exact date, and the price where they are, worked out from their internet connection.
+
+**Decision:** a `look_up_online` action. It's a look-up, so a question uses it straight away.
+- **The search.** The worker searches DuckDuckGo's plain HTML page, with the lite page as a fallback. It reads the top two results and keeps the parts of each page that share the most words with the search. Then the model answers from that. If it found nothing useful, the model may search again with better words, up to three steps in all. If the search fails, MAVIS says it couldn't look it up, and never guesses.
+- **Where they are.** This comes from the connection: city, region, country and currency from ipapi.co, or ipinfo.io as a fallback. It's fetched during a look-up, kept on disk and fetched again after six hours. Once known, it's in the facts, so a search for a price or the weather can name the city. Before any look-up, the system's time zone gives a first idea, with nothing fetched.
+- **Only when asked.** Nothing goes online unless a request needs it. The search words go to DuckDuckGo and the connection's address to the location service. The logs keep the number of words, not the search.
+- Standard library only: no new dependencies.
+
+**Evidence:**
+- **Proven:**
+  - A test sends the search with the request it belongs to, tells what was found, says so when nothing was found, and drops a result for an earlier request.
+  - The result parser reads both DuckDuckGo page formats and skips adverts, checked on sample pages.
+  - 362 + 365 Rust tests pass. Clippy shows the same 25 warnings; ruff is clean.
+- **Not yet run:** live searches. DuckDuckGo and the location services can't be reached from where this was built, so the first real check is on the user's machine. If DuckDuckGo starts refusing the plain pages, the parser is the place to look.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
