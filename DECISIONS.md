@@ -3716,8 +3716,6 @@ These kept coming back because each fix was checked once, by hand, and nothing f
 - **What it can't do is in the rules.** It can't look anything up on the internet yet, so it says so instead of guessing. It never says it did or tried something the conversation doesn't show. A reply that claims that anyway, when nothing ran, is worded again.
 - **A complaint that something wasn't done counts as "do".**
 - **Its name only goes after a comma** ("open alpha, Mavis."). Without a comma, it may be what's meant.
-- **Python tests** for the worker: reply shaping, the grammars, how a request is routed (with the model's outputs scripted), and reading several calls.
-- **`scripts/check_mavis.py`** runs the real models on ten fixed requests and prints PASS or FAIL for each, so results can be seen without a full run.
 
 **Evidence:**
 - **Proven:** 361 + 364 Rust tests pass, including:
@@ -3726,9 +3724,9 @@ These kept coming back because each fix was checked once, by hand, and nothing f
   - a new request drops the parts left;
   - each part keeps its own call;
   - "can you open Mavis?" is kept.
-  33 Python tests pass. All four grammars parse in llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
+  All four grammars parse in llama.cpp. Clippy shows the same 25 warnings; ruff is clean.
 - **Reasoned:** picking every call at once is one model step where there were up to three judgements, so the 1.7B has fewer chances to stop early.
-- **Not yet run:** `check_mavis.py` on the user's models, and the nineteenth hardware run.
+- **Not yet run:** the nineteenth hardware run.
 
 ---
 
