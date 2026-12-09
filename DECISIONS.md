@@ -3675,4 +3675,27 @@ Found:
 
 ---
 
+## 97. The release build took minutes to start
+
+**What happened:** the user started the release build twice, and stopped it both times before MAVIS ran. Two separate things made it slow:
+
+1. **Every run rebuilt all ~140 dependencies,** in release and earlier in debug. A second build with nothing changed should finish in under a second, as it does here (0.12 s). Something on the user's machine keeps invalidating Cargo's cache. That cause can't be seen from here.
+2. **The last step, MAVIS itself, used full link-time optimisation** (`lto = true`).
+
+**Decision:** no link-time optimisation in release builds. The core's heavy work (speech and the language models) runs in the Python worker, so LTO buys little. The cache problem is diagnosed on the user's machine first.
+
+**Evidence:**
+- **Measured, rebuilding MAVIS alone on 2 cores:**
+
+  | Setting | Time |
+  |---|---|
+  | Full LTO | 1 min 55 s |
+  | Thin LTO | 1 min 27 s |
+  | No LTO | 1 min 10 s |
+
+  A rebuild with nothing changed takes 0.12 s.
+- **Not yet known:** why the user's dependencies rebuild on every run.
+
+---
+
 *Maintained alongside `PHASES.md`. When a decision is made or a problem is solved, add an entry here in the same change.*
