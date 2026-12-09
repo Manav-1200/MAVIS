@@ -340,7 +340,7 @@ Everything above communicates over the in-process event bus (`tokio::sync::broad
 ### 5.4 — Voice Activity LED
 - [x] Real-time VAD energy piped to orb brightness
 - [x] Peak-hold + decay (`*= 0.92` per frame)
-- [x] Per-state energy scale: Listening=0.50, Idle=0.20, others lower *(replaced 2026-12-02: the microphone moves the orb only while listening, and MAVIS's own voice while it speaks or asks; [§73](DECISIONS.md#73-a-new-orb))*
+- [x] Per-state energy scale: Listening=0.50, Idle=0.20, others lower *(replaced 2026-12-02: the microphone moves the orb only while listening, and MAVIS's own voice while it speaks or asks; [DECISIONS §11](DECISIONS.md#11-the-orb))*
 
 ### 5.5 — Audio Device Selection
 - [x] `MAVIS_AUDIO_DEVICE` env var respected for mic (exact CPAL name match)
@@ -357,7 +357,7 @@ Everything above communicates over the in-process event bus (`tokio::sync::broad
 ### 5.7 — Conversation Style, TTS Abstraction, Push-to-Talk (2026-09-02)
 - [x] **Conversation style baseline** — added warmth/confidence/anti-leakage rules to `SYSTEM_PROMPT`; fixed `LlamaEngine.chat()` to apply style post-processing to every model path (previously only ran for Phi-3/TinyLlama's manually-templated branch — a native-chat-template model would have skipped it entirely).
 - [x] **TTS voice abstraction** — found already implemented (`MAVIS_TTS_ENGINE=piper|kokoro`, one dispatch point in `executor.rs`, rest of the executor untouched by engine choice). Removed a dead, fully disconnected duplicate Piper implementation (`LinuxTts`/`TtsPlayer` trait across `platform/mod.rs`, `linux.rs`, `windows.rs`, `macos.rs`) that nothing ever called.
-- [x] **Push-to-talk / active listening** *(2026-10-08)* — a choice, set as `listen_mode` in `config/config.toml` *(an install-time question was built and removed 2026-10-09; it returns when MAVIS is ready for daily use)*. **Always** stays the default. **Push to talk** ignores the microphone until a hotkey press or an orb tap, then hears one utterance (8 s to start) and closes. The utterance is marked as asked-for, so the worker doesn't second-guess it as noise. Proven by the capture test; not yet heard on hardware. See [`DECISIONS.md` §24](DECISIONS.md#24-everything-up-to-phase-8).
+- [x] **Push-to-talk / active listening** *(2026-10-08)* — a choice, set as `listen_mode` in `config/config.toml` *(an install-time question was built and removed 2026-10-09; it returns when MAVIS is ready for daily use)*. **Always** stays the default. **Push to talk** ignores the microphone until a hotkey press or an orb tap, then hears one utterance (8 s to start) and closes. The utterance is marked as asked-for, so the worker doesn't second-guess it as noise. Proven by the capture test; not yet heard on hardware. See [DECISIONS §7](DECISIONS.md#7-safety-and-permissions).
 
 ### 5.8 — Full E2E Verification (2026-09-02)
 Real bugs found through live voice testing on target hardware — not simulated, not assumed fixed from code review alone:
@@ -366,7 +366,7 @@ Real bugs found through live voice testing on target hardware — not simulated,
 - [x] **Low-confidence drops were a black box** — logging now includes the actual dropped text, not just the score, so borderline rejections are debuggable instead of silent.
 - [x] **"MAVIS" misheard as baby/movies/moose** — added `initial_prompt="MAVIS"` to bias the Whisper decoder toward the rare proper noun. Measurable improvement (4/6 correct in one test session), not a full fix — expected limitation of a quantized small model on an uncommon name.
 - [x] **Worker logs arriving late / out of order** — Python's stdout was block-buffered when piped (no `PYTHONUNBUFFERED`); prints without explicit `flush=True` queued for seconds before appearing, which had been actively misleading live debugging all session.
-- [x] **Prompt leakage via paraphrase** — tightening `SYSTEM_PROMPT` rule 13's wording did not work; the model swapped "guiding principles" for "my guidance" and leaked the same way. Real fix: deterministic phrase-match in `planner.rs` (`is_meta_instruction_question`) that bypasses the LLM entirely for meta-questions about its own instructions, returning a fixed deflection instead. Verified 3/3 on real hardware. *(Removed in Phase 8.6, §46: the model handles these questions itself.)*
+- [x] **Prompt leakage via paraphrase** — tightening `SYSTEM_PROMPT` rule 13's wording did not work; the model swapped "guiding principles" for "my guidance" and leaked the same way. Real fix: deterministic phrase-match in `planner.rs` (`is_meta_instruction_question`) that bypasses the LLM entirely for meta-questions about its own instructions, returning a fixed deflection instead. Verified 3/3 on real hardware. *(Removed in Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks): the model handles these questions itself.)*
 - [x] **Session recovery** — verified working across two consecutive restarts; correct user name persisted both times.
 - [x] **Model path / GPU layer config drift** — `WorkerServer` was constructing `LlamaEngine()` with no arguments, silently ignoring `config.toml` entirely. Now wired through safely — a configured model path is only honored if that file actually exists on disk, otherwise falls back to the existing auto-detection, so a stale/wrong config value can never break a working setup.
 
@@ -418,7 +418,7 @@ A run of VAD problems, each found and fixed against measured data rather than gu
 
 ### 6.3 — Cross-desktop hardening (2026-09-16 — 2026-09-19)
 
-Found by running on GNOME rather than niri. Details in [`DECISIONS.md` §5](DECISIONS.md#5-context-awareness--phase-6).
+Found by running on GNOME rather than niri. Details in [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 
 - [x] **GNOME session crash** — project detection rescanned all of `/proc` once per descendant process: tens of thousands of file reads every 2 s. Now one pass builds a process tree, walked in memory, bounded to depth 3 and 64 nodes, cached per PID for 30 s. *Not yet re-verified on a real GNOME session.*
 - [x] **Compositor resolved once** — each poll used to try niri, sway, Hyprland and up to three `xdotool` calls. Now probed once at startup.
@@ -429,7 +429,7 @@ Found by running on GNOME rather than niri. Details in [`DECISIONS.md` §5](DECI
 
 ### 6.4 — Live-run fixes (2026-09-22)
 
-The first full run after the audit answered "hello MAVIS, can you hear me" in 60 s — to a sentence the user never said. Details in [`DECISIONS.md` §15](DECISIONS.md#15-the-2026-09-22-live-run).
+The first full run after the audit answered "hello MAVIS, can you hear me" in 60 s — to a sentence the user never said. Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **VAD follows the room** — floor measured at startup, uncapped, kept between utterances, re-measured mid-utterance when the room gets louder; smoothed energy; tail trimmed; ceiling 45 s → 30 s. *Proven in simulation; not yet measured on hardware.*
 - [x] **Speech detection instead of phrase lists** — Silero VAD (bundled with faster-whisper) marks speech; Whisper hears only that, and isn't called at all without it. Hallucination denylists removed. Unpunctuated transcripts no longer vanish
@@ -441,7 +441,7 @@ The first full run after the audit answered "hello MAVIS, can you hear me" in 60
 
 ### 6.5 — Barge-in and action reliability (2026-09-26)
 
-Second live run: 2 s median replies, no hallucinations — and five "Opening …" replies with nothing opened. Details in [`DECISIONS.md` §16](DECISIONS.md#16-the-2026-09-26-live-run-and-barge-in).
+Second live run: 2 s median replies, no hallucinations — and five "Opening …" replies with nothing opened. Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **Barge-in** — MAVIS listens while it speaks and stops the moment you talk over it; "stop" is understood as a request for silence, not a question. `MAVIS_BARGE_IN=0` restores mute-while-speaking. *Simulated only; not yet tried on real speakers.*
 - [x] **Actions actually run** — the verb may appear anywhere provided an installed app or URL follows; punctuation after the wake word no longer blocks matching; an app matches when its name appears in what was said
@@ -454,7 +454,7 @@ Second live run: 2 s median replies, no hallucinations — and five "Opening …
 
 ### 6.6 — Barge-in, second pass (2026-09-27)
 
-Barge-in met real speakers and MAVIS cut itself off on every reply. Details in [`DECISIONS.md` §17](DECISIONS.md#17-the-2026-09-27-run--mavis-interrupting-itself).
+Barge-in met real speakers and MAVIS cut itself off on every reply. Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **The echo measuring window counts audible playback**, not wall-clock time — synthesis silence was eating all of it
 - [x] **The echo estimate is a decaying peak**, not an average, so MAVIS's own syllable peaks don't read as speech
@@ -465,9 +465,9 @@ Barge-in met real speakers and MAVIS cut itself off on every reply. Details in [
 
 ### 6.7 — First hardware run since Phase 6 (2026-10-13)
 
-The first real session in two weeks. Launching apps worked on hardware for the first time; four things the user asked for did not. Details in [`DECISIONS.md` §26](DECISIONS.md#26-the-2026-10-13-run).
+The first real session in two weeks. Launching apps worked on hardware for the first time; four things the user asked for did not. Details in [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 
-- [x] **"Stop" pauses what's playing** when MAVIS isn't speaking, "Pause" and "resume" no longer toggle. *(Since Phase 8.6 the model chooses `stop`; the low-confidence exception was removed, §46.)*
+- [x] **"Stop" pauses what's playing** when MAVIS isn't speaking, "Pause" and "resume" no longer toggle. *(Since Phase 8.6 the model chooses `stop`; the low-confidence exception was removed, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).)*
 - [x] **"Play X in <app>" / "Use <app>"** opens the video in that app, if it registers for web links. "Open <app> and play X" does the same. Searches stop at the end of the sentence.
 - [x] **Two requests in one sentence** both run ("volume up and next song").
 - [x] **A misheard name** ("MOVIS, what changed?") still counts as addressing MAVIS.
@@ -478,7 +478,7 @@ The first real session in two weeks. Launching apps worked on hardware for the f
 
 ### 6.8 — Second hardware run (2026-10-15)
 
-Details in [`DECISIONS.md` §27](DECISIONS.md#27-the-2026-10-15-run).
+Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **What's on screen goes last in the prompt, apart from the conversation** — the model answered "Brave" with kitty focused, copying its own previous answer.
 - [x] **Media pauses while MAVIS speaks** and resumes afterwards, unless the user paused, resumed or opened something in between.
@@ -486,7 +486,7 @@ Details in [`DECISIONS.md` §27](DECISIONS.md#27-the-2026-10-15-run).
 
 ### 6.9 — Third hardware run (2026-11-01)
 
-Details in [`DECISIONS.md` §28](DECISIONS.md#28-the-2026-11-01-run).
+Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **"Stop" over MAVIS's voice works again.** Since 6.8 a short word couldn't be heard at all while MAVIS spoke. MAVIS now listens at once, and only pauses its voice once the user has spoken for 360 ms; a lone "stop" is transcribed and acted on.
 - [x] **The Whisper model is a setting** (`[stt]` in `config/config.toml`), so `small.en` can replace the multilingual `small`.
@@ -494,12 +494,12 @@ Details in [`DECISIONS.md` §28](DECISIONS.md#28-the-2026-11-01-run).
 
 ### 6.10 — A natural voice (2026-11-05)
 
-- [x] **Kokoro is the default voice.** Piper was, because the executor used Kokoro only when `MAVIS_TTS_ENGINE=kokoro` was set — so the worker loaded and warmed Kokoro on every start and no reply ever used it. Piper stays as the fallback. See [`DECISIONS.md` §29](DECISIONS.md#29-a-natural-voice).
+- [x] **Kokoro is the default voice.** Piper was, because the executor used Kokoro only when `MAVIS_TTS_ENGINE=kokoro` was set — so the worker loaded and warmed Kokoro on every start and no reply ever used it. Piper stays as the fallback. See [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 - [x] **Replies are spoken a sentence at a time**, the next one synthesized while the current one plays, so a long reply starts as soon as its first sentence is ready.
 
 ### 6.11 — What MAVIS says about itself (2026-11-05)
 
-Details in [`DECISIONS.md` §30](DECISIONS.md#30-what-mavis-says-about-itself).
+Details in [DECISIONS §12](DECISIONS.md#12-personality).
 
 - [x] **MAVIS knows it speaks.** It had said "I don't have a voice", in its voice.
 - [x] **No third-person narration** ("Mavis responds…: '…'"); only what MAVIS says is spoken.
@@ -509,7 +509,7 @@ Details in [`DECISIONS.md` §30](DECISIONS.md#30-what-mavis-says-about-itself).
 
 ### 6.12 — Full run (2026-11-05)
 
-Details in [`DECISIONS.md` §31](DECISIONS.md#31-the-2026-11-05-full-run).
+Details in [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 
 - [x] **"Play X" plays the top YouTube video** instead of opening a search; the search page is the fallback.
 - [x] **Misheard app names still open**, and an app that isn't installed is said to be missing instead of the model claiming it can't open apps.
@@ -520,7 +520,7 @@ Details in [`DECISIONS.md` §31](DECISIONS.md#31-the-2026-11-05-full-run).
 
 ### 6.13 — Run fixes (2026-11-06)
 
-Details in [`DECISIONS.md` §32](DECISIONS.md#32-the-2026-11-06-run).
+Details in [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 
 - [x] **The worker reads `config/config.toml`**, so `small.en` actually loads; the model settings in it now match what runs.
 - [x] **"Open <app>" opens that app**, not another entry using the same binary.
@@ -530,24 +530,24 @@ Details in [`DECISIONS.md` §32](DECISIONS.md#32-the-2026-11-06-run).
 
 ### 6.14 — Playing in any app (2026-11-07)
 
-Details in [`DECISIONS.md` §33](DECISIONS.md#33-playing-in-any-app).
+Details in [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 
 - [x] **No site or browser in code**: `[media]` and `[web]` in `config/config.toml`.
 - [x] **"Play X in <app>" for any app**, by what it registers for: browser → site, media player → your files, own link type → its search.
 - [x] **The app last played in is used next time.**
 - [ ] Try with a second browser and a music app on hardware
-- [x] Decide: the model choosing actions instead of phrase matching — decided and built in Phase 8.6 (§44)
+- [x] Decide: the model choosing actions instead of phrase matching — decided and built in Phase 8.6 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks))
 
 ### 6.15 — No more dragging (2026-11-09)
 
-Details in [`DECISIONS.md` §34](DECISIONS.md#34-focus-is-handed-back-once).
+Details in [DECISIONS §11](DECISIONS.md#11-the-orb).
 
 - [x] **Switching window or workspace no longer pulls you back**: focus is handed back from the orb only as it opens.
 - [ ] Check on hardware
 
 ### 6.16 — Speech model download (2026-11-10)
 
-Details in [`DECISIONS.md` §35](DECISIONS.md#35-the-speech-model-that-couldnt-download).
+Details in [DECISIONS §5](DECISIONS.md#5-hearing-and-speaking).
 
 - [x] **A new speech model can download**: offline only once every model is on disk.
 - [x] **Falls back to a speech model already downloaded**, and says so.
@@ -557,21 +557,21 @@ Details in [`DECISIONS.md` §35](DECISIONS.md#35-the-speech-model-that-couldnt-d
 
 ### 6.17 — Review before testing (2026-11-13)
 
-Details in [`DECISIONS.md` §36](DECISIONS.md#36-review-of-611616).
+Details in [DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on).
 
 - [x] Thirteen bugs found by reading the code since 6.11, each fixed and most with a test: a misheard name shared by two entries, "yes, close it", "close it" from the orb, offline start, Whisper's prompt, web search, the site after a music app, link types, "Mavis?", download errors, narration, the not-found message, the folder search
 - [ ] Hardware run
 
 ### 6.18 — The name, once (2026-11-14)
 
-Details in [`DECISIONS.md` §37](DECISIONS.md#37-the-name-once).
+Details in [DECISIONS §12](DECISIONS.md#12-personality).
 
 - [x] **The user's name only in the first reply of a run**; later replies drop it where it only addresses them.
 - [ ] Hear it on hardware
 
 ### 6.19 — The orb floats (2026-11-14)
 
-Details in [`DECISIONS.md` §38](DECISIONS.md#38-the-orb-floats).
+Details in [DECISIONS §11](DECISIONS.md#11-the-orb).
 
 - [x] **Overlay on Wayland** (layer shell): above every window, on every workspace, never takes focus; a window on GNOME and X11
 - [x] **Drag anywhere**, moved on release and kept on screen; `MAVIS_ORB_POS` works on Wayland
@@ -579,9 +579,9 @@ Details in [`DECISIONS.md` §38](DECISIONS.md#38-the-orb-floats).
 
 ### 6.20 — Honest, safe, and more capable (2026-11-17)
 
-Details in [`DECISIONS.md` §39](DECISIONS.md#39-the-2026-11-17-run).
+Details in [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).
 
-- [x] **No made-up actions**: failed actions are said, with the reason. *(The reply filter for claimed actions was removed in Phase 8.6, §46: DO/SAY means a claim can't happen without the action.)*
+- [x] **No made-up actions**: failed actions are said, with the reason. *(The reply filter for claimed actions was removed in Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks): DO/SAY means a claim can't happen without the action.)*
 - [x] **MAVIS never closes its own terminal**
 - [x] **Ignores its own voice** during playback
 - [x] **Apps by kind**: "the terminal", "the browser", asking which when several fit
@@ -593,34 +593,34 @@ Details in [`DECISIONS.md` §39](DECISIONS.md#39-the-2026-11-17-run).
 
 ### 6.21 — Requests in your own words (2026-11-17)
 
-*Superseded by Phase 8.6 (§44): the model understands every request directly.*
+*Superseded by Phase 8.6 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): the model understands every request directly.*
 
-Details in [`DECISIONS.md` §40](DECISIONS.md#40-the-model-picks-the-command-the-rules-carry-it-out).
+Details in [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).
 
 - [x] **The model picks a command** from the rules' own list when no rule matched, or none
 - [x] **The pick goes back through the rules**, with the same confirmations; none means the usual reply
 - [x] Questions skip it; the command list is built from the rules, so the two can't drift
-- [x] Tried on hardware (§41): picks take 0.75–1.15 s; questions were mistaken for requests, fixed in 6.22
+- [x] Tried on hardware ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): picks take 0.75–1.15 s; questions were mistaken for requests, fixed in 6.22
 
 ### 6.22 — Questions stay questions (2026-11-18)
 
-*The question filters below were replaced in Phase 8.6 (§44, §46); the model tells questions from requests.*
+*The question filters below were replaced in Phase 8.6 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks), [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)); the model tells questions from requests.*
 
-Details in [`DECISIONS.md` §41](DECISIONS.md#41-the-2026-11-18-run).
+Details in [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).
 
 - [x] **Questions skip the command choice**: after "No," or "OK", ending in "?", "can you explain", "I want to know"
 - [x] **The model's pick must come from what was said**: no apps or sites nobody mentioned
 - [x] "Close whatever you just opened"; "close the active window" without the model
 - [x] Windows named after their app, even when the window's id differs from the launcher's
 - [x] Change questions with one misheard word reach the Sentinel
-- [x] A setuid program that changes folder is one move, not a critical new one (§42)
+- [x] A setuid program that changes folder is one move, not a critical new one ([DECISIONS §8](DECISIONS.md#8-system-sentinel))
 - [ ] Try on hardware
 
 ### 6.23 — The 2026-11-22 run (2026-11-22)
 
-*The command-choice and "workspace too" / "all the way up" items were replaced in Phase 8.6 (§44).*
+*The command-choice and "workspace too" / "all the way up" items were replaced in Phase 8.6 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)).*
 
-Details in [`DECISIONS.md` §43](DECISIONS.md#43-the-2026-11-22-run).
+Details in [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).
 
 - [x] Its own voice, read out as a piece of a file name ("PRSA"), is recognised as echo
 - [x] Sentinel: no unspeakable file names, "Another update today…", and a "what changed" answer counts everything it summed up as told
@@ -639,7 +639,7 @@ Details in [`DECISIONS.md` §43](DECISIONS.md#43-the-2026-11-22-run).
 
 MAVIS could previously only ever `say` things — `executor.rs` had `shell`, `app`, `notify` and `system` implemented, but `planner.rs` emitted nothing but `say`, so none of it was reachable.
 
-- [x] **Deterministic action intents** — phrase matching in `planner.rs`, not LLM tool-calling. *(Replaced in Phase 8.6, §44: the model chooses from a catalogue of actions, held to form by a grammar, and code checks each choice before it runs.)*
+- [x] **Deterministic action intents** — phrase matching in `planner.rs`, not LLM tool-calling. *(Replaced in Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks): the model chooses from a catalogue of actions, held to form by a grammar, and code checks each choice before it runs.)*
 - [x] **App launching** — "open firefox", "launch terminal"
 - [x] **YouTube** — "play lofi hip hop" → opens a search
 - [x] **Web search** — "google rust async traits"
@@ -647,7 +647,7 @@ MAVIS could previously only ever `say` things — `executor.rs` had `shell`, `ap
 - [x] Actions emit `say` + action together, so there's spoken confirmation.
 - [x] Unrecognised commands fall through to the LLM rather than being guessed at.
 
-- [x] **Launch path run end to end** *(2026-10-09, sandbox)* — volume, media, brightness, search, YouTube and two installed apps, driven by typed commands with stand-in programs. Launchers with quoted paths or arguments are now split correctly, and a request made while MAVIS is asking "Shall I?" is carried out rather than lost. Not yet seen on a real desktop. See [`DECISIONS.md` §25](DECISIONS.md#25-testing-phases-68-without-hardware).
+- [x] **Launch path run end to end** *(2026-10-09, sandbox)* — volume, media, brightness, search, YouTube and two installed apps, driven by typed commands with stand-in programs. Launchers with quoted paths or arguments are now split correctly, and a request made while MAVIS is asking "Shall I?" is carried out rather than lost. Not yet seen on a real desktop. See [DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on).
 
 **`shell` is deliberately unreachable from voice.** An unrestricted `sh -c` driven by speech transcription is the hole the initial audit flagged; it stays closed until Phase 8 builds real permissions.
 
@@ -688,18 +688,18 @@ Two deliberate departures from the original plan, both made to avoid dependencie
 
 ### 7.1 Intelligent Memory Pipeline
 
-- [x] **Importance scoring** — no extra model call per exchange. Facts are kept when the model chooses `remember` (importance 9, and only if the fact restates what was said); ordinary statements score 5; questions and very short utterances aren't stored. *(The phrase markers for facts were removed in Phase 8.6, §46.)*
+- [x] **Importance scoring** — no extra model call per exchange. Facts are kept when the model chooses `remember` (importance 9, and only if the fact restates what was said); ordinary statements score 5; questions and very short utterances aren't stored. *(The phrase markers for facts were removed in Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).)*
 - [x] **Episodic store** — `recall.db`, FTS5 virtual table over `(text, role, timestamp, importance)`.
 - [x] **Forgetting / decay** — retention scales with importance rather than a flat 30 days: MAVIS's own replies 7 days, questions 30, statements 90, stated facts never. Purged once at startup.
 - [x] **Automatic summaries** — consolidation task runs hourly, looking back 7 days for any completed day not yet summarized. Hourly rather than a fixed-time cron because MAVIS isn't guaranteed to be running at 3am; "check whether yesterday still needs doing" is more robust. Skips already-summarized days without an LLM call, and skips days with fewer than 3 meaningful memories.
 - [x] **Long-term consolidation** — summaries stored in `long_term.db` with FTS5 search. No vector embeddings (see 7.2).
-- [x] **Episodic replay** — "what was I doing yesterday?" is answered from memory of that period. The model works out how far back to look (`user_history <days>`); the code fetches that window. *(The fixed time-phrase list was removed in Phase 8.6, §46.)*
+- [x] **Episodic replay** — "what was I doing yesterday?" is answered from memory of that period. The model works out how far back to look (`user_history <days>`); the code fetches that window. *(The fixed time-phrase list was removed in Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks).)*
 - [x] **Context compression** *(2026-10-08)* — the prompt carries the last 12 events in full. Anything older, including what has already left the 50-event ring, becomes one line: "Earlier in this conversation the user said: …" — the last five things the user said, 80 bytes each. User words only, for the reason recall keeps only them (§7.4). No LLM summary: that would cost a model call per turn.
 
 ### 7.2 Advanced Memory
 
 - [x] **Semantic recall** — implemented with SQLite **FTS5**, not embeddings. The plan called for `sentence-transformers` (~80 MB model) plus FAISS: three new dependencies for a project whose rule is to add only what's necessary. Full-text search covers a large share of the same ground — verified that "audio" finds a memory about "VAD thresholds", and "text to speech engine" finds "piper over kokoro". **If recall proves too literal in daily use, embeddings become an evidence-backed decision rather than an assumed one.**
-- [ ] **Vector embeddings** — deliberately not added, see above. *Reconsidered 2026-10-08 and kept out: only stated facts (importance 8+) reach the prompt, a small set FTS5 handles; embeddings would add a model download and a worker round trip to every utterance. Revisit when a real miss is seen ([§24](DECISIONS.md#24-everything-up-to-phase-8)).*
+- [ ] **Vector embeddings** — deliberately not added, see above. *Reconsidered 2026-10-08 and kept out: only stated facts (importance 8+) reach the prompt, a small set FTS5 handles; embeddings would add a model download and a worker round trip to every utterance. Revisit when a real miss is seen ([DECISIONS §7](DECISIONS.md#7-safety-and-permissions)).*
 - [ ] **FAISS / hnswlib** — deliberately not added, see above.
 - [x] **Memory graph** — entities derived from data the context layer already resolves with certainty: git repository names, compositor app IDs, filenames from IDE window titles. No spaCy: it's a heavy dependency plus a language model, and it's poor at exactly these entities — it won't tag `mavis_core` as a project or `stt.rs` as a file. These are observations rather than predictions, so nothing can be misidentified. **Known gap:** people mentioned in conversation ("meeting with Sarah") are not captured; that is what spaCy would have added.
 - [x] **Relationship graph** — co-occurrence weights between entities, so "what's usually open alongside the MAVIS project" has an answer. Recorded only when the app/project/file combination *changes* — context updates arrive every 2 s, and recording each one would measure idle time rather than work.
@@ -727,7 +727,7 @@ Everything above compiles and its logic is unit-verified, but none of it has run
 
 ### 7.6 — Memory hygiene (2026-09-30)
 
-A fresh run answered "can you hear me" with a clipboard from four days earlier. Details in [`DECISIONS.md` §18](DECISIONS.md#18-memory-that-follows-you-into-the-next-session).
+A fresh run answered "can you hear me" with a clipboard from four days earlier. Details in [DECISIONS §6](DECISIONS.md#6-conversation-and-memory).
 
 - [x] **A restart starts a new conversation** — the event ring no longer survives it; the name, recall, summaries and entities do
 - [x] **Stored questions are purged at startup** by today's rules — they stopped being memories on 09-26, but old rows kept coming back
@@ -741,7 +741,7 @@ A fresh run answered "can you hear me" with a clipboard from four days earlier. 
 
 ## Phase 8 — Safety & Permission System
 
-**Status:** :white_check_mark: Built (2026-09-17 — 2026-10-07), except per-skill permissions, which wait on Phase 9. **The confirmation flow is reachable by voice since 2026-10-14**, through "close <app>" (risk 3); until then the planner only produced actions scoring 0–2, so it was proven on the event bus but never heard. Rationale in [`DECISIONS.md` §8](DECISIONS.md#8-safety--permissions--phase-8) and [§23](DECISIONS.md#23-finishing-phase-8).
+**Status:** :white_check_mark: Built (2026-09-17 — 2026-10-07), except per-skill permissions, which wait on Phase 9. **The confirmation flow is reachable by voice since 2026-10-14**, through "close <app>" (risk 3); until then the planner only produced actions scoring 0–2, so it was proven on the event bus but never heard. Rationale in [DECISIONS §7](DECISIONS.md#7-safety-and-permissions) and [DECISIONS §7](DECISIONS.md#7-safety-and-permissions).
 
 **Goal:** Local-first does not mean reckless. Every capability is gated.
 
@@ -761,7 +761,7 @@ Planner --PlanReady--> PermissionGate --PlanApproved--> Executor
 |---|---|
 | `Read`, `Notify` | risk 0–2: `say`, `notify`, `system` (volume/media/brightness), `app`, `undo` — run silently |
 | `Ask`, `Execute` | risk 3–7: "Shall I run …?" — waits up to 20 s for a clear yes |
-| `Administrator` | risk 8+: asked twice, the second time saying it can't be undone *(Phase 8.6, §46; was "yes, administrator")* |
+| `Administrator` | risk 8+: asked twice, the second time saying it can't be undone *(Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks); was "yes, administrator")* |
 | — | irreversible patterns: refused at any score |
 
 - [ ] **Per-plugin / per-skill permissions** — blocked on Phase 9. *(The original list had this item twice.)*
@@ -792,7 +792,7 @@ PlanReady -> assess_plan() -> audit.db
     -> anything else:  "Cancelled."                   -> audit: declined / expired / superseded
 ```
 
-- **The model understands the answer.** While a question is open, the model is told what was asked and can choose `confirm` or `cancel`, however the user puts it. Anything else leaves the question open until it lapses. *(Phase 8.6, §46; the yes/no word grammar was removed.)*
+- **The model understands the answer.** While a question is open, the model is told what was asked and can choose `confirm` or `cancel`, however the user puts it. Anything else leaves the question open until it lapses. *(Phase 8.6, [DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks); the yes/no word grammar was removed.)*
 - **A question lapses on time.** After 20 s it is recorded `expired`, whether or not the user speaks again.
 - **One question at a time.** A newer one closes the older as `superseded`; "yes" means the one asked last.
 - **Every plan shape is scored the same** — an array, one action, or `{"actions": [...]}`. The gate and the executor read a plan with the same function.
@@ -801,7 +801,7 @@ PlanReady -> assess_plan() -> audit.db
 
 ### 8.4 Known gaps
 
-All three recorded here on 2026-09-18 were closed on 2026-10-07, with a fourth found on the way — see [`DECISIONS.md` §23](DECISIONS.md#23-finishing-phase-8).
+All three recorded here on 2026-09-18 were closed on 2026-10-07, with a fourth found on the way — see [DECISIONS §7](DECISIONS.md#7-safety-and-permissions).
 
 - ~~`app` actions bypass shell scoring~~ — scored as the command they amount to.
 - ~~"ok" counts as consent~~ — the whole utterance had to be agreement; since Phase 8.6 the model judges it.
@@ -814,7 +814,7 @@ All three recorded here on 2026-09-18 were closed on 2026-10-07, with a fourth f
 
 ## Stability audit — 2026-09-20
 
-A full line-by-line audit, run against a clone of the repository. Every claimed bug was reproduced by compiling and running it. Details and evidence in [`DECISIONS.md` §9](DECISIONS.md#9-crash-safety--the-2026-09-20-audit).
+A full line-by-line audit, run against a clone of the repository. Every claimed bug was reproduced by compiling and running it. Details and evidence in [DECISIONS §2](DECISIONS.md#2-architecture).
 
 - [x] **Three UTF-8 panics** — `strip_address`, clipboard logging and audit summaries sliced strings by byte index, which panics inside a multi-byte character. Whisper emits them routinely. Replaced with `util::truncate_bytes` and `str::get`. **Most likely cause of the intermittent "MAVIS stops answering" reports** — reproduced by a test that fails on the old planner and passes on the new one.
 - [x] **Subsystem supervision** — a panic in a spawned task used to end that task silently while everything else kept running. The context engine, planner, permission gate, executor, context poller and Sentinel now run under `util::supervise`: logged loudly, rebuilt, restarted up to 5 times.
@@ -822,13 +822,13 @@ A full line-by-line audit, run against a clone of the repository. Every claimed 
 - [x] **Audio-thread deadlock** — a double `lock()` in the VAD, deadlocking under edition-2021 temporary lifetimes after any poisoning.
 - [x] **No new dependencies, no new language features** — nothing added to `Cargo.toml`.
 
-**Still open from the audit** — see [`DECISIONS.md` §14](DECISIONS.md#14-open-issues): a 300 s first STT timeout with serial processing, the worker's idle-unload race, and several pieces of dead code. *(The worker socket at `0666` was closed on 2026-10-07.)*
+**Still open from the audit** — see [DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on): a 300 s first STT timeout with serial processing, the worker's idle-unload race, and several pieces of dead code. *(The worker socket at `0666` was closed on 2026-10-07.)*
 
 ---
 
 ## Phase 8.5 — System Sentinel
 
-**Status:** :construction: All five steps built (2026-09-20 — 2026-10-06). Steps 2b, 3 and 4 are tested — step 4 against the real tools — but **not yet run on hardware**. Step 5 (Windows, macOS) is **unverified**: written from documentation, never run. Rationale in [`DECISIONS.md` §10](DECISIONS.md#10-system-sentinel--phase-85).
+**Status:** :construction: All five steps built (2026-09-20 — 2026-10-06). Steps 2b, 3 and 4 are tested — step 4 against the real tools — but **not yet run on hardware**. Step 5 (Windows, macOS) is **unverified**: written from documentation, never run. Rationale in [DECISIONS §8](DECISIONS.md#8-system-sentinel).
 
 **Goal:** Phase 8 audits what MAVIS does. The Sentinel audits what happened *to the machine* — so a package you never asked for doesn't sit unnoticed for days.
 
@@ -872,21 +872,21 @@ Reads the package manager's own transaction log rather than diffing package list
 
 ### 8.5.3 — Remaining steps
 
-- [x] **2b — Speaking.** Planner leads with pending Notable changes on your next utterance; "what changed recently?" and "what did that update do?" answered from the store; `mark_announced` so you're told once. *(2026-10-01 — built and tested, not yet heard on hardware; [`DECISIONS.md` §19](DECISIONS.md#19-the-sentinel-speaks--phase-85-step-2b))*
+- [x] **2b — Speaking.** Planner leads with pending Notable changes on your next utterance; "what changed recently?" and "what did that update do?" answered from the store; `mark_announced` so you're told once. *(2026-10-01 — built and tested, not yet heard on hardware; [DECISIONS §8](DECISIONS.md#8-system-sentinel))*
   - Leads with at most two updates; older ones counted, all marked told.
   - The answer comes from the record, never from the model. Since Phase 8.6 the model recognises the question (`system_changes`, `update_details`).
   - Found and fixed on the way: the first-run import was briefly visible as news to a concurrent reader (proven, 2,990 rows seen against the old code).
-- [x] **3 — Privilege surfaces.** New setuid/setgid binaries, newly enabled systemd services and timers, sudoers changes, new users and groups, new `authorized_keys` entries. *(2026-10-01 — built and tested, not yet run on hardware; [`DECISIONS.md` §20](DECISIONS.md#20-privilege-surfaces--phase-85-step-3))*
+- [x] **3 — Privilege surfaces.** New setuid/setgid binaries, newly enabled systemd services and timers, sudoers changes, new users and groups, new `authorized_keys` entries. *(2026-10-01 — built and tested, not yet run on hardware; [DECISIONS §8](DECISIONS.md#8-system-sentinel))*
   - Snapshot per surface, diffed each minute; setuid walk hourly and after package changes.
   - Gains are Critical (UID 0, privileged groups, SSH keys, sudoers, setuid) or Notable (login accounts, other groups, enabled units); losses are Routine.
   - An unreadable surface is skipped, never read as empty — proven to prevent a Critical flood.
-- [x] **4 — Integrity and advisories.** `pacman -Qkk` / `rpm -Va` / `debsums`; `arch-audit` and the Debian security tracker. *(2026-10-06 — built, run end to end against the real tools in a sandbox, not yet on hardware; [`DECISIONS.md` §21](DECISIONS.md#21-integrity-and-advisories--phase-85-step-4))*
+- [x] **4 — Integrity and advisories.** `pacman -Qkk` / `rpm -Va` / `debsums`; `arch-audit` and the Debian security tracker. *(2026-10-06 — built, run end to end against the real tools in a sandbox, not yet on hardware; [DECISIONS §8](DECISIONS.md#8-system-sentinel))*
   - Daily, lowest priority, remembered across restarts. `MAVIS_SENTINEL_CHECK_NOW=1` forces a run at startup.
   - Changed content in a packaged file is Critical; missing files and changed permissions Notable; config files and timestamps Routine.
   - Advisories need `MAVIS_SENTINEL_ADVISORIES=1` (they download a list) and the scanner installed. High and critical are spoken, as the scanner's finding.
   - `dpkg --verify` stands in for `debsums`; `debsecan` is the tracker's client, Debian only.
   - A failed tool gives no result rather than an empty one, and a verify that overlaps a package transaction is discarded — both proven.
-- [x] **5 — Windows and macOS.** Appx, winget, the uninstall registry, scheduled tasks and startup items — Windows is notorious for restoring removed apps on update — plus Defender's verdicts; Homebrew, launchd, `pkgutil` and XProtect on macOS. *(2026-10-06 — :warning: **unverified on real hardware**; [`DECISIONS.md` §22](DECISIONS.md#22-windows-and-macos--phase-85-step-5))*
+- [x] **5 — Windows and macOS.** Appx, winget, the uninstall registry, scheduled tasks and startup items — Windows is notorious for restoring removed apps on update — plus Defender's verdicts; Homebrew, launchd, `pkgutil` and XProtect on macOS. *(2026-10-06 — :warning: **unverified on real hardware**; [DECISIONS §8](DECISIONS.md#8-system-sentinel))*
   - An app that reappears after being removed is reported as back, not as new.
   - **Not built:** winget (it shows the same two lists already read) and XProtect (no way to confirm its log format from here; a scanner verdict isn't something to guess at).
 
@@ -894,69 +894,69 @@ Reads the package manager's own transaction log rather than diffing package list
 
 ## Phase 8.6 — Understanding & Trust
 
-MAVIS understands instead of following a script. The model decides what was meant and how to say it; code checks actions and keeps them safe. The vision behind this phase is [`DECISIONS.md` §48](DECISIONS.md#48-the-vision-for-mavis). Each step gets a hardware run before the next.
+MAVIS understands instead of following a script. The model decides what was meant and how to say it; code checks actions and keeps them safe. The vision behind this phase is [DECISIONS §14](DECISIONS.md#14-direction). Each step gets a hardware run before the next.
 
 Done:
 
-- [x] **DO/SAY** ([§44](DECISIONS.md#44-the-model-understands-the-code-checks-dosay)). One model call per sentence answers `DO <action>` or `SAY <reply>`, held to that form by a grammar. Arguments are held to their kind. Actions come from a catalogue in code, checked before they run.
-- [x] **No phrase lists left** ([§46](DECISIONS.md#46-no-phrase-lists-left)). Confirmations, Sentinel questions, going quiet, looking back and remembering all go through the model as actions. High-risk actions are asked twice.
-- [x] **No test history in the code** ([§47](DECISIONS.md#47-no-test-history-in-the-code)).
+- [x] **DO/SAY** ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)). One model call per sentence answers `DO <action>` or `SAY <reply>`, held to that form by a grammar. Arguments are held to their kind. Actions come from a catalogue in code, checked before they run.
+- [x] **No phrase lists left** ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)). Confirmations, Sentinel questions, going quiet, looking back and remembering all go through the model as actions. High-risk actions are asked twice.
+- [x] **No test history in the code** ([DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on)).
 
 Next, in order:
 
 - [ ] **1. Natural replies and a long conversation.** Every word MAVIS says comes from the model: actions report what happened and MAVIS says it its own way. The fixed reply strings go. Conversation is held over many turns; older turns are summarised, not dropped, and what matters is kept for later. Qwen2.5-3B becomes the default model.
-  - [x] Actions speak in the model's words; what couldn't be done, and failures, are told by the model from the facts ([§49](DECISIONS.md#49-mavis-says-it-in-its-own-words)).
-  - [x] The Sentinel's answers, the gate's questions, "didn't catch that" and the mic warnings in the model's words; the name learned through the model ([§50](DECISIONS.md#50-the-rest-of-maviss-voice-and-its-name-through-the-model)).
-  - [x] A long conversation on Qwen2.5-3B, with older turns summarised ([§51](DECISIONS.md#51-holding-a-long-conversation)).
-  - [x] First hardware run on Qwen ([§52](DECISIONS.md#52-the-first-qwen-run-2026-11-27)): fast, but replies narrated and echoed, and questions were acted on. Fixed by giving MAVIS's turns in DO/SAY form.
-  - [x] Second hardware run ([§53](DECISIONS.md#53-acting-through-qwens-own-tool-calls)): replies shrank to fragments ("your name.", "system_changes 1."). The DO/SAY format itself was the problem; replaced with Qwen's own tool calls, and outcomes told after the action runs.
-  - [x] Third hardware run ([§54](DECISIONS.md#54-the-third-qwen-run-2026-11-28)): full sentences, but tool calls were cut off and read aloud, lookups were never called, and MAVIS heard itself. Fixed.
-  - [x] Fourth hardware run ([§55](DECISIONS.md#55-the-fourth-qwen-run-2026-11-28-facts-speed-and-hearing)): MAVIS had no desktop facts (a variable left unset), told facts were answered as questions, replies took 4–5 s, and the mic was too quiet. Switches moved to config, tool list cached, faster recognition.
-  - [x] Fifth hardware run ([§56](DECISIONS.md#56-the-fifth-qwen-run-2026-11-28-copying-itself)): first token 0.2–0.3 s and the desktop facts present, but the model copied its own bad replies. Only the last 8 turns as turns; recall limited to kept facts; battery and what's playing added.
-  - [x] Sixth hardware run ([§57](DECISIONS.md#57-the-sixth-qwen-run-2026-11-28-whats-playing)): `now_playing` asked only one player; unrequested advice copied. Fixed.
-  - [x] Qwen3-4B with thinking the model chooses ([§61](DECISIONS.md#61-qwen3-4b-and-thinking-when-it-chooses)). Waiting on hardware.
-  - [x] Seventh hardware run ([§62](DECISIONS.md#62-the-seventh-run-2026-11-29-qwen3-4b-out-of-memory-and-no-calls)): the graphics card ran out of memory, so the voice switched to Piper and then the worker crashed; the model said it would check instead of calling a function; "Mavis" was heard as "movies". Memory and voice fixed; the missing calls are being checked.
-  - [x] Three checks against the seventh run's prompts ([§63](DECISIONS.md#63-decide-then-do)): the grammar wasn't blocking calls; Qwen3-4B beat Qwen2.5-3B and Qwen3-4B-Instruct-2507; deciding first, then doing, fixed "I'll do it" without doing it.
-  - [x] Review before the eighth run ([§64](DECISIONS.md#64-review-before-the-eighth-run)): private places, retries after a closed password box, failed output, Kokoro on a full card, answering yes or no.
-  - [x] Eighth hardware run, about 80 seconds ([§65](DECISIONS.md#65-the-eighth-run-2026-11-30-a-question-muted-the-volume)): "what's my volume?" set it to 0, three times. Questions now reach only the functions that look things up.
-  - [x] Two checks of how to decide ([§66](DECISIONS.md#66-think-before-every-action)): four choices picked "check" for nearly everything; thinking before every action got 16 of 18, the fast alternative 11 and set the volume to 0 again.
-  - [x] Speed check ([§67](DECISIONS.md#67-shorter-thoughts-before-a-function)): thoughts before a function capped at 192 tokens, 89 s to 78 s over 18 requests with the same choices; prompt lookup decoding dropped.
-  - [x] Knowing when it's spoken to ([§68](DECISIONS.md#68-knowing-when-its-spoken-to)): its name, a 20-second conversation, a one-word check by the model, and calls detected through PipeWire.
-  - [x] Review before the ninth run ([§70](DECISIONS.md#70-review-before-the-ninth-run)): paused replies, the conversation window, a blocking call check.
-  - [x] Ninth hardware run, about 2.5 minutes ([§71](DECISIONS.md#71-the-ninth-run-2026-12-02-mavis-took-its-own-microphone-for-a-call)): MAVIS took its own microphone for a call and dropped every follow-up; fixed.
-  - [x] The hotkey switches always-listening off and on ([§72](DECISIONS.md#72-a-key-to-switch-listening-off-and-on)).
-  - [x] A new orb ([§73](DECISIONS.md#73-a-new-orb)): a glass marble turning in every direction, a fixed size, new colours, moving with MAVIS's voice. Not seen on hardware.
-  - [x] A short run to see the orb ([§74](DECISIONS.md#74-a-short-run-to-see-the-orb-2026-12-03)): answers ignored, "kitty" misheard, and a decided function often ending in words, once claiming a window was closed. The first two fixed; the third is being checked.
-  - [x] Simple tasks fast ([§75](DECISIONS.md#75-simple-tasks-fast)): named actions picked without thinking, the device state in the facts, "already" instead of a no-op, a yes check. From two checks on the user's machine.
-  - [x] Resources ([§76](DECISIONS.md#76-resources-use-what-the-job-needs)): everyday work uses at most half the processor's threads; the orb draws 30 times a second (10 asleep) instead of at the screen's rate; models stay loaded 30 minutes; each request logs its processor use.
-  - [x] Two models ([§77](DECISIONS.md#77-a-built-in-model-and-a-work-model)): a built-in Qwen3-1.7B for everyday things, the Qwen3-4B loaded only for what it hands over; no "said to me?" check.
-  - [x] Tenth hardware run, about 4 minutes ([§78](DECISIONS.md#78-the-tenth-run-2026-12-04-words-meant-for-the-model-read-out)): MAVIS read out its own notes, the work model crawled beside the built-in one, questions became actions, a late yes did nothing; fixed.
-  - [x] Audit after the tenth run ([§79](DECISIONS.md#79-audit-after-the-tenth-run)): the built-in model saw almost no conversation, anything but a clear yes could confirm, answers lapsed while worked out, follow-ups dropped while MAVIS thought; fixed.
-  - [x] `check_eleven.py` and `check_yesno.py` on the user's machine ([§80](DECISIONS.md#80-the-yes-check-measured-on-the-built-in-model)): every yes caught, the noes missed; two wordings together, and anything else to the work model.
+  - [x] Actions speak in the model's words; what couldn't be done, and failures, are told by the model from the facts ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)).
+  - [x] The Sentinel's answers, the gate's questions, "didn't catch that" and the mic warnings in the model's words; the name learned through the model ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)).
+  - [x] A long conversation on Qwen2.5-3B, with older turns summarised ([DECISIONS §6](DECISIONS.md#6-conversation-and-memory)).
+  - [x] First hardware run on Qwen ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): fast, but replies narrated and echoed, and questions were acted on. Fixed by giving MAVIS's turns in DO/SAY form.
+  - [x] Second hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): replies shrank to fragments ("your name.", "system_changes 1."). The DO/SAY format itself was the problem; replaced with Qwen's own tool calls, and outcomes told after the action runs.
+  - [x] Third hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): full sentences, but tool calls were cut off and read aloud, lookups were never called, and MAVIS heard itself. Fixed.
+  - [x] Fourth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): MAVIS had no desktop facts (a variable left unset), told facts were answered as questions, replies took 4–5 s, and the mic was too quiet. Switches moved to config, tool list cached, faster recognition.
+  - [x] Fifth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): first token 0.2–0.3 s and the desktop facts present, but the model copied its own bad replies. Only the last 8 turns as turns; recall limited to kept facts; battery and what's playing added.
+  - [x] Sixth hardware run ([DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media)): `now_playing` asked only one player; unrequested advice copied. Fixed.
+  - [x] Qwen3-4B with thinking the model chooses ([DECISIONS §4](DECISIONS.md#4-models)). Waiting on hardware.
+  - [x] Seventh hardware run ([DECISIONS §4](DECISIONS.md#4-models)): the graphics card ran out of memory, so the voice switched to Piper and then the worker crashed; the model said it would check instead of calling a function; "Mavis" was heard as "movies". Memory and voice fixed; the missing calls are being checked.
+  - [x] Three checks against the seventh run's prompts ([DECISIONS §4](DECISIONS.md#4-models)): the grammar wasn't blocking calls; Qwen3-4B beat Qwen2.5-3B and Qwen3-4B-Instruct-2507; deciding first, then doing, fixed "I'll do it" without doing it.
+  - [x] Review before the eighth run ([DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on)): private places, retries after a closed password box, failed output, Kokoro on a full card, answering yes or no.
+  - [x] Eighth hardware run, about 80 seconds ([DECISIONS §4](DECISIONS.md#4-models)): "what's my volume?" set it to 0, three times. Questions now reach only the functions that look things up.
+  - [x] Two checks of how to decide ([DECISIONS §4](DECISIONS.md#4-models)): four choices picked "check" for nearly everything; thinking before every action got 16 of 18, the fast alternative 11 and set the volume to 0 again.
+  - [x] Speed check ([DECISIONS §4](DECISIONS.md#4-models)): thoughts before a function capped at 192 tokens, 89 s to 78 s over 18 requests with the same choices; prompt lookup decoding dropped.
+  - [x] Knowing when it's spoken to ([DECISIONS §5](DECISIONS.md#5-hearing-and-speaking)): its name, a 20-second conversation, a one-word check by the model, and calls detected through PipeWire.
+  - [x] Review before the ninth run ([DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on)): paused replies, the conversation window, a blocking call check.
+  - [x] Ninth hardware run, about 2.5 minutes ([DECISIONS §5](DECISIONS.md#5-hearing-and-speaking)): MAVIS took its own microphone for a call and dropped every follow-up; fixed.
+  - [x] The hotkey switches always-listening off and on ([DECISIONS §5](DECISIONS.md#5-hearing-and-speaking)).
+  - [x] A new orb ([DECISIONS §11](DECISIONS.md#11-the-orb)): a glass marble turning in every direction, a fixed size, new colours, moving with MAVIS's voice. Not seen on hardware.
+  - [x] A short run to see the orb ([DECISIONS §11](DECISIONS.md#11-the-orb)): answers ignored, "kitty" misheard, and a decided function often ending in words, once claiming a window was closed. The first two fixed; the third is being checked.
+  - [x] Simple tasks fast ([DECISIONS §4](DECISIONS.md#4-models)): named actions picked without thinking, the device state in the facts, "already" instead of a no-op, a yes check. From two checks on the user's machine.
+  - [x] Resources ([DECISIONS §4](DECISIONS.md#4-models)): everyday work uses at most half the processor's threads; the orb draws 30 times a second (10 asleep) instead of at the screen's rate; models stay loaded 30 minutes; each request logs its processor use.
+  - [x] Two models ([DECISIONS §4](DECISIONS.md#4-models)): a built-in Qwen3-1.7B for everyday things, the Qwen3-4B loaded only for what it hands over; no "said to me?" check.
+  - [x] Tenth hardware run, about 4 minutes ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): MAVIS read out its own notes, the work model crawled beside the built-in one, questions became actions, a late yes did nothing; fixed.
+  - [x] Audit after the tenth run ([DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on)): the built-in model saw almost no conversation, anything but a clear yes could confirm, answers lapsed while worked out, follow-ups dropped while MAVIS thought; fixed.
+  - [x] `check_eleven.py` and `check_yesno.py` on the user's machine ([DECISIONS §4](DECISIONS.md#4-models)): every yes caught, the noes missed; two wordings together, and anything else to the work model.
   - [x] `check_eleven.py` again: 19/19, 12/12, 6/6.
-  - [x] Eleventh hardware run, about 17 minutes ([§81](DECISIONS.md#81-the-eleventh-run-2026-12-05)): yes check, timeouts and one model held up; wording side, talk taken for actions, promises without doing, and five smaller ones fixed.
-  - [x] `check_twelve.py`: 19/19, 21/22, 9/9 ([§82](DECISIONS.md#82-bluetooth-devices-system-usage-and-thanks-that-went-to-the-work-model)).
+  - [x] Eleventh hardware run, about 17 minutes ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): yes check, timeouts and one model held up; wording side, talk taken for actions, promises without doing, and five smaller ones fixed.
+  - [x] `check_twelve.py`: 19/19, 21/22, 9/9 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)).
   - [x] Connecting and disconnecting paired Bluetooth devices; system usage (processor, memory, graphics, temperatures, the busiest apps).
-  - [x] `check_thirteen.py`: 24/28, 9/9 ([§83](DECISIONS.md#83-the-usage-look-up-drew-in-questions-the-facts-answer)); the reading now carries the question.
+  - [x] `check_thirteen.py`: 24/28, 9/9 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)); the reading now carries the question.
   - [x] `check_fourteen.py`: the reading answers usage and battery questions; the window question needed the window facts in the note too.
   - [x] `check_fifteen.py`: 28/28, 9/9.
-  - [x] Personality (warm, friendly, cheeky sidekick), the user's name now and then, a quick line while slow answers are worked out ([§84](DECISIONS.md#84-a-personality-the-users-name-now-and-then-and-a-word-while-it-works)).
-  - [x] `check_sixteen.py`: 28/28, 9/9, personality 3/8 ([§85](DECISIONS.md#85-the-personality-measured)); talk kept from the look-up, jokes may end in words, closers and emoji tidied.
-  - [x] `check_seventeen.py`: 28/28, 9/9, personality 7/8 ([§86](DECISIONS.md#86-disk-space-in-the-reading-offers-anywhere-and-the-time-with-it)); disk space and the time added to the reading.
-  - [x] Twelfth hardware run ([§87](DECISIONS.md#87-the-twelfth-run-bluetooth-names-wi-fi-and-usage-as-a-fact)): Bluetooth names, Wi-Fi network, forgetting devices, plain connection errors, split sentences, usage moved into the facts.
-  - [x] Thirteenth hardware run ([§88](DECISIONS.md#88-the-thirteenth-run-carrying-on-talking-the-work-model-and-promises)): follow-ups over "one sec" and answers kept, halves of requests superseded, work model kept only for its jobs, promises dropped, what's playing.
-  - [x] Fourteenth hardware run ([§89](DECISIONS.md#89-the-fourteenth-run-promises-a-second-opinion-and-misheard-file-names)): promises acted on, a second opinion on words and think, bare answers reworded, misheard file names found, windows moved between workspaces.
-  - [x] Fifteenth hardware run ([§90](DECISIONS.md#90-the-fifteenth-run-speed-speaking-straight-after-and-two-things-at-once)): what they want asked first, speech kept when MAVIS starts talking, misheard file names scored, "one moment" at 5 s.
+  - [x] Personality (warm, friendly, cheeky sidekick), the user's name now and then, a quick line while slow answers are worked out ([DECISIONS §12](DECISIONS.md#12-personality)).
+  - [x] `check_sixteen.py`: 28/28, 9/9, personality 3/8 ([DECISIONS §12](DECISIONS.md#12-personality)); talk kept from the look-up, jokes may end in words, closers and emoji tidied.
+  - [x] `check_seventeen.py`: 28/28, 9/9, personality 7/8 ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)); disk space and the time added to the reading.
+  - [x] Twelfth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): Bluetooth names, Wi-Fi network, forgetting devices, plain connection errors, split sentences, usage moved into the facts.
+  - [x] Thirteenth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): follow-ups over "one sec" and answers kept, halves of requests superseded, work model kept only for its jobs, promises dropped, what's playing.
+  - [x] Fourteenth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): promises acted on, a second opinion on words and think, bare answers reworded, misheard file names found, windows moved between workspaces.
+  - [x] Fifteenth hardware run ([DECISIONS §4](DECISIONS.md#4-models)): what they want asked first, speech kept when MAVIS starts talking, misheard file names scored, "one moment" at 5 s.
   - [x] Doing two things from one request ("open Firefox on workspace 2 and fullscreen it"): up to three actions, checked after each.
-  - [x] Sixteenth hardware run ([§92](DECISIONS.md#92-the-sixteenth-run-its-voice-cut-off-the-orb-and-slow-answers)): its own voice no longer pauses it, questions answered without thinking, the orb follows the work, update counts.
-  - [x] Seventeenth hardware run ([§93](DECISIONS.md#93-the-seventeenth-run-answers-made-up-a-question-dropped-and-mangowc)): questions looked up again, the reply window timed from speech, words said back, MangoWC windows and workspaces.
-  - [x] Full sweep ([§94](DECISIONS.md#94-a-full-sweep-before-moving-on)): commands no longer block speech, "one moment" survives a command, memory keeps the conversation, orb colours, the answer window, the name in passing.
-  - [x] Eighteenth hardware run ([§95](DECISIONS.md#95-the-eighteenth-run-not-listening-an-old-screen-and-the-same-answer-twice)): a quieter mic heard, the old screen forgotten, no repeated answers, listening blue again.
-  - [x] Second sweep ([§98](DECISIONS.md#98-second-sweep-fixes-that-stay-fixed)): every part of a request picked at once and run in order, questions may just answer, no internet guessing or false claims, corrections redone, the name in passing; a regression test for each.
-  - [x] Looking things up online ([§99](DECISIONS.md#99-looking-things-up-online-where-you-are-from-your-connection)): search, read the top pages, answer; location from the connection, the time zone before that.
-  - [x] The personality heard ([§100](DECISIONS.md#100-the-personality-never-showed)): jokes no longer cut, reports in its voice, the voice last in the prompt.
+  - [x] Sixteenth hardware run ([DECISIONS §5](DECISIONS.md#5-hearing-and-speaking)): its own voice no longer pauses it, questions answered without thinking, the orb follows the work, update counts.
+  - [x] Seventeenth hardware run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): questions looked up again, the reply window timed from speech, words said back, MangoWC windows and workspaces.
+  - [x] Full sweep ([DECISIONS §13](DECISIONS.md#13-how-the-project-is-worked-on)): commands no longer block speech, "one moment" survives a command, memory keeps the conversation, orb colours, the answer window, the name in passing.
+  - [x] Eighteenth hardware run ([DECISIONS §5](DECISIONS.md#5-hearing-and-speaking)): a quieter mic heard, the old screen forgotten, no repeated answers, listening blue again.
+  - [x] Second sweep ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): every part of a request picked at once and run in order, questions may just answer, no internet guessing or false claims, corrections redone, the name in passing; a regression test for each.
+  - [x] Looking things up online ([DECISIONS §10](DECISIONS.md#10-the-internet)): search, read the top pages, answer; location from the connection, the time zone before that.
+  - [x] The personality heard ([DECISIONS §12](DECISIONS.md#12-personality)): jokes no longer cut, reports in its voice, the voice last in the prompt.
   - [ ] Nineteenth hardware run.
-- [ ] **2. The open action.** Built ahead of the seventh run ([§59](DECISIONS.md#59-the-open-action-commands-the-model-writes)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
+- [ ] **2. The open action.** Built ahead of the seventh run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones are asked twice. Then multi-step tasks: plan, act, read the result, carry on.
 - [ ] **3. Learning from use.** From the owner's confirmed actions, stated facts and daily patterns, never from undone or corrected ones or other voices. Stored as data that can be read out and forgotten; nothing leaves the machine; the model's weights never change.
 - [ ] **4. Voice and face for owner-only actions.** See the rules below. Enrollment is a separate command until the install script exists.
 - [ ] **5. Files and projects.** Find and read files of any format, summarise and explain them, and build a project from a document with a plan, a time estimate and progress reports. Local on every machine, with optional cloud help (the user's own key) for large builds.
@@ -988,7 +988,7 @@ Models by machine (chosen by the install script, changeable in `config/config.to
 
 ## Phase 8.7 — Work Engine: Long Tasks and Building Projects
 
-**Goal:** MAVIS takes a task, a whole application included, and carries it through to a finished, verified result, over minutes, hours or days. It doesn't stop at advice or snippets. A project can be paused and continued whenever the user asks, without losing or repeating work. When MAVIS says something is done, it can show how it knows ([§69](DECISIONS.md#69-the-work-engine-building-projects-over-hours-or-days)).
+**Goal:** MAVIS takes a task, a whole application included, and carries it through to a finished, verified result, over minutes, hours or days. It doesn't stop at advice or snippets. A project can be paused and continued whenever the user asks, without losing or repeating work. When MAVIS says something is done, it can show how it knows ([DECISIONS §14](DECISIONS.md#14-direction)).
 
 **Principles:**
 - One MAVIS, not separate bots.
@@ -1039,9 +1039,9 @@ Models by machine (chosen by the install script, changeable in `config/config.to
 - [ ] **An optional API model the user chooses,** never required.
 
 ### 8.7.6 Resources while working
-- [ ] **Project work uses at most about 60–70% of the machine** ([§76](DECISIONS.md#76-resources-use-what-the-job-needs)): a share of the processor's threads, steps paced rather than back to back, never flat out for hours.
+- [ ] **Project work uses at most about 60–70% of the machine** ([DECISIONS §4](DECISIONS.md#4-models)): a share of the processor's threads, steps paced rather than back to back, never flat out for hours.
 - [ ] **Watch the temperatures** of the processor and graphics card, and take a break when they run hot.
-- [x] **Simple tasks have their own model** ([§77](DECISIONS.md#77-a-built-in-model-and-a-work-model)): the built-in model keeps answering while the work model is busy.
+- [x] **Simple tasks have their own model** ([DECISIONS §4](DECISIONS.md#4-models)): the built-in model keeps answering while the work model is busy.
 
 ### Open question
 - Offline by default, going online only when the user asks for something that needs it (research, downloads, online services)? To be decided by the user.
