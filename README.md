@@ -216,6 +216,7 @@ What MAVIS can do. Say it however you like: the model works out what you mean, s
 | "lock the screen", "log out", "suspend", "shut down", "restart the computer" | Locks at once; the others ask first. Only as the whole request: "how do I log out of my mail" is a question |
 | "switch to workspace 2", "full screen the file manager", "make it full screen", "move Firefox to workspace 3" | Window-manager actions (niri and MangoWC; switching workspaces also on Sway and Hyprland, moving windows also on Sway). Moving an app that isn't open opens it on that workspace |
 | "open Firefox on workspace 2 and make it full screen" | Several actions from one request, up to three, run in order; if one fails, the rest don't run |
+| "when does the new Avengers film come out?", "how much are tickets?", "what's the weather tomorrow?" | Looked up online: a DuckDuckGo search, the top two pages read, and the answer from what they say. Where you are comes from your internet connection, so prices and places fit your city and currency. Only when a request needs it: the search words go to DuckDuckGo, and your connection's address to ipapi.co (or ipinfo.io) at most every six hours. Nothing else leaves the computer |
 | "pause", "resume", "next song" | Media control |
 | "close the browser", "quit the file manager" | Asks first, then closes that app's windows (niri and MangoWC for now) |
 | "close it", "close this window" | Asks first, then closes the focused window. The terminal MAVIS runs in is never closed |
