@@ -390,7 +390,10 @@ fn without_name(text: &str) -> String {
     for word in text.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let mark = word.chars().last().filter(|c| matches!(c, '?' | '.' | '!' | ','));
-        if bare.eq_ignore_ascii_case("mavis") && mark.is_some() {
+        // Set off by a comma, it's who it's said to ("open alpha, Mavis.");
+        // without one it may be what's meant ("can you open Mavis?").
+        let set_off = kept.last().is_some_and(|w| w.ends_with(','));
+        if bare.eq_ignore_ascii_case("mavis") && mark.is_some() && set_off {
             // Its question mark or full stop goes on the word before.
             if let (Some(last), Some(m)) = (kept.last_mut(), mark.filter(|m| *m != ',')) {
                 *last = format!("{}{}", last.trim_end_matches([',', ';']), m);
@@ -433,6 +436,9 @@ const SUMMARISE_AT: usize = 8;
 
 /// Commands one request may run before MAVIS has to answer.
 const MAX_STEPS: usize = 3;
+/// How long the next part of a request waits for a just-launched app's
+/// window (the window list is read every two seconds).
+const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// How long after MAVIS was talked over a "stop" means that, not the music.
 const STOPPED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
@@ -583,6 +589,40 @@ fn with_tell(plan: serde_json::Value, line: &str) -> serde_json::Value {
         actions.push(tell);
     }
     serde_json::Value::Array(actions)
+}
+
+/// A part of a request waiting for an app's window: the app, the part
+/// (as read and as written), and when to stop waiting.
+type WaitingStep = (String, (String, String), std::time::Instant);
+
+/// Each part of a request with the call the model wrote for it, so the
+/// conversation shows one call for each part that ran.
+fn split_calls(action: &str, call: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = action.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let calls: Vec<&str> = call.split_inclusive("</tool_call>").map(str::trim).filter(|c| !c.is_empty()).collect();
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let written = if calls.len() == lines.len() { calls[i] } else if lines.len() == 1 { call } else { line };
+            (line.to_string(), written.to_string())
+        })
+        .collect()
+}
+
+/// What was told for a request, in order, with things done one after
+/// another said once: "done this: a; then b." rather than each on its own.
+fn all_told(told: &[String]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for fact in told {
+        match (fact.strip_prefix(DONE), out.last_mut()) {
+            (Some(part), Some(last)) if last.starts_with(DONE) => {
+                *last = format!("{}; then {}", last.trim_end_matches('.'), part);
+            }
+            _ => out.push(fact.clone()),
+        }
+    }
+    out.join(" ")
 }
 
 /// The last `days` days, from local midnight, and how to name them.
@@ -1089,6 +1129,13 @@ pub struct Planner {
     /// request can take several ("open Firefox and make it full screen").
     tried: std::sync::Mutex<Vec<String>>,
     told: std::sync::Mutex<Vec<String>>,
+    /// The parts of the request still to do, in order: the model picks a
+    /// call for each part at once, and each runs once the one before worked.
+    steps_left: std::sync::Mutex<std::collections::VecDeque<(String, String)>>,
+    /// The app the step just done launched, and the step waiting for its
+    /// window ("…and make it full screen" needs the window to exist).
+    launched: std::sync::Mutex<Option<String>>,
+    after_window: std::sync::Mutex<Option<WaitingStep>>,
     /// What the user said last, for telling how its actions went.
     last_said: std::sync::Mutex<String>,
     /// Lines of conversation sent to be summarised, while that's under way.
@@ -1173,6 +1220,9 @@ impl Planner {
             superseded: std::sync::Mutex::new(std::collections::HashSet::new()),
             tried: std::sync::Mutex::new(Vec::new()),
             told: std::sync::Mutex::new(Vec::new()),
+            steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            launched: std::sync::Mutex::new(None),
+            after_window: std::sync::Mutex::new(None),
             last_said: std::sync::Mutex::new(String::new()),
             summarising: std::sync::Mutex::new(None),
             steps: std::sync::atomic::AtomicUsize::new(0),
@@ -1244,8 +1294,8 @@ impl Planner {
             EventType::TtsInterrupt if event.source != "planner" && event.payload["pause"] != true => {
                 *self.interrupted_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
             }
-            // Something done is told with what else was done for the same
-            // request, and the model may do the next part of it first.
+            // Something done goes on to the next part of the request; once
+            // nothing is left, everything done is told together.
             // Facts from elsewhere (the mic is too quiet) are told alone.
             EventType::Tell if event.source != "executor" => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
@@ -1255,19 +1305,15 @@ impl Planner {
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                let (all, did) = {
-                    let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner());
-                    told.push(fact.clone());
-                    let did: Vec<&str> = told.iter().filter_map(|f| f.strip_prefix(DONE)).collect();
-                    (told.join(" "), did.join(" "))
-                };
-                if fact.starts_with(DONE) && step < MAX_STEPS {
-                    self.report_with(&said, &all, false, Some(&did)).await;
-                } else {
+                self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact.clone());
+                // A note means it didn't go as asked: the rest isn't done.
+                if !fact.starts_with(DONE) || !self.next_step(&said).await {
+                    let all = self.done_so_far(None);
                     self.report(&said, &all).await;
                 }
             }
+            // The window a launched app was waited on for has shown up.
+            EventType::ContextUpdate if event.source != "file_watcher" => self.window_arrived(&event).await,
             _ => {}
         }
         Ok(())
@@ -1290,6 +1336,7 @@ impl Planner {
         self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
         self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
         self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.drop_steps();
         *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(event.id);
         // The orb thinks until this is answered.
         self.bus.publish(Event {
@@ -1398,9 +1445,12 @@ impl Planner {
                 return self.report(said, &told).await;
             }
         }
+        *self.launched.lock().unwrap_or_else(|p| p.into_inner()) = None;
         match self.action_plan(line, said).await {
-            Ok(plan) if plan.is_null() => {}
+            // Stop, a yes or no, a look back: nothing follows them.
+            Ok(plan) if plan.is_null() => self.drop_steps(),
             Ok(plan) => {
+                *self.launched.lock().unwrap_or_else(|p| p.into_inner()) = launched_app(&plan, &self.apps);
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
                     timestamp: chrono::Utc::now(),
@@ -1409,8 +1459,68 @@ impl Planner {
                     payload: serde_json::json!({ "plan": with_tell(plan, line.trim()), "did": call.trim() }),
                 });
             }
-            Err(fact) => self.report(said, &fact).await,
+            // What was done before it is told with it; the rest isn't done.
+            Err(fact) => {
+                let all = self.done_so_far(Some(&fact));
+                self.report(said, &all).await
+            }
         }
+    }
+
+    /// Start the next part of the request, if any is left. After an app
+    /// was launched, it waits for the app's window first.
+    async fn next_step(&self, said: &str) -> bool {
+        let Some((step, call)) = self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).pop_front() else {
+            return false;
+        };
+        let launched = self.launched.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(app) = launched {
+            let windows = self.working.read().await.open_windows.clone();
+            if window_for(Some(&app), &windows, &self.apps).is_none() {
+                info!("Planner: waiting for {}'s window before \"{}\"", app, step);
+                let until = std::time::Instant::now() + WINDOW_WAIT;
+                *self.after_window.lock().unwrap_or_else(|p| p.into_inner()) = Some((app, (step, call), until));
+                return true;
+            }
+        }
+        info!("Planner: next part of the request — \"{}\"", step);
+        self.carry_out(&step, said, &call).await;
+        true
+    }
+
+    /// A window list came in: the step waiting for an app's window runs
+    /// once it's there, or once the wait is over (then it's told it isn't).
+    async fn window_arrived(&self, event: &Event) {
+        let windows: Vec<WindowInfo> = serde_json::from_value(event.payload["open_windows"].clone()).unwrap_or_default();
+        let ready = {
+            let mut waiting = self.after_window.lock().unwrap_or_else(|p| p.into_inner());
+            let due = waiting.as_ref().is_some_and(|(app, _, until)| {
+                std::time::Instant::now() >= *until || window_for(Some(app), &windows, &self.apps).is_some()
+            });
+            if due { waiting.take() } else { None }
+        };
+        if let Some((_, (step, call), _)) = ready {
+            // The context engine stores this list too, maybe after this runs.
+            self.working.write().await.open_windows = windows;
+            let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            info!("Planner: next part of the request — \"{}\"", step);
+            self.carry_out(&step, &said, &call).await;
+        }
+    }
+
+    /// Forget the parts of the request not yet done.
+    fn drop_steps(&self) {
+        self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.after_window.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+
+    /// Everything told for this request, with `last` (a failure) after it.
+    /// What wasn't reached is dropped: it's only told what really ran.
+    fn done_so_far(&self, last: Option<&str>) -> String {
+        self.drop_steps();
+        let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        told.extend(last.map(String::from));
+        all_told(&told)
     }
 
     /// The plan for the model's "DO <action>": actions, Null when it was
@@ -1684,11 +1794,19 @@ impl Planner {
                 } else {
                     fact
                 };
+                // One part of several: the next part runs, and this is told
+                // with the rest at the end.
+                if ok && !self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+                    self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
+                    self.next_step(&said).await;
+                    return;
+                }
+                let fact = self.done_so_far(Some(&fact));
                 let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 // A root command that failed may have been a password box
                 // they closed: it isn't tried again another way.
                 let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
-                self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root), None).await;
+                self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root)).await;
                 return;
             }
             (_, true) => return,
@@ -1697,6 +1815,7 @@ impl Planner {
                 format!("That didn't work, so it didn't happen: {}", crate::util::truncate_bytes(&reason, 160))
             }
         };
+        let fact = self.done_so_far(Some(&fact));
         self.report(&said, &fact).await;
     }
 
@@ -1733,14 +1852,12 @@ impl Planner {
 
     /// Have the model tell what happened, in its own words.
     async fn report(&self, said: &str, fact: &str) {
-        self.report_with(said, fact, false, None).await;
+        self.report_with(said, fact, false).await;
     }
 
     /// As `report`; with `tools`, the model may act again instead (another
     /// command after one that failed or didn't show enough).
-    /// With `did` (what was done so far), the model first checks whether
-    /// any of the request is left, and does the next part if so.
-    async fn report_with(&self, said: &str, fact: &str, tools: bool, did: Option<&str>) {
+    async fn report_with(&self, said: &str, fact: &str, tools: bool) {
         info!("Planner: telling the outcome — {}", crate::util::truncate_bytes(fact, 200));
         // The conversation as it stands, then the fact as the last message,
         // so it's what gets answered rather than the user's last question.
@@ -1761,8 +1878,7 @@ impl Planner {
                 "max_tokens": 96,
                 "temperature": if tools { 0.3 } else { 0.6 },
                 "working_memory": working_memory,
-                "actions": if tools || did.is_some() { action_menu(self.question_open()) } else { Vec::new() },
-                "follow_up": did.map(|did| serde_json::json!({"asked": said, "done": did})),
+                "actions": if tools { action_menu(self.question_open()) } else { Vec::new() },
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "targets": self.targets().await,
             }),
@@ -1791,6 +1907,7 @@ impl Planner {
 
     /// Go quiet: drop MAVIS's speech, or with MAVIS silent, pause media.
     fn stop(&self) {
+        self.drop_steps();
         // Nothing more is coming, so no "one moment" either.
         *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
         let speaking = self.speaking.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
@@ -2274,8 +2391,18 @@ impl Planner {
                 let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or_default();
                 let action = payload.get("command").and_then(|v| v.as_str()).unwrap_or_default();
                 let call = payload.get("call").and_then(|v| v.as_str()).unwrap_or(action);
-                info!("Planner: model chose \"{}\" for \"{}\"", action, text);
-                self.carry_out(action, text, call).await;
+                info!("Planner: model chose \"{}\" for \"{}\"", action.replace('\n', " → "), text);
+                // One call for each part of the request: the first runs now,
+                // the rest in turn as each one before it works.
+                let mut parts = split_calls(action, call).into_iter();
+                let (first, first_call) = parts.next().unwrap_or_default();
+                {
+                    let mut left = self.steps_left.lock().unwrap_or_else(|p| p.into_inner());
+                    left.clear();
+                    left.extend(parts);
+                }
+                self.carry_out(&first, text, &first_call).await;
+                let action = first.as_str();
                 // A yes or no closes the question at the gate; anything else
                 // wasn't the answer.
                 if !matches!(action.trim(), "confirm" | "cancel") {
@@ -2745,7 +2872,9 @@ mod tests {
     /// The name said in passing comes out; the name as a word stays.
     #[test]
     fn its_name_in_passing_is_not_part_of_the_request() {
-        assert_eq!(without_name("how many are pending Mavis? How many can be updated?"), "how many are pending? How many can be updated?");
+        assert_eq!(without_name("how many are pending, Mavis? How many can be updated?"), "how many are pending? How many can be updated?");
+        // Not set off by a comma, it's what they mean.
+        assert_eq!(without_name("can you open Mavis?"), "can you open Mavis?");
         assert_eq!(without_name("open alpha, Mavis."), "open alpha.");
         assert_eq!(without_name("what is the MAVIS project"), "what is the MAVIS project");
     }
@@ -3230,6 +3359,116 @@ mod tests {
         }
     }
 
+    fn executor_told(fact: &str) -> Event {
+        Event {
+            source: "executor".into(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": fact }),
+            ..model_did("", "")
+        }
+    }
+
+    fn plans(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<serde_json::Value> {
+        drain(rx).into_iter().filter(|e| e.event_type == EventType::PlanReady).map(|e| e.payload["plan"].clone()).collect()
+    }
+
+    /// A request with several parts runs every part, in order, each after
+    /// the one before worked; a launched app's window is waited for; and
+    /// only then is everything told, once, without asking for more.
+    #[tokio::test]
+    async fn every_part_of_a_request_is_done_in_order() {
+        let (planner, mut rx, dir) = planner_with_pending_change("parts");
+        let said = "open webby on workspace 2 and make it full screen";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("workspace 2\nopen Webby\nfullscreen Webby", said)).await.unwrap();
+        let first = plans(&mut rx);
+        assert_eq!(first.len(), 1, "one part at a time: {:?}", first);
+        assert_eq!(first[0][0]["type"], "workspace");
+
+        planner.handle_event(executor_told(&done("workspace 2"))).await.unwrap();
+        let second = plans(&mut rx);
+        assert_eq!(second.len(), 1);
+        assert!(second[0].to_string().contains("webby"), "{}", second[0]);
+
+        // Launched, but no window yet: full screen waits for it.
+        planner.handle_event(executor_told(&done("open Webby"))).await.unwrap();
+        assert!(plans(&mut rx).is_empty(), "nothing to make full screen yet");
+        let windows = |list: serde_json::Value| Event {
+            source: "context_poller".into(),
+            event_type: EventType::ContextUpdate,
+            payload: serde_json::json!({ "open_windows": list, "captured_at": 0 }),
+            ..model_did("", "")
+        };
+        planner.handle_event(windows(serde_json::json!([]))).await.unwrap();
+        assert!(plans(&mut rx).is_empty(), "still waiting");
+        let webby = serde_json::json!([{"app_name": "webby", "window_title": "Home", "pid": 7, "id": 41}]);
+        planner.handle_event(windows(webby)).await.unwrap();
+        let third = plans(&mut rx);
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0][0], serde_json::json!({"type": "fullscreen", "window": 41}));
+
+        planner.handle_event(executor_told(&done("fullscreen Webby"))).await.unwrap();
+        let out = drain(&mut rx);
+        assert!(out.iter().all(|e| e.event_type != EventType::PlanReady));
+        let report: Vec<&Event> = out.iter().filter(|e| e.event_type == EventType::WorkerRequest).collect();
+        assert_eq!(report.len(), 1, "told once");
+        let note = report[0].payload["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(note.matches(DONE).count(), 1, "said once: {}", note);
+        let all = "workspace (2); then open an installed app (Webby); then make an app's window full screen (Webby)";
+        assert!(note.contains(all), "{}", note);
+        assert_eq!(report[0].payload["actions"], serde_json::json!([]), "no more/done check: nothing left to pick");
+        assert!(report[0].payload.get("follow_up").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A part that fails stops the rest; what ran and what failed are told,
+    /// never a part that wasn't reached.
+    #[tokio::test]
+    async fn a_failed_part_stops_the_rest() {
+        let (planner, mut rx, dir) = planner_with_pending_change("part_fails");
+        let said = "go to workspace 3 and close webby";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("workspace 3\nclose Webby\nvolume_up", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1);
+        planner.handle_event(executor_told(&done("workspace 3"))).await.unwrap();
+        let out = drain(&mut rx);
+        assert!(out.iter().all(|e| e.event_type != EventType::PlanReady), "Webby isn't open: nothing runs");
+        let note = out.iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap().payload["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(note.contains("workspace (3)") && note.contains("Webby isn't open"), "{}", note);
+        assert!(!note.contains("volume"), "a part not reached isn't told: {}", note);
+        assert!(planner.steps_left.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each part keeps the call written for it.
+    #[test]
+    fn each_part_keeps_its_own_call() {
+        let call = "<tool_call>\n{\"name\": \"workspace\", \"arguments\": {\"number\": 2}}\n</tool_call>\n<tool_call>\n{\"name\": \"mute\", \"arguments\": {}}\n</tool_call>";
+        let parts = split_calls("workspace 2\nmute", call);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].0, "workspace 2");
+        assert!(parts[0].1.contains("\"workspace\"") && !parts[0].1.contains("mute"));
+        assert!(parts[1].1.starts_with("<tool_call>") && parts[1].1.contains("\"mute\""));
+        assert_eq!(split_calls("mute", "mute"), vec![("mute".to_string(), "mute".to_string())]);
+    }
+
+    /// Something new said drops what was left of the last request.
+    #[tokio::test]
+    async fn a_new_request_drops_the_parts_left() {
+        let (planner, mut rx, dir) = planner_with_pending_change("parts_dropped");
+        planner.handle_event(model_did("workspace 2\nopen Webby", "workspace 2 then webby")).await.unwrap();
+        assert_eq!(planner.steps_left.lock().unwrap().len(), 1);
+        planner.handle_event(utterance("never mind")).await.unwrap();
+        assert!(planner.steps_left.lock().unwrap().is_empty());
+        drain(&mut rx);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A file name heard a little off finds the file it meant.
     #[test]
     fn a_misheard_file_name_finds_the_file() {
@@ -3400,31 +3639,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Something done is told along with what else was done for the same
-    /// request, and the model is let do the next part; the same action
-    /// twice is never done again.
+    /// Something done with nothing left is told straight away, with
+    /// nothing more to pick; the same action twice is never done again.
     #[tokio::test]
     async fn one_request_can_take_several_actions() {
         let (planner, mut rx, dir) = planner_with_pending_change("several");
-        planner.handle_event(utterance("open the file manager and switch to workspace 3")).await.unwrap();
+        planner.handle_event(utterance("switch to workspace 3")).await.unwrap();
         drain(&mut rx);
-        let tell = |fact: &str| Event {
-            id: uuid::Uuid::new_v4(),
-            timestamp: chrono::Utc::now(),
-            source: "executor".into(),
-            event_type: EventType::Tell,
-            payload: serde_json::json!({ "fact": fact }),
-        };
-        planner.handle_event(tell(&done("workspace 3"))).await.unwrap();
+        planner.handle_event(executor_told(&done("workspace 3"))).await.unwrap();
         let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        assert_eq!(asked.payload["follow_up"]["done"], "switch to a workspace (3).");
-        assert!(!asked.payload["actions"].as_array().unwrap().is_empty());
-        planner.handle_event(tell(&done("volume_up"))).await.unwrap();
-        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        assert_eq!(asked.payload["follow_up"]["done"], "switch to a workspace (3). turn the volume up a step.");
-        planner.handle_event(tell(&done("volume_down"))).await.unwrap();
-        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        assert!(asked.payload["follow_up"].is_null(), "no more steps after the last");
+        assert!(told(&asked)[0].contains("switch to a workspace (3)"));
+        assert_eq!(asked.payload["actions"], serde_json::json!([]));
         planner.handle_event(model_did("mute", "and mute it")).await.unwrap();
         assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::PlanReady));
         planner.handle_event(model_did("mute", "and mute it")).await.unwrap();
