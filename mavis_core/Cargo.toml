@@ -27,7 +27,8 @@ base64 = "0.22"
 
 [profile.release]
 opt-level = 3
-lto = true
+# No link-time optimisation: it made every rebuild's last step about 40%
+# longer, for a core whose heavy work runs in the Python worker.
 
 # The orb as a Wayland overlay (layer shell): floats on every workspace and
 # never takes focus. Falls back to the minifb window where unavailable.
