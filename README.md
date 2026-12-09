@@ -114,11 +114,6 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 python -m mavis
-
-# Checks, from mavis_worker/ with the venv active
-pip install pytest
-pytest                                 # worker tests
-python ../scripts/check_mavis.py       # the real models on fixed requests: PASS or FAIL
 ```
 
 MAVIS uses two language models, downloaded once:
