@@ -15,10 +15,12 @@ from pathlib import Path
 from mavis.core.config import load_config
 from mavis.core.logger import setup_logging
 from mavis.inference import (
+    ANSWER_ACTION,
     REPLY_GRAMMAR,
     SYSTEM_PROMPT,
     LlamaEngine,
     build_chat_messages,
+    claims_done,
     drop_name,
     name_used_lately,
     open_question,
@@ -30,6 +32,7 @@ from mavis.inference import (
     summary_messages,
     tidy,
     tool_grammar,
+    unbacked_messages,
     user_name,
     with_tools,
 )
@@ -297,7 +300,8 @@ class WorkerServer:
         answering = ""
         if actions:
             targets = payload.get("targets") or []
-            self.tools = (actions, payload.get("apps") or [])
+            # "answer" is listed with the tools for questions to pick.
+            self.tools = ([*actions, ANSWER_ACTION], payload.get("apps") or [])
             grammar = tool_grammar(actions, targets)
             # A yes-or-no question is open while confirm is on offer; an
             # outcome to tell (a note, not the user) is never the answer.
@@ -327,7 +331,6 @@ class WorkerServer:
                     answering,
                     max_tokens,
                     temperature,
-                    payload.get("follow_up") if actions else None,
                 ),
             )
             if result.get("action"):
@@ -377,9 +380,7 @@ class WorkerServer:
             return self.engine
         return self.builtin
 
-    def _answer(
-        self, messages, grammar, actions, answering, max_tokens, temperature, follow_up=None
-    ) -> dict:
+    def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
         """The built-in model answers; what it hands over goes to the work model."""
         # Everyday use of the work model doesn't keep it loaded: only what's
         # handed to it does, so simple things soon go back to the quick model.
@@ -392,11 +393,18 @@ class WorkerServer:
             decide=bool(actions),
             answering=answering,
             hand_over=everyday is self.builtin,
-            follow_up=follow_up,
         )
         kind = result.get("hand_over")
         if not kind:
             said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if spoken(said) and claims_done(said, messages) and not result.get("action"):
+                # Said it did or tried something it never did.
+                print("[worker] Claimed to have done something — worded again", flush=True)
+                return everyday.chat(
+                    messages=unbacked_messages(messages, said),
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
             if (
                 everyday is not self.builtin
                 or result.get("action")
