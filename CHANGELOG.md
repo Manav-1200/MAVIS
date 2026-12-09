@@ -102,6 +102,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **"Play X" works with any app**, not just a browser: browsers get the site from `[media]` in `config/config.toml`, media players get a matching file from your Music or Videos folder, and apps with their own link type get a search. The app you last played in is used next time. "Search for X" uses `[web]`. No site or app names in code.
 
 ### Fixed
+- **MangoWC:** a window action that failed is no longer reported as done.
 - **MAVIS hears a quieter microphone,** instead of seeming not to listen.
 - **The last run's windows and workspace aren't taken for the screen now.**
 - **"Mavis." no longer gets the previous answer again.**
