@@ -11,8 +11,6 @@ from typing import Any
 from .prompts import (
     AGREED_GRAMMAR,
     COMMANDS,
-    MORE_GRAMMAR,
-    NEXT_PART,
     REFUSED_GRAMMAR,
     REPLY_GRAMMAR,
     THINK_FIRST,
@@ -20,8 +18,8 @@ from .prompts import (
     agreed_messages,
     calls_only,
     decide_prompt,
-    more_messages,
     wants_messages,
+    with_answer,
     without_confirm,
 )
 
@@ -324,14 +322,21 @@ class LlamaEngine:
     @staticmethod
     def _read_call(call: str) -> str | None:
         """'<tool_call>{"name": "volume_set", "arguments": {"level": 40}}</tool_call>'
-        -> "volume_set 40"."""
-        body = call.removeprefix("<tool_call>").split("</tool_call>")[0].strip()
-        try:
-            parsed = json.loads(body)
-        except json.JSONDecodeError:
-            return None
-        args = [str(v) for v in (parsed.get("arguments") or {}).values()]
-        return " ".join([str(parsed.get("name", "")), *args]).strip() or None
+        -> "volume_set 40". Several calls come back one per line, in order."""
+        lines = []
+        for block in call.split("</tool_call>"):
+            body = block.strip().removeprefix("<tool_call>").strip()
+            if not body:
+                continue
+            try:
+                parsed = json.loads(body)
+            except json.JSONDecodeError:
+                return None
+            args = [str(v) for v in (parsed.get("arguments") or {}).values()]
+            line = " ".join([str(parsed.get("name", "")), *args]).strip()
+            if line:
+                lines.append(line)
+        return "\n".join(lines) or None
 
     def _tokens(self, messages: list[dict[str, str]]) -> int:
         prompt = self._format_chat_prompt(messages)
@@ -622,7 +627,6 @@ class LlamaEngine:
         decide: bool = False,
         answering: str = "",
         hand_over: bool = False,
-        follow_up: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """A reply, or a tool call. A call comes back as "action" (the
         action's name and argument, as the core reads them) and "call" (as
@@ -645,21 +649,6 @@ class LlamaEngine:
             # The whole prompt is ~70 lines a turn; only when asked for.
             if os.environ.get("MAVIS_PROMPT_DEBUG") == "1":
                 print(f"[engine] Prompt ({self._model_name_hint}):\n{manual_prompt}\n")
-            if follow_up and grammar:
-                # Something was just done: the rest of the request, if any of
-                # it is left ("…and make it full screen"), else it's told.
-                check = more_messages(follow_up.get("asked", ""), follow_up.get("done", ""))
-                more = self._one_word([*messages, *check], MORE_GRAMMAR, "More")
-                if more == "more":
-                    quick = self._complete(
-                        self._format_chat_prompt([*messages, NEXT_PART]),
-                        max_tokens,
-                        temperature,
-                        {"grammar": self._grammar(calls_only(grammar))},
-                        early=False,
-                    )
-                    return self._result(quick, started)
-                grammar, deciding = REPLY_GRAMMAR, False
             if answering and deciding and grammar:
                 answer = self._agreed(messages, answering)
                 if answer in ("yes", "no"):
@@ -712,23 +701,31 @@ class LlamaEngine:
                             early=True,
                         )
                         return self._result(reply, started)
-                    # Something to do or a question: a call is picked
-                    # straight away. Left free to reply, the built-in model
-                    # answered questions it hadn't looked up ("the packages
-                    # updated were: pacman, systemctl…", from the tools list).
+                    # Something to do or a question: the calls are picked
+                    # straight away, one for each part of the request. A
+                    # question may pick "answer" instead, so it's never
+                    # forced into an action; left free to reply, the
+                    # built-in model made up what it hadn't looked up.
+                    asked = wants == "tell"
                     quick = self._complete(
                         manual_prompt,
                         max_tokens,
                         temperature,
-                        {"grammar": self._grammar(calls_only(grammar))},
+                        {
+                            "grammar": self._grammar(
+                                with_answer(grammar) if asked else calls_only(grammar)
+                            )
+                        },
                         early=False,
                     )
-                    picked = re.search(r'"name": "(\w+)"', quick[0])
-                    name = picked.group(1) if picked else ""
-                    look_up = name in THINK_FIRST and name not in COMMANDS
-                    if wants == "tell" and name and name not in THINK_FIRST:
-                        # Something that changes things, for a question:
-                        # answered in words.
+                    names = re.findall(r'"name": "(\w+)"', quick[0])
+                    quick_only = bool(names) and not any(n in THINK_FIRST for n in names)
+                    look_ups = bool(names) and all(
+                        n in THINK_FIRST and n not in COMMANDS for n in names
+                    )
+                    if "answer" in names or (asked and quick_only):
+                        # Nothing to do, or something that changes things
+                        # picked for a question: answered in words.
                         reply = self._complete(
                             manual_prompt,
                             max_tokens,
@@ -737,9 +734,9 @@ class LlamaEngine:
                             early=True,
                         )
                         return self._result(reply, started)
-                    # A named action, or a look-up for a question, is used
-                    # as picked; only a command is thought through.
-                    if name and (name not in THINK_FIRST or (look_up and wants == "tell")):
+                    # Named actions are used as picked, and so are look-ups
+                    # for a question; a command is thought through.
+                    if quick_only or (asked and look_ups):
                         return self._result(quick, started)
                     # Wanting words ("tell me a joke") may end in words.
                     kind = "function" if wants == "do" else "think"
