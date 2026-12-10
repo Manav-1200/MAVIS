@@ -135,7 +135,13 @@ class LlamaEngine:
         # Processor threads, for any part of the model not on the graphics card.
         self._threads = threads
         self._think = think
-        self.think_budget = {"function": ACT_THINK_TOKENS, "think": THINK_TOKENS}
+        # A task's next step thinks briefly: what happened is in front of it,
+        # and each thought token costs time on a laptop card.
+        self.think_budget = {
+            "function": ACT_THINK_TOKENS,
+            "think": THINK_TOKENS,
+            "step": ACT_THINK_TOKENS,
+        }
         self._n_gpu_layers = n_gpu_layers
         self._n_ctx = n_ctx
         self._llm: Llama | None = None
