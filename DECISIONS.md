@@ -73,6 +73,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **A request that needs commands is a task, worked through step by step** (up to 12 steps). After each step, done or failed, the work model sees everything so far and picks the next step or answers. The small model isn't used for this: it judged "is anything left?" badly.
   - A yes to a step's question carries the task on.
   - A failed root command (often a closed password box) ends it.
+  - "Stop", or anything new said, ends it, and a step already on its way is dropped. What a look-up finds goes to the work model the same way.
   - Apps are opened with `open`, never through a command. Each app gets its own process group, so it outlives MAVIS.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
@@ -131,7 +132,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 - **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan. A missed judgement here runs a destructive command, so it can't be left to the model.
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
-  - **Otherwise MAVIS asks first.** An irreversible action is asked about twice, the second time saying it can't be undone. `sudo` runs as `pkexec`.
+  - **Otherwise MAVIS asks once,** saying in plain words what would run. One yes runs it, even for root, because the owner shouldn't have to answer twice. Root and irreversible actions need a spoken yes; a tap isn't enough.
+  - `sudo` runs as `pkexec`. Commands only root can run (installing, removing or updating software, system services) get `pkexec` up front, so they aren't run, fail and get asked about again.
 - **The model hears the question and judges the answer.** The gate no longer reads speech or keeps word lists. A one-word check catches a plain yes. A tap on the orb answers an ordinary question, never a high-risk one.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
