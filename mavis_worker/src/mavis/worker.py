@@ -346,6 +346,7 @@ class WorkerServer:
                     answering,
                     max_tokens,
                     temperature,
+                    task=bool(payload.get("task")),
                 ),
             )
             if result.get("action"):
@@ -395,8 +396,19 @@ class WorkerServer:
             return self.engine
         return self.builtin
 
-    def _answer(self, messages, grammar, actions, answering, max_tokens, temperature) -> dict:
-        """The built-in model answers; what it hands over goes to the work model."""
+    def _answer(
+        self, messages, grammar, actions, answering, max_tokens, temperature, task=False
+    ) -> dict:
+        """The built-in model answers; what it hands over goes to the work model.
+        A task's next step is always the work model's: it thinks over what
+        happened so far, then calls the next step or answers."""
+        if task and actions and grammar:
+            if self.builtin is not None:
+                self.builtin.unload()
+            self.work_last_used = time.time()
+            with Usage("work model"):
+                result = self.engine.work(messages, grammar, "think", max_tokens, temperature)
+            return self._kept(result, messages, grammar, actions, max_tokens, temperature)
         # Everyday use of the work model doesn't keep it loaded: only what's
         # handed to it does, so simple things soon go back to the quick model.
         everyday = self._everyday()
