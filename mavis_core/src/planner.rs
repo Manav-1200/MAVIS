@@ -436,6 +436,9 @@ const SUMMARISE_AT: usize = 8;
 
 /// Commands one request may run before MAVIS has to answer.
 const MAX_STEPS: usize = 3;
+/// How many of the user's requests count as just said, for an app or site
+/// the model names ("open Firefox" … "try again").
+const HEARD_TURNS: usize = 3;
 /// Steps a task (a request that needs commands) may take before MAVIS
 /// stops and says what's done and what's left.
 const TASK_STEPS: usize = 12;
@@ -614,6 +617,36 @@ fn with_tell(plan: serde_json::Value, line: &str) -> serde_json::Value {
 /// A part of a request waiting for an app's window: the app, the part
 /// (as read and as written), and when to stop waiting.
 type WaitingStep = (String, (String, String), std::time::Instant);
+
+/// A command that only root can run gets the desktop's password prompt
+/// (`pkexec`) up front: run without it, "update my system" failed, and was
+/// asked about a second time with `sudo`.
+fn with_root(command: &str) -> String {
+    let command = command.trim();
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let needs_root = match words.as_slice() {
+        ["pacman", op, ..] => {
+            let op = op.trim_start_matches('-');
+            match op.chars().next() {
+                // -S installs or updates, unless it only looks (-Ss, -Si, -Sl, -Sg, -Sp).
+                Some('S') => !op.chars().any(|c| "silgp".contains(c)),
+                Some('R' | 'U' | 'D') => true,
+                _ => false,
+            }
+        }
+        ["apt" | "apt-get" | "dnf" | "yum" | "zypper", verb, ..] => matches!(
+            *verb,
+            "install" | "remove" | "purge" | "upgrade" | "update" | "full-upgrade" | "dist-upgrade" | "autoremove" | "erase" | "dup"
+        ),
+        ["systemctl", verb, ..] => matches!(*verb, "start" | "stop" | "restart" | "enable" | "disable" | "mask" | "unmask"),
+        _ => false,
+    };
+    if needs_root {
+        format!("pkexec {}", command)
+    } else {
+        command.to_string()
+    }
+}
 
 /// Each part of a request with the call the model wrote for it, so the
 /// conversation shows one call for each part that ran.
@@ -1190,6 +1223,14 @@ pub struct Planner {
     /// The request being handled, steps and all: what a report answers.
     current: std::sync::Mutex<Option<uuid::Uuid>>,
     superseded: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
+    /// The request before the current one, and requests they said "stop"
+    /// to: anything still coming for those (a task's next step, a reply,
+    /// a look-up) is dropped.
+    before: std::sync::Mutex<Option<uuid::Uuid>>,
+    /// The user's last few requests: "try again" names nothing, but what it
+    /// means was named a moment ago.
+    heard: std::sync::Mutex<std::collections::VecDeque<String>>,
+    stopped: std::sync::Mutex<std::collections::VecDeque<uuid::Uuid>>,
     /// This request's actions so far, and what was told of them: one
     /// request can take several ("open Firefox and make it full screen").
     tried: std::sync::Mutex<Vec<String>>,
@@ -1286,6 +1327,9 @@ impl Planner {
             unanswered: std::sync::Mutex::new(None),
             current: std::sync::Mutex::new(None),
             superseded: std::sync::Mutex::new(std::collections::HashSet::new()),
+            before: std::sync::Mutex::new(None),
+            heard: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            stopped: std::sync::Mutex::new(std::collections::VecDeque::new()),
             tried: std::sync::Mutex::new(Vec::new()),
             told: std::sync::Mutex::new(Vec::new()),
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -1410,6 +1454,12 @@ impl Planner {
         // An answer to MAVIS's question carries on the request it was asked
         // for (a task waiting for a yes keeps what it's done so far).
         if !self.question_open() {
+            // Something new said ends a task: its next step, if one is on
+            // its way, isn't carried out.
+            if self.in_task() {
+                let task = *self.current.lock().unwrap_or_else(|p| p.into_inner());
+                self.no_further(task);
+            }
             *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
             self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
             self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -1417,7 +1467,15 @@ impl Planner {
             self.task.store(false, std::sync::atomic::Ordering::SeqCst);
             self.drop_steps();
         }
-        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(event.id);
+        {
+            let mut heard = self.heard.lock().unwrap_or_else(|p| p.into_inner());
+            heard.push_back(intent.to_string());
+            if heard.len() > HEARD_TURNS {
+                heard.pop_front();
+            }
+        }
+        let previous = self.current.lock().unwrap_or_else(|p| p.into_inner()).replace(event.id);
+        *self.before.lock().unwrap_or_else(|p| p.into_inner()) = previous;
         // The orb thinks until this is answered.
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
@@ -1526,6 +1584,20 @@ impl Planner {
                 return self.report(said, &told).await;
             }
         }
+        // Full screen for an app that isn't open: it's opened first, and
+        // made full screen once its window is there. The model often left
+        // the "open" out ("open Firefox … and full screen it").
+        if let Some(app) = line.trim().strip_prefix("fullscreen ").map(str::trim) {
+            let windows = self.working.read().await.open_windows.clone();
+            if window_for(Some(app), &windows, &self.apps).is_none() && find_named_app(app, &self.apps).is_some() {
+                info!("Planner: {} isn't open — opening it first", app);
+                // Not tried yet: it runs after the opening.
+                self.tried.lock().unwrap_or_else(|p| p.into_inner()).pop();
+                self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).push_front((line.to_string(), call.to_string()));
+                let open = format!("open {}", app);
+                return Box::pin(self.carry_out(&open, said, &open)).await;
+            }
+        }
         *self.launched.lock().unwrap_or_else(|p| p.into_inner()) = None;
         match self.action_plan(line, said).await {
             // A look-up goes on when its answer comes back.
@@ -1609,6 +1681,11 @@ impl Planner {
         let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let fact = looked_up_fact(payload);
         let found = payload["text"].as_str().is_some_and(|t| !t.trim().is_empty());
+        // What was found goes to the work model, like a task's step: the
+        // small one, deciding alone, opened a video search instead.
+        if found && !self.has_steps_left() {
+            self.task.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         if self.in_task() && !self.has_steps_left() {
             return self.task_next(&said, fact).await;
         }
@@ -1620,6 +1697,30 @@ impl Planner {
         let fact = self.done_so_far(Some(&fact));
         let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         self.report_with(&said, &fact, found && step < MAX_STEPS).await;
+    }
+
+    /// A web search in the browser, for the user to read. Sent as a bare
+    /// "search" step, it reached the executor unresolved and never opened.
+    async fn web_search(&self, query: &str) -> serde_json::Value {
+        let mut plan = serde_json::json!([{"type": "search", "query": query, "app": null}]);
+        resolve_media(&mut plan, &self.apps, &self.media).await;
+        plan
+    }
+
+    /// What they said just now and in their last few requests.
+    fn said_lately(&self, said: &str) -> String {
+        let heard = self.heard.lock().unwrap_or_else(|p| p.into_inner());
+        heard.iter().map(String::as_str).chain([said]).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Nothing more for this request: whatever still comes for it is dropped.
+    fn no_further(&self, request: Option<uuid::Uuid>) {
+        let Some(request) = request else { return };
+        let mut stopped = self.stopped.lock().unwrap_or_else(|p| p.into_inner());
+        stopped.push_back(request);
+        if stopped.len() > 16 {
+            stopped.pop_front();
+        }
     }
 
     fn in_task(&self) -> bool {
@@ -1715,7 +1816,8 @@ impl Planner {
             .ok()
             .and_then(|n| n.clone())
             .is_some_and(|name| name.eq_ignore_ascii_case(arg));
-        if action.names_target && !just_opened && !grounded(arg, said, &self.apps) {
+        let lately = self.said_lately(said);
+        if action.names_target && !just_opened && !grounded(arg, &lately, &self.apps) {
             info!("Planner: model chose \"{}\", naming something never said — ignored", line);
             return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", arg));
         }
@@ -1799,7 +1901,7 @@ impl Planner {
                 let Ok(index) = number.parse::<u64>() else {
                     return Err("Nothing changed: no workspace number was given. Ask which one.".into());
                 };
-                if let Some(app) = app.filter(|a| !just_opened && !grounded(a, said, &self.apps)) {
+                if let Some(app) = app.filter(|a| !just_opened && !grounded(a, &lately, &self.apps)) {
                     return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", app));
                 }
                 match (window_for(app, &windows, &self.apps).and_then(|w| w.id), app) {
@@ -1830,7 +1932,12 @@ impl Planner {
                     None => (arg, None),
                 };
                 // A site or app the user never named falls back to the usual one.
-                let on = on.filter(|o| grounded(o, said, &self.apps));
+                let on = on.filter(|o| grounded(o, &lately, &self.apps));
+                // A search in no site is a web search, not the usual video
+                // site: "where's the cinema?" opened YouTube.
+                if name == "search" && on.is_none() {
+                    return Ok(self.web_search(query).await);
+                }
                 let app = on.and_then(|o| find_named_app(o, &self.apps));
                 let mut plan = serde_json::json!([{
                     "type": "play",
@@ -1842,7 +1949,7 @@ impl Planner {
                 resolve_media(&mut plan, &self.apps, &self.media).await;
                 Ok(plan)
             }
-            "web_search" => Ok(serde_json::json!([{"type": "search", "query": arg, "app": null}])),
+            "web_search" => Ok(self.web_search(arg).await),
             // Its result comes back from the worker, and is told then.
             "look_up_online" => {
                 let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
@@ -1904,7 +2011,10 @@ impl Planner {
                 }
             }
             // Its output is told once it has run.
-            "run_command" => Ok(serde_json::json!([{"type": "shell", "command": arg, "description": arg}])),
+            "run_command" => {
+                let command = with_root(arg);
+                Ok(serde_json::json!([{"type": "shell", "command": command, "description": command}]))
+            }
             "user_name" => {
                 // Only a name they actually said, as they said it.
                 let name = said
@@ -2096,7 +2206,12 @@ impl Planner {
 
     /// Go quiet: drop MAVIS's speech, or with MAVIS silent, pause media.
     fn stop(&self) {
+        // The request before this "stop" goes no further: no next step of
+        // a task, no late reply.
         self.drop_steps();
+        self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+        let earlier = *self.before.lock().unwrap_or_else(|p| p.into_inner());
+        self.no_further(earlier);
         // Nothing more is coming, so no "one moment" either.
         *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
         let speaking = self.speaking.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
@@ -2543,6 +2658,10 @@ impl Planner {
                 info!("Planner: answer to half a request dropped; the rest is being answered");
                 return Ok(());
             }
+            if self.stopped.lock().unwrap_or_else(|p| p.into_inner()).contains(&id) {
+                info!("Planner: answer to a request they stopped — dropped");
+                return Ok(());
+            }
         }
         let response_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
 
@@ -2587,6 +2706,19 @@ impl Planner {
                 info!("Planner: model chose \"{}\" for \"{}\"", action.replace('\n', " → "), text);
                 // One call for each part of the request: the first runs now,
                 // the rest in turn as each one before it works.
+                // Said while MAVIS was asking, but not the answer: something
+                // new, so the task the question was for is over.
+                let answer = action.lines().next().is_some_and(|l| matches!(l.trim(), "confirm" | "cancel"));
+                if !answer && self.question_open() {
+                    if self.in_task() {
+                        info!("Planner: something new while asking — the task is over");
+                    }
+                    self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+                    self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
+                    self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
+                    *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = text.to_string();
+                }
                 // Commands make it a task, worked through step by step.
                 if action.lines().any(|l| l.trim_start().starts_with("run_command ")) {
                     self.task.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3667,9 +3799,11 @@ mod tests {
         };
         planner.handle_event(found(asked.id, "1. Film (example.org): out on 1 May.")).await.unwrap();
         let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        let note = &told(&report)[0];
+        let note = report.payload["messages"][0]["content"].as_str().unwrap();
         assert!(note.contains("out on 1 May") && note.contains("Alpha City"), "{}", note);
+        assert_eq!(report.payload["task"], true, "the work model answers from it");
         assert!(!report.payload["actions"].as_array().unwrap().is_empty(), "may look again");
+        planner.task.store(false, std::sync::atomic::Ordering::SeqCst);
 
         planner.handle_event(found(asked.id, "")).await.unwrap();
         let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
@@ -3787,6 +3921,126 @@ mod tests {
         assert_eq!(program_on_path("sh"), Some("sh".to_string()));
         assert_eq!(program_on_path("no-such-program-here"), None);
         assert_eq!(program_on_path("rm -rf"), None, "one plain word only");
+    }
+
+    /// Installing or updating software runs as root; looking doesn't.
+    #[test]
+    fn only_root_commands_get_the_password_prompt() {
+        assert_eq!(with_root("pacman -Syu"), "pkexec pacman -Syu");
+        assert_eq!(with_root("pacman -S alpha"), "pkexec pacman -S alpha");
+        assert_eq!(with_root("pacman -Rns alpha"), "pkexec pacman -Rns alpha");
+        assert_eq!(with_root("apt install alpha"), "pkexec apt install alpha");
+        assert_eq!(with_root("systemctl restart alphad"), "pkexec systemctl restart alphad");
+        for reads in ["pacman -Ss alpha", "pacman -Si alpha", "pacman -Qu", "checkupdates", "systemctl --user restart a", "apt list --upgradable"] {
+            assert_eq!(with_root(reads), reads);
+        }
+        assert_eq!(with_root("sudo pacman -Syu"), "sudo pacman -Syu", "already asks");
+    }
+
+    /// A web search, or a search in no named site, opens in the browser:
+    /// it used to reach the executor as an unknown "search" step, or open
+    /// the video site.
+    #[tokio::test]
+    async fn a_search_in_no_site_is_a_web_search() {
+        let (planner, mut rx, dir) = planner_with_pending_change("web_search");
+        for line in ["web_search alpha cinema", "search alpha cinema"] {
+            planner.handle_event(utterance("search for alpha cinema")).await.unwrap();
+            drain(&mut rx);
+            planner.handle_event(model_did(line, "search for alpha cinema")).await.unwrap();
+            let plan = plans(&mut rx).pop().expect("a plan").to_string();
+            assert!(plan.contains("\"type\":\"app\"") || plan.contains("search site"), "{}: {}", line, plan);
+            assert!(!plan.contains("\"type\":\"search\""), "{} left unresolved: {}", line, plan);
+            assert!(!plan.contains("\"type\":\"play\""), "{}: {}", line, plan);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Full screen for an app that isn't open opens it first, then makes
+    /// it full screen once its window is there.
+    #[tokio::test]
+    async fn full_screen_opens_the_app_first() {
+        let (planner, mut rx, dir) = planner_with_pending_change("fullscreen_opens");
+        let said = "make webby full screen";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("fullscreen Webby", said)).await.unwrap();
+        let first = plans(&mut rx);
+        assert!(first[0].to_string().contains("\"type\":\"app\""), "opened: {:?}", first);
+        planner.handle_event(executor_told(&done("open Webby"))).await.unwrap();
+        assert!(plans(&mut rx).is_empty(), "waits for the window");
+        let webby = serde_json::json!([{"app_name": "webby", "window_title": "Home", "pid": 7, "id": 41}]);
+        planner
+            .handle_event(Event {
+                source: "context_poller".into(),
+                event_type: EventType::ContextUpdate,
+                payload: serde_json::json!({ "open_windows": webby, "captured_at": 0 }),
+                ..model_did("", "")
+            })
+            .await
+            .unwrap();
+        assert_eq!(plans(&mut rx)[0][0], serde_json::json!({"type": "fullscreen", "window": 41}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Try again" names nothing; the app named a moment ago still counts.
+    #[tokio::test]
+    async fn try_again_means_what_was_just_named() {
+        let (planner, mut rx, dir) = planner_with_pending_change("try_again");
+        planner.handle_event(utterance("open webby please")).await.unwrap();
+        planner.handle_event(utterance("okay, try again")).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("open Webby", "okay, try again")).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1, "named just before");
+        // Never named at all: still refused.
+        planner.handle_event(utterance("okay, try again")).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("open Snapkeep", "okay, try again")).await.unwrap();
+        assert!(plans(&mut rx).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Stop" ends a task: its next step, arriving afterwards, isn't run.
+    #[tokio::test]
+    async fn stop_ends_a_task() {
+        let (planner, mut rx, dir) = planner_with_pending_change("stop_task");
+        let task = utterance("tidy my downloads");
+        planner.handle_event(task.clone()).await.unwrap();
+        planner.handle_event(model_did("run_command ls ~/Downloads", "tidy my downloads")).await.unwrap();
+        planner.handle_event(command_ran("ls ~/Downloads", true, "a.pdf")).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(utterance("stop")).await.unwrap();
+        planner.handle_event(model_did("stop", "stop")).await.unwrap();
+        assert!(!planner.in_task());
+        drain(&mut rx);
+        // The task's next step, worked out before the stop.
+        let mut late = model_did("run_command mv ~/Downloads/a.pdf ~/Documents", "tidy my downloads");
+        late.payload["intent_id"] = serde_json::json!(task.id.to_string());
+        planner.handle_event(late).await.unwrap();
+        assert!(plans(&mut rx).is_empty(), "not run after stop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Something else said while MAVIS is asking ends the task the
+    /// question was for.
+    #[tokio::test]
+    async fn something_new_while_asking_ends_the_task() {
+        let (planner, mut rx, dir) = planner_with_pending_change("task_moved_on");
+        let audit = crate::safety::audit::AuditLog::new(&dir.join("audit.db")).unwrap();
+        let mut gate = crate::safety::PermissionGate::new(
+            Arc::new(EventBus::new()),
+            Arc::new(Mutex::new(audit)),
+            planner.awaiting.clone(),
+        );
+        planner.handle_event(utterance("update my system")).await.unwrap();
+        planner.handle_event(model_did("run_command pacman -Syu", "update my system")).await.unwrap();
+        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "pkexec pacman -Syu" }])).await;
+        planner.handle_event(utterance("open webby")).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("open Webby", "open webby")).await.unwrap();
+        assert!(!planner.in_task(), "moved on");
+        assert_eq!(*planner.last_said.lock().unwrap(), "open webby");
+        assert_eq!(plans(&mut rx).len(), 1, "and it's done");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Each part keeps the call written for it.
