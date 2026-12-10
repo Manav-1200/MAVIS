@@ -66,6 +66,7 @@ What changed in MAVIS, and why, in plain words.
   - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
 - **The route a request takes:** first a one-word check of what you want (do, tell or chat). Chat is answered straight away. Calls are picked at once; only commands are thought through.
 - **Simple tasks take under a second of model time** (0.6–0.9 s in checks, against 2–4.5 s before).
+- **Spoken replies have no grammar:** a grammar checks all of Qwen's 150,000 tokens at every step. Replies end at a call or a thought instead. If a reply starts with a call, it's asked again with the grammar.
 - **Lighter on the machine:** at most half the processor cores for everyday work, and models kept loaded while they're used. Each request logs its processor use.
 - **"One moment"** (lines under `[persona]`) if an answer takes more than 5 seconds.
 
@@ -78,6 +79,7 @@ What changed in MAVIS, and why, in plain words.
 6. **The 1.7B for everyday work, the 4B for heavy work.** A "was that said to me?" model check was dropped, because it needed the 4B loaded all day.
 
 **Fixed:**
+- "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
 - The work model running mostly on the processor: two language models and the voice didn't fit on a 6 GB card.
 - Simple questions staying slow after a long job: the work model now leaves 90 seconds after its last job.
 - "One moment" coming just before a quick answer, cancelled by another request's answer, or kept in the conversation.
@@ -97,6 +99,7 @@ What changed in MAVIS, and why, in plain words.
 - **Talking over MAVIS pauses it.** Real speech stops the reply; anything else resumes it from where it paused.
 - **"Sorry, I didn't catch that"** below a confidence threshold, instead of answering a guess.
 - **A hotkey or a tap on the orb** switches listening off and on. Push to talk is a setting (`listen_mode = "push"`).
+- **Hearing runs on the graphics card** beside the quick model (about 0.2 s), and moves to the processor while the work model needs the room (about 1.3 s). If the card can't take it, the processor hears. Set `device = "cpu"` under `[stt]` to keep it there.
 - **Settings:** the speech model, capture device and compute type are under `[stt]`.
 
 **How it got here:**
