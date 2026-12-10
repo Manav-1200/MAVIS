@@ -6,6 +6,7 @@ import os
 import signal
 import struct
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -142,13 +143,31 @@ class WorkerServer:
         # "small" at the same speed.
         stt_model = self.config.get("stt.model", "small.en")
         _prefer_local_models(stt_model)
+        # "auto": hearing on the graphics card while there's room (the quick
+        # model beside it), on the processor while the work model needs the
+        # room. On the processor alone it took 1.1–1.5 s of every answer.
+        stt_device = self.config.get("stt.device", "auto")
         self.stt_engine = STTEngine(
             model_size=stt_model,
-            device=self.config.get("stt.device", "cpu"),
-            compute_type=self.config.get("stt.compute_type", "int8"),
+            device="cpu" if stt_device == "auto" else stt_device,
+            compute_type="int8"
+            if stt_device == "auto"
+            else self.config.get("stt.compute_type", "int8"),
             confidence_threshold=0.45,
             threads=share,
         )
+        self.stt_gpu = (
+            STTEngine(
+                model_size=stt_model,
+                device="cuda",
+                compute_type="int8_float16",
+                confidence_threshold=0.45,
+            )
+            if stt_device == "auto"
+            else None
+        )
+        # Held while the card's copy hears, so it's never freed mid-word.
+        self.stt_gpu_lock = threading.Lock()
         self.tts_engine = TTSEngine(
             device=self.config.get("voice_out.device", "auto"), threads=share
         )
@@ -387,6 +406,65 @@ class WorkerServer:
                 }
             )
 
+    def _hear(self, audio: bytes, active_listen: bool, hints: str) -> tuple[str, float]:
+        """Transcribe on the graphics card when its copy is there, else on
+        the processor."""
+        with self.stt_gpu_lock:
+            if self.stt_gpu is not None and self.stt_gpu.is_loaded():
+                try:
+                    return self.stt_gpu.transcribe(
+                        audio, sample_rate=16000, bypass_confidence=active_listen, hints=hints
+                    )
+                # A missing CUDA library shows only at the first transcription:
+                # that utterance is heard on the processor, and so is the rest.
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        f"[stt] The graphics card couldn't hear ({exc}); the processor hears",
+                        flush=True,
+                    )
+                    self.stt_gpu.unload()
+                    self.stt_gpu = None
+        return self.stt_engine.transcribe(
+            audio, sample_rate=16000, bypass_confidence=active_listen, hints=hints
+        )
+
+    def _gpu_hearing(self) -> None:
+        """Hearing back on the graphics card, unless the work model has it.
+        If the card can't take it, hearing stays on the processor for good."""
+        # Without a quick model, the work model is always loaded: no room.
+        if (
+            self.stt_gpu is None
+            or self.builtin is None
+            or self.engine.is_loaded
+            or self.stt_gpu.is_loaded()
+        ):
+            return
+        started = time.perf_counter()
+        with self.stt_gpu_lock:
+            try:
+                self.stt_gpu._load()
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[stt] Can't hear on the graphics card ({exc}); the processor hears",
+                    flush=True,
+                )
+                self.stt_gpu = None
+                return
+        print(
+            f"[stt] Hearing on the graphics card ({time.perf_counter() - started:.1f}s to load)",
+            flush=True,
+        )
+
+    def _room_for_work(self) -> None:
+        """The work model takes the card alone: the quick model and the
+        card's copy of hearing make way (the processor hears meanwhile)."""
+        if self.builtin is not None:
+            self.builtin.unload()
+        if self.stt_gpu is not None and self.stt_gpu.is_loaded():
+            with self.stt_gpu_lock:
+                self.stt_gpu.unload()
+            print("[stt] Hearing on the processor while the work model is loaded", flush=True)
+
     def _everyday(self) -> LlamaEngine:
         """The model for everyday things: the built-in one, unless the work
         model is loaded. One language model on the graphics card at a time:
@@ -403,8 +481,7 @@ class WorkerServer:
         A task's next step is always the work model's: it thinks over what
         happened so far, then calls the next step or answers."""
         if task and actions and grammar:
-            if self.builtin is not None:
-                self.builtin.unload()
+            self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
                 result = self.engine.work(messages, grammar, "step", max_tokens, temperature)
@@ -449,7 +526,7 @@ class WorkerServer:
                 )
             # The built-in model read out words meant for it.
             print("[worker] Reply not fit to say — the work model words it", flush=True)
-            self.builtin.unload()
+            self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
                 return self.engine.chat(
@@ -462,7 +539,7 @@ class WorkerServer:
                 )
         print(f"[worker] Handed to the work model ({kind})", flush=True)
         # Its room on the graphics card goes to the work model.
-        self.builtin.unload()
+        self._room_for_work()
         self.work_last_used = time.time()
         with Usage("work model"):
             # Narrowed by the built-in model: not a yes or no can't confirm.
@@ -478,8 +555,7 @@ class WorkerServer:
             return result
         if actions and grammar and promise_only(said):
             print("[worker] Promised to act without acting — the work model acts", flush=True)
-            if self.builtin is not None:
-                self.builtin.unload()
+            self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
                 # Thought through, so it can still answer in words.
@@ -585,12 +661,7 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             text, confidence = await loop.run_in_executor(
                 self.stt_executor,
-                lambda: self.stt_engine.transcribe(
-                    audio_bytes,
-                    sample_rate=16000,
-                    bypass_confidence=active_listen,
-                    hints=str(payload.get("hints") or ""),
-                ),
+                lambda: self._hear(audio_bytes, active_listen, str(payload.get("hints") or "")),
             )
             # No words: the core logs what was said to MAVIS, and only that.
             print(f"[worker] STT result ({confidence:.2f}): {len(text.split())} words", flush=True)
@@ -666,6 +737,9 @@ class WorkerServer:
         if self.builtin:
             self.builtin.unload()
         self.stt_engine.unload()
+        if self.stt_gpu is not None:
+            with self.stt_gpu_lock:
+                self.stt_gpu.unload()
         self.tts_engine.unload()
         return _make_event(
             {
@@ -699,6 +773,7 @@ class WorkerServer:
             ):
                 print("[worker] Work model unused; unloading it.", flush=True)
                 self.engine.unload()
+                asyncio.get_event_loop().run_in_executor(self.stt_executor, self._gpu_hearing)
             everyday = self.builtin if self.builtin and not self.engine.is_loaded else self.engine
             # STT model stays permanently loaded (Phase 5 latency fix).
             llm_idle = now - self.last_activity > self.idle_timeout
@@ -745,6 +820,7 @@ class WorkerServer:
         loop = asyncio.get_event_loop()
         loop.run_in_executor(self.tts_executor, self.tts_engine.warm_up)
         loop.run_in_executor(self.stt_executor, self.stt_engine.warm_up)
+        loop.run_in_executor(self.stt_executor, self._gpu_hearing)
 
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
