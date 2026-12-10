@@ -436,6 +436,12 @@ const SUMMARISE_AT: usize = 8;
 
 /// Commands one request may run before MAVIS has to answer.
 const MAX_STEPS: usize = 3;
+/// Steps a task (a request that needs commands) may take before MAVIS
+/// stops and says what's done and what's left.
+const TASK_STEPS: usize = 12;
+/// How much of a task's history the work model is shown: the latest steps,
+/// so a long task still fits its context.
+const TASK_NOTE_BYTES: usize = 3000;
 /// How long the next part of a request waits for a just-launched app's
 /// window (the window list is read every two seconds).
 const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -639,6 +645,18 @@ fn looked_up_fact(payload: &serde_json::Value) -> String {
             payload["error"].as_str().unwrap_or("it didn't work")
         ),
     }
+}
+
+/// The end of `text`, at most `max` bytes, cut at a character boundary.
+fn latest(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("(earlier steps left out) …{}", &text[start..])
 }
 
 /// What was told for a request, in order, with things done one after
@@ -847,7 +865,22 @@ fn open_plan(target: &str, apps: &[AppEntry]) -> Step {
         let names: Vec<String> = of_kind.iter().map(|a| a.name.clone()).collect();
         return Err(which_one(&names));
     }
+    // Installed since MAVIS started (in a task, say): its program by name.
+    if let Some(program) = program_on_path(target) {
+        return open(program, vec![]);
+    }
     Err(format!("Nothing was opened: no installed app is called {}.", target))
+}
+
+/// A program of that name on PATH ("Steam" -> "steam"), for an app the
+/// list from startup doesn't know yet. One plain word only.
+fn program_on_path(name: &str) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).any(|dir| dir.join(&name).is_file()).then_some(name)
 }
 
 /// Close an app's windows, never MAVIS's own; "this window" is the focused one.
@@ -1164,6 +1197,9 @@ pub struct Planner {
     /// The parts of the request still to do, in order: the model picks a
     /// call for each part at once, and each runs once the one before worked.
     steps_left: std::sync::Mutex<std::collections::VecDeque<(String, String)>>,
+    /// A task: a request that needs commands. After each step, the work
+    /// model sees what happened and picks the next step, or answers.
+    task: std::sync::atomic::AtomicBool,
     /// The app the step just done launched, and the step waiting for its
     /// window ("…and make it full screen" needs the window to exist).
     launched: std::sync::Mutex<Option<String>>,
@@ -1253,6 +1289,7 @@ impl Planner {
             tried: std::sync::Mutex::new(Vec::new()),
             told: std::sync::Mutex::new(Vec::new()),
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            task: std::sync::atomic::AtomicBool::new(false),
             launched: std::sync::Mutex::new(None),
             after_window: std::sync::Mutex::new(None),
             last_said: std::sync::Mutex::new(String::new()),
@@ -1338,6 +1375,11 @@ impl Planner {
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                // A task goes on to its next step, whatever happened.
+                if self.in_task() && !self.has_steps_left() {
+                    self.task_next(&said, fact).await;
+                    return Ok(());
+                }
                 self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact.clone());
                 // A note means it didn't go as asked: the rest isn't done.
                 if !fact.starts_with(DONE) || !self.next_step(&said).await {
@@ -1365,11 +1407,16 @@ impl Planner {
             rest => without_name(rest),
         };
         let intent = intent.as_str();
-        *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
-        self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
-        self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
-        self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
-        self.drop_steps();
+        // An answer to MAVIS's question carries on the request it was asked
+        // for (a task waiting for a yes keeps what it's done so far).
+        if !self.question_open() {
+            *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = intent.to_string();
+            self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
+            self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.drop_steps();
+        }
         *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(event.id);
         // The orb thinks until this is answered.
         self.bus.publish(Event {
@@ -1467,7 +1514,8 @@ impl Planner {
         // The same action again for one request: what's done is told.
         let again = {
             let mut tried = self.tried.lock().unwrap_or_else(|p| p.into_inner());
-            let again = tried.iter().any(|t| t == line.trim());
+            // A task may run the same check again after changing something.
+            let again = !self.in_task() && tried.iter().any(|t| t == line.trim());
             tried.push(line.trim().to_string());
             again
         };
@@ -1482,8 +1530,13 @@ impl Planner {
         match self.action_plan(line, said).await {
             // A look-up goes on when its answer comes back.
             Ok(plan) if plan.is_null() && line.trim().starts_with("look_up_online ") => {}
-            // Stop, a yes or no, a look back: nothing follows them.
-            Ok(plan) if plan.is_null() => self.drop_steps(),
+            // A yes carries a task on: what it allowed runs, then the task.
+            Ok(plan) if plan.is_null() && line.trim() == "confirm" => {}
+            // Stop, a no, a look back: nothing follows them.
+            Ok(plan) if plan.is_null() => {
+                self.drop_steps();
+                self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             Ok(plan) => {
                 *self.launched.lock().unwrap_or_else(|p| p.into_inner()) = launched_app(&plan, &self.apps);
                 self.bus.publish(Event {
@@ -1494,6 +1547,8 @@ impl Planner {
                     payload: serde_json::json!({ "plan": with_tell(plan, line.trim()), "did": call.trim() }),
                 });
             }
+            // In a task, the model hears why and may try another way.
+            Err(fact) if self.in_task() => self.task_next(said, fact).await,
             // What was done before it is told with it; the rest isn't done.
             Err(fact) => {
                 let all = self.done_so_far(Some(&fact));
@@ -1554,7 +1609,10 @@ impl Planner {
         let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let fact = looked_up_fact(payload);
         let found = payload["text"].as_str().is_some_and(|t| !t.trim().is_empty());
-        if found && !self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+        if self.in_task() && !self.has_steps_left() {
+            return self.task_next(&said, fact).await;
+        }
+        if found && self.has_steps_left() {
             self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
             self.next_step(&said).await;
             return;
@@ -1562,6 +1620,60 @@ impl Planner {
         let fact = self.done_so_far(Some(&fact));
         let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         self.report_with(&said, &fact, found && step < MAX_STEPS).await;
+    }
+
+    fn in_task(&self) -> bool {
+        self.task.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn has_steps_left(&self) -> bool {
+        !self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
+    }
+
+    /// A task's step is done (or failed): the work model sees everything so
+    /// far and picks the next step, or answers when it's finished or stuck.
+    async fn task_next(&self, said: &str, fact: String) {
+        let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let all = {
+            let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner());
+            told.push(fact);
+            latest(&all_told(&told), TASK_NOTE_BYTES)
+        };
+        if step >= TASK_STEPS {
+            info!("Planner: task stopped after {} steps", step);
+            self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+            let fact = format!(
+                "{} You stopped there, after {} steps. Tell them what's done and what's still left.",
+                all, step
+            );
+            return self.report(said, &fact).await;
+        }
+        info!("Planner: task step {} done — the work model picks the next", step);
+        let note = format!(
+            "[Not from the user. They asked: \"{}\". What has happened so far: {} If any of it is still to do, call the next step now; try another way if a step failed. If it's all done, or it can't be done, tell them in your own words what you did and how it went.]",
+            said, all
+        );
+        let working_memory = self.build_working_memory("", uuid::Uuid::new_v4(), None).await;
+        let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "planner".to_string(),
+            event_type: EventType::WorkerRequest,
+            payload: serde_json::json!({
+                "request_type": "chat",
+                "text": said,
+                "intent_id": request,
+                "task": true,
+                "messages": [{"role": "user", "content": note}],
+                "max_tokens": 160,
+                "temperature": 0.3,
+                "working_memory": working_memory,
+                "actions": action_menu(self.question_open()),
+                "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+                "targets": self.targets().await,
+            }),
+        });
     }
 
     /// Forget the parts of the request not yet done.
@@ -1863,18 +1975,23 @@ impl Planner {
                 } else {
                     fact
                 };
+                // A root command that failed may have been a password box
+                // they closed: it isn't tried again another way.
+                let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
+                if self.in_task() && !self.has_steps_left() && (ok || !as_root) {
+                    self.task_next(&said, fact).await;
+                    return;
+                }
+                self.task.store(false, std::sync::atomic::Ordering::SeqCst);
                 // One part of several: the next part runs, and this is told
                 // with the rest at the end.
-                if ok && !self.steps_left.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+                if ok && self.has_steps_left() {
                     self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
                     self.next_step(&said).await;
                     return;
                 }
                 let fact = self.done_so_far(Some(&fact));
                 let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                // A root command that failed may have been a password box
-                // they closed: it isn't tried again another way.
-                let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
                 self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root)).await;
                 return;
             }
@@ -1884,6 +2001,9 @@ impl Planner {
                 format!("That didn't work, so it didn't happen: {}", crate::util::truncate_bytes(&reason, 160))
             }
         };
+        if self.in_task() {
+            return self.task_next(&said, fact).await;
+        }
         let fact = self.done_so_far(Some(&fact));
         self.report(&said, &fact).await;
     }
@@ -2467,6 +2587,10 @@ impl Planner {
                 info!("Planner: model chose \"{}\" for \"{}\"", action.replace('\n', " → "), text);
                 // One call for each part of the request: the first runs now,
                 // the rest in turn as each one before it works.
+                // Commands make it a task, worked through step by step.
+                if action.lines().any(|l| l.trim_start().starts_with("run_command ")) {
+                    self.task.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 let mut parts = split_calls(action, call).into_iter();
                 let (first, first_call) = parts.next().unwrap_or_default();
                 {
@@ -3557,6 +3681,114 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn command_ran(command: &str, ok: bool, printed: &str) -> Event {
+        Event {
+            source: "executor".into(),
+            event_type: EventType::ActionComplete,
+            payload: serde_json::json!({
+                "action_type": "shell", "description": command, "success": ok,
+                "output": printed, "error": printed,
+            }),
+            ..model_did("", "")
+        }
+    }
+
+    /// A request that needs commands is a task: after each step, failed or
+    /// not, the work model sees everything so far and picks the next step;
+    /// the same check may run again; a closed password box ends it.
+    #[tokio::test]
+    async fn a_task_goes_on_step_by_step() {
+        let (planner, mut rx, dir) = planner_with_pending_change("task");
+        let said = "install alphawm and open it";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        let next = |rx: &mut tokio::sync::broadcast::Receiver<Event>| {
+            drain(rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).expect("a request to the model")
+        };
+
+        planner.handle_event(model_did("run_command pacman -Si alphawm", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1);
+        planner.handle_event(command_ran("pacman -Si alphawm", true, "Name : alphawm")).await.unwrap();
+        let asked = next(&mut rx);
+        assert_eq!(asked.payload["task"], true, "the work model picks the next step");
+        let note = asked.payload["messages"][0]["content"].as_str().unwrap();
+        assert!(note.contains(said) && note.contains("Name : alphawm") && note.contains("next step"), "{}", note);
+        assert!(!asked.payload["actions"].as_array().unwrap().is_empty());
+
+        // The same check again is allowed in a task.
+        planner.handle_event(model_did("run_command pacman -Si alphawm", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1, "run again");
+        // A step that failed goes back too, to try another way.
+        planner.handle_event(command_ran("pacman -Si alphawm", false, "exit 1: error: target not found")).await.unwrap();
+        let note = next(&mut rx).payload["messages"][0]["content"].as_str().unwrap().to_string();
+        assert!(note.contains("target not found") && note.contains("Name : alphawm"), "all of it so far: {}", note);
+
+        // A root command that failed (a closed password box) ends the task.
+        planner.handle_event(model_did("run_command pkexec pacman -S alphawm", said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(command_ran("pkexec pacman -S alphawm", false, "exit 126: dismissed")).await.unwrap();
+        let asked = next(&mut rx);
+        assert!(asked.payload.get("task").is_none(), "told, not carried on");
+        assert_eq!(asked.payload["actions"], serde_json::json!([]));
+        assert!(!planner.in_task());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A task stops after its last allowed step and says what's left.
+    #[tokio::test]
+    async fn a_task_stops_at_its_limit() {
+        let (planner, mut rx, dir) = planner_with_pending_change("task_limit");
+        planner.handle_event(utterance("tidy my downloads")).await.unwrap();
+        planner.handle_event(model_did("run_command ls ~/Downloads", "tidy my downloads")).await.unwrap();
+        drain(&mut rx);
+        planner.steps.store(TASK_STEPS - 1, std::sync::atomic::Ordering::SeqCst);
+        planner.handle_event(command_ran("ls ~/Downloads", true, "a.pdf")).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
+        assert!(told(&asked)[0].contains("still left"), "{:?}", told(&asked));
+        assert!(asked.payload.get("task").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The answer to MAVIS's question carries the task on, with what it
+    /// has done so far.
+    #[tokio::test]
+    async fn a_yes_carries_the_task_on() {
+        let (planner, mut rx, dir) = planner_with_pending_change("task_yes");
+        let audit = crate::safety::audit::AuditLog::new(&dir.join("audit.db")).unwrap();
+        let mut gate = crate::safety::PermissionGate::new(
+            Arc::new(EventBus::new()),
+            Arc::new(Mutex::new(audit)),
+            planner.awaiting.clone(),
+        );
+        let said = "remove the old logs";
+        planner.handle_event(utterance(said)).await.unwrap();
+        planner.handle_event(model_did("run_command ls ~/logs", said)).await.unwrap();
+        planner.handle_event(command_ran("ls ~/logs", true, "old.log")).await.unwrap();
+        drain(&mut rx);
+        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "rm ~/logs/old.log" }])).await;
+        planner.handle_event(utterance("yes")).await.unwrap();
+        assert!(planner.in_task(), "still the same task");
+        assert_eq!(*planner.last_said.lock().unwrap(), said);
+        assert!(planner.told.lock().unwrap().iter().any(|t| t.contains("old.log")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A long task's history keeps its latest steps.
+    #[test]
+    fn a_long_task_keeps_its_latest_steps() {
+        assert_eq!(latest("short", 10), "short");
+        let kept = latest(&format!("{}é end", "x".repeat(50)), 8);
+        assert!(kept.ends_with("é end") && kept.starts_with("(earlier steps left out)"), "{}", kept);
+    }
+
+    /// An app installed since MAVIS started opens by its program's name.
+    #[test]
+    fn a_program_on_path_can_be_opened() {
+        assert_eq!(program_on_path("sh"), Some("sh".to_string()));
+        assert_eq!(program_on_path("no-such-program-here"), None);
+        assert_eq!(program_on_path("rm -rf"), None, "one plain word only");
+    }
+
     /// Each part keeps the call written for it.
     #[test]
     fn each_part_keeps_its_own_call() {
@@ -3784,8 +4016,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A command's output goes back to the model to answer from; it may
-    /// run another, a few times, then it has to answer.
+    /// A command's output goes back to the work model, which answers from
+    /// it or runs another; every output so far goes with it.
     #[tokio::test]
     async fn a_commands_output_is_answered_from_and_steps_are_limited() {
         let (planner, mut rx, dir) = planner_with_pending_change("command");
@@ -3799,12 +4031,13 @@ mod tests {
             event_type: EventType::ActionComplete,
             payload: serde_json::json!({"action_type": "shell", "description": "df -h /home", "success": true, "output": format!("aaa {}", n)}),
         };
-        for step in 1..=MAX_STEPS {
+        for step in 1..=3 {
             planner.handle_event(done(step)).await.unwrap();
             let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-            assert!(told(&asked)[0].contains(&format!("printed:\naaa {}", step)));
-            let can_act = asked.payload["actions"].as_array().is_some_and(|a| !a.is_empty());
-            assert_eq!(can_act, step < MAX_STEPS, "step {}", step);
+            let note = asked.payload["messages"][0]["content"].as_str().unwrap();
+            assert!((1..=step).all(|n| note.contains(&format!("printed:\naaa {}", n))), "{}", note);
+            assert_eq!(asked.payload["task"], true);
+            assert!(asked.payload["actions"].as_array().is_some_and(|a| !a.is_empty()), "step {}", step);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3827,8 +4060,8 @@ mod tests {
             .await
             .unwrap();
         let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        let fact = &told(&asked)[0];
-        assert!(fact.contains("nothing matched") && !fact.contains("failed"), "{}", fact);
+        let fact = asked.payload["messages"][0]["content"].as_str().unwrap();
+        assert!(fact.contains("nothing matched") && !fact.contains("-Qu` failed"), "{}", fact);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
