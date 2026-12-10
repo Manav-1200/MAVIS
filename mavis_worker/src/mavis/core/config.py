@@ -77,14 +77,23 @@ class AppConfig:
         return {
             "application": {"debug": False},
             "logging": {"level": "INFO"},
+            # The same models and settings as config/config.toml, for when
+            # that file is missing.
+            "builtin": {
+                "path": "~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf",
+                "n_ctx": 8192,
+                "n_gpu_layers": -1,
+            },
             "model": {
-                "path": "~/.local/share/mavis/models/Llama-3.1-8B-Instruct-Q4_K_M.gguf",
-                "n_ctx": 4096,
-                "n_gpu_layers": 20,
+                "path": "~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf",
+                "n_ctx": 8192,
+                "n_gpu_layers": -1,
+                "think": True,
                 "verbose": False,
             },
             "worker": {
-                "idle_timeout": 300,
+                "idle_timeout": 1800,
+                "work_idle_timeout": 90,
             },
         }
 
