@@ -81,6 +81,8 @@ def tidy(reply: str) -> str:
     text = MARKDOWN.sub("", EMOJI.sub("", reply)).strip()
     text = HMM.sub("", text).strip()
     text = DEGREES.sub(r"\1 degrees", text)
+    # Arrows aren't words: the voice stumbled on "46.2-3 → 46.2-4".
+    text = re.sub(r"\s*(?:→|->|=>)\s*", " to ", text)
     text = text[:1].upper() + text[1:]
     sentences = re.split(r"(?<=[.!?])\s+", text)
     # Only a promise to do something goes: "I'll pretend I didn't hear
@@ -470,6 +472,8 @@ AGREED_EXAMPLES = [
         "other",
     ),
     ("whether you should log out, since it closes everything", "Leave it.", "no"),
+    # Dropping the question is a no: "never mind that" was taken for other.
+    ("whether you should run alpha --update", "Never mind that.", "no"),
 ]
 
 
@@ -540,6 +544,8 @@ WANTS_EXAMPLES = [
     # A complaint that something wasn't done asks for it again.
     ("No, it's still not full screen.", "do"),
     ("I asked you to open the terminal, you didn't.", "do"),
+    # Its name alone is someone getting its attention, not a request.
+    ("Mavis.", "chat"),
 ]
 
 
@@ -606,10 +612,21 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
     # Without a done example, it was worded from the user's side ("for me").
     # The examples carry its voice: plain ones made every report plain.
     example = [
+        # Each worded differently: one shared shape ("X is open, all yours")
+        # was copied onto a report that said it wasn't open.
         task("You have just done this for them: open an installed app (Files)."),
-        {"role": "assistant", "content": "Files is open, all yours."},
+        {"role": "assistant", "content": "There you go, Files is up."},
         task("Nothing was done: the user's speaker is already at 40 percent."),
         {"role": "assistant", "content": "It's already at 40 percent, you're ahead of me."},
+        # Part done, part not: both said, the part that didn't happen too.
+        task(
+            "You have just done this for them: switch to a workspace (3). "
+            "Nothing changed: Files isn't open."
+        ),
+        {
+            "role": "assistant",
+            "content": "I switched to workspace 3, but Files isn't open, so I couldn't do the rest.",
+        },
         task(
             "Ask the user whether you should close Firefox, since it may lose anything unsaved. "
             "It hasn't run, so don't say it has."
