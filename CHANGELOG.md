@@ -244,7 +244,7 @@ The yes/no word lists were replaced by the model.
 **How it got here:** a film's release date and ticket prices were made up. Saying "I can't look that up" stopped the guessing but wasn't the answer you wanted, so MAVIS now looks it up.
 
 **Fixed:**
-- What a look-up found went to the small model, which opened a video search instead of answering. It now goes to the work model, which answers from it or searches again.
+- What a look-up found went to the small model with actions on offer, and it opened a video search instead of answering. Handing it to the work model then made answers take 10–18 seconds (loading the model, then thinking). Now the quick model tells the answer in words, with no actions to pick, in about a second.
 
 ### The orb
 
@@ -298,7 +298,7 @@ The yes/no word lists were replaced by the model.
 
 ### Known issues
 - **Not yet run on hardware:**
-  - the fixes from the twentieth run (stop, full screen opening the app, lists, one confirmation, look-ups);
+  - the fixes from the twentieth run (stop, full screen opening the app, lists, one confirmation, faster look-up answers);
   - tasks worked through step by step;
   - several parts per request;
   - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built);
