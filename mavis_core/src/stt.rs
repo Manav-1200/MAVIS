@@ -194,14 +194,15 @@ const PLAYBACK_PREROLL_MS: usize = 250;
 /// hallucinate words from.
 const STREAM_SETTLE_TIME: Duration = Duration::from_millis(1500);
 
-/// Shortest utterance worth transcribing. This exists because Whisper
-/// invents fluent text from clicks and door slams — but the worker now
-/// checks for actual speech before transcribing anything, so the bar no
-/// longer has to be high. 1.5 s threw away short real words like "stop".
-const MIN_UTTERANCE_SAMPLES: usize = 12800; // 0.8s at 16kHz
-/// Over MAVIS's voice the pre-roll is shorter, so a lone "stop" comes out
-/// shorter too; it still has to reach the transcriber.
-const MIN_UTTERANCE_DURING_PLAYBACK: usize = 8000; // 0.5 s
+/// Shortest utterance worth transcribing. The worker checks for real
+/// speech before transcribing, so this only drops clicks: a lone "stop"
+/// or "no" is 0.3–0.7 s, and 0.8 s threw it away before it was heard.
+const MIN_UTTERANCE_SAMPLES: usize = 4800; // 0.3 s at 16 kHz
+
+/// Long enough to send to the transcriber.
+fn long_enough(samples: usize) -> bool {
+    samples >= MIN_UTTERANCE_SAMPLES
+}
 
 // ---------------------------------------------------------------------------
 // VAD — smoothed energy with a noise floor that follows the room
@@ -1130,12 +1131,11 @@ impl Capture {
         };
 
         if let Some(utterance) = result {
-            let shortest = if playing { MIN_UTTERANCE_DURING_PLAYBACK } else { MIN_UTTERANCE_SAMPLES };
-            if utterance.len() < shortest {
+            if !long_enough(utterance.len()) {
                 info!(
                     "STT: dropping short utterance ({} samples < {})",
                     utterance.len(),
-                    shortest
+                    MIN_UTTERANCE_SAMPLES
                 );
                 abandon(self);
                 return;
@@ -1203,6 +1203,15 @@ fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod vad_tests {
     use super::*;
+
+    /// A lone "stop" (about half a second) reaches the transcriber, with
+    /// MAVIS talking or not; a click doesn't.
+    #[test]
+    fn a_lone_stop_is_long_enough() {
+        assert!(long_enough(8_000), "0.5 s");
+        assert!(long_enough(12_000), "0.75 s was dropped before");
+        assert!(!long_enough(1_600), "0.1 s click");
+    }
 
     const FRAME: usize = 480; // 30 ms at 16 kHz
 
