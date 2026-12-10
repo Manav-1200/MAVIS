@@ -94,6 +94,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   3. Something to do, or a question, goes to an immediate pick of calls.
   4. Named actions run as picked; a look-up for a question is used at once; commands are thought through by the work model.
   - Deciding before every request, and thinking before every action, were both tried. They were slower, and no more accurate once the device state was in the facts.
+- **Spoken replies have no grammar.** llama-cpp-python checks a grammar against every one of Qwen's ~150,000 tokens at each step, which taxed every reply. Replies stop at `<tool_call>` or `<think>` instead. If a reply comes out empty because it went straight for a call, it's asked again with the grammar. Calls keep their grammar, because it's what holds them to the catalogue.
 - **Thinking is short and never spoken:** 192 tokens before a call, 384 for a plan. The thought is never kept in the conversation.
 - **Resources:** everyday work uses at most half the processor cores. Models stay loaded while used. Each request logs its processor use.
 
@@ -112,6 +113,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Speech not meant for MAVIS isn't answered, kept or logged.
   - A model check of "was that said to me?" was tried and dropped: it needed the 4B loaded all day.
 - **A hotkey switches listening off and on**; the user binds it in their compositor.
+- **Hearing goes where there's room.** On the graphics card beside the quick model, it takes about 0.2 s. On the processor, it took 1.1–1.5 s of every answer. While the work model is loaded, the card has no room (all three no longer fit), so the processor hears; the card's copy comes back when the work model leaves. If the card can't take it at all, the processor hears.
 - **The voice is Kokoro,** spoken sentence by sentence so the first sentence starts sooner.
 - **"I didn't catch that"** below a confidence threshold, instead of answering a guess.
 
