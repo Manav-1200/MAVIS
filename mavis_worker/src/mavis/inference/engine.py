@@ -35,6 +35,8 @@ except ImportError as e:
 # How much of a reply is kept. Two sentences clipped replies; speech starts
 # with the first sentence, so a third costs no waiting.
 MAX_SENTENCES = 3
+# What ends a plain reply, in place of a grammar.
+REPLY_STOPS = ["<tool_call>", "<think>", "</think>"]
 MAX_CHARS = 320
 # A list asked for is said whole, as one sentence ("a, b and c"); each item
 # on its own counted as a sentence, so nine updates were cut to one.
@@ -541,9 +543,14 @@ class LlamaEngine:
         return text, finish_reason, tokens, first_token_at
 
     def _grammar(self, text: str):
-        """Compiled once per grammar text; the action lists rarely change."""
+        """Compiled once per grammar text; the action lists rarely change.
+        A plain reply gets none: a grammar checks every one of Qwen's
+        150,000 tokens at each step, which slowed every spoken reply. The
+        reply's stops (in _complete) keep calls and thinking out instead."""
         from llama_cpp import LlamaGrammar
 
+        if text == REPLY_GRAMMAR:
+            return None
         compiled = getattr(self, "_grammars", None)
         if compiled is None:
             compiled = self._grammars = {}
@@ -556,17 +563,26 @@ class LlamaEngine:
     def _complete(
         self, prompt: str, max_tokens: int, temperature: float, extra: dict, early: bool
     ) -> tuple[str, str, int, float | None]:
+        # Words only: a call or a thought starting ends the reply there.
+        words_only = extra.get("grammar") is None
         chunks = self._llm(
             prompt=prompt,
             max_tokens=max_tokens,
             temperature=temperature,
             repeat_penalty=REPEAT_PENALTY,
-            stop=self._get_stop_tokens(),
+            stop=[*self._get_stop_tokens(), *(REPLY_STOPS if words_only else [])],
             stream=True,
             **self._sampling("answer"),
             **extra,
         )
-        return self._stream(chunks, lambda c: c.get("text", ""), early=early)
+        done = self._stream(chunks, lambda c: c.get("text", ""), early=early)
+        if words_only and not done[0].strip() and done[2] <= 3:
+            # It went straight for a call: words are held to, the slow way.
+            from llama_cpp import LlamaGrammar
+
+            grammar = LlamaGrammar.from_string(REPLY_GRAMMAR, verbose=False)
+            return self._complete(prompt, max_tokens, temperature, {"grammar": grammar}, early)
+        return done
 
     def _sampling(self, mode: str) -> dict[str, Any]:
         return QWEN3_SAMPLING[mode] if self._model_name_hint == "qwen3" else {}
