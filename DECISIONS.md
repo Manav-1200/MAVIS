@@ -70,6 +70,10 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Anything else is found with `run_command`. The model writes the command, reads the output and answers, trying another command if needed (three steps at most).
 - **A request with several parts gets one call per part, picked at once,** up to three. They run in order, each after the one before worked. After an app is launched, the next part waits for its window. Only what really ran is told.
   - Replaced a check after each step ("is any of it left?"), which the small model often answered wrongly.
+- **A request that needs commands is a task, worked through step by step** (up to 12 steps). After each step, done or failed, the work model sees everything so far and picks the next step or answers. The small model isn't used for this: it judged "is anything left?" badly.
+  - A yes to a step's question carries the task on.
+  - A failed root command (often a closed password box) ends it.
+  - Apps are opened with `open`, never through a command. Each app gets its own process group, so it outlives MAVIS.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
 
