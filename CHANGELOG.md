@@ -24,6 +24,8 @@ What changed in MAVIS, and why, in plain words.
   - A question can "answer" instead of acting, so it never changes anything.
 - **MAVIS says everything in its own words,** including failures, refusals, questions and system news. Actions report facts; the model tells them.
 - **No claims without actions:** a reply saying it did or tried something, when nothing ran, is worded again.
+- **Bigger jobs are worked through step by step.** A request that needs commands is a task, like "install Steam and open it" or "move yesterday's PDF to Documents". After each step, the work model sees everything so far and picks the next step, tries another way if one failed, or answers when it's done or stuck. That's up to 12 steps. Every step goes through the safety gate, a yes to its question carries the task on, and a closed password box ends it.
+- **Apps MAVIS opens stay open** when MAVIS or its terminal is closed.
 
 **How it got here:**
 1. **Phrase matching (Phases 6–6.5).** Known requests were matched by patterns. It only worked for the sentences written into it: "it's way too loud" or "kill the browser" weren't understood.
@@ -32,6 +34,7 @@ What changed in MAVIS, and why, in plain words.
 4. **Qwen's own tool calls**, the format it was trained on. Replies were full sentences again, and outcomes are told after the action runs.
 5. **Commands the model writes** (`run_command`) replaced hand-written look-ups for volume, battery, what's playing and the clipboard. Nobody can write a look-up for everything people will ask.
 6. **Several parts per request.** The first version asked the model after each step whether anything was left, and the small model often said no too early. Now every part is picked at once.
+7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
 - Questions acted on: "What's the active window?" offered to close it, "How many workspaces?" switched workspace, "What's my volume?" set it, and "Is your speech model loaded?" listed updates.
@@ -46,6 +49,8 @@ What changed in MAVIS, and why, in plain words.
 - "Open Firefox and play X" doing only the first part, and the same action done twice for one request.
 - Bare answers like "79%", lists cut to their first line, and stock closers ("let me know if…").
 - Setting something to what it already is: it now says so instead of running.
+- Apps MAVIS opened closing when MAVIS was stopped with Ctrl+C. They ran in MAVIS's process group, which Ctrl+C reaches; each app now gets its own.
+- An app installed during a task couldn't be opened, because it wasn't in the list read at startup. Its program is now found by name.
 
 ### Models and speed
 
@@ -272,12 +277,14 @@ What changed in MAVIS, and why, in plain words.
 
 ### Known issues
 - **Not yet run on hardware:**
+  - tasks worked through step by step;
   - several parts per request;
   - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built);
   - the personality changes.
 - **Windows and macOS** app discovery and Sentinel sources are untested. The Fedora (RPM) parser is unverified.
 - **On the user's machine, every build recompiles all dependencies;** the cause hasn't been found yet.
 - **The personality isn't configurable yet.**
+- **Long tasks don't give progress updates yet;** MAVIS speaks when the task is done (or says "one moment" after 5 seconds).
 - **The version numbers of the two halves don't match,** and nothing has been tagged since August.
 
 ---
