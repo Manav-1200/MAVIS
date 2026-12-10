@@ -23,10 +23,8 @@ struct Pending {
     plan: serde_json::Value,
     detail: String,
     score: u8,
-    /// Can't be undone: asked twice, the second time saying so.
+    /// Root or not undoable: a tap on the orb isn't enough, it has to be said.
     requires_explicit: bool,
-    /// The second question has been asked.
-    asked_twice: bool,
     asked_at: Instant,
     /// What was asked, e.g. "close Webby".
     what: String,
@@ -223,22 +221,30 @@ impl PermissionGate {
                     "PermissionGate: holding action (risk {}, {})",
                     assessment.score, assessment.reason
                 );
-                // What would run, not only why it needs asking.
-                let question = format!("whether you should {}, since it {}", assessment.what, assessment.reason);
+                // What would run, not only why it needs asking. "Runs a
+                // shell command" says nothing: it was said as "it might do
+                // something", so then only what runs is named.
+                let question = if assessment.reason == "runs a shell command" {
+                    format!("whether you should {}", assessment.what)
+                } else {
+                    format!("whether you should {}, since it {}", assessment.what, assessment.reason)
+                };
                 let asked_at = Instant::now();
                 self.pending = Some(Pending {
                     plan,
                     detail,
                     score: assessment.score,
                     requires_explicit,
-                    asked_twice: false,
                     asked_at,
                     what: assessment.what.clone(),
                     spoken: false,
                 });
                 self.set_awaiting(Some(asked_at), Some(&question));
                 self.show("asking");
-                self.tell(format!("Ask the user {}. It hasn't run, so don't say it has.", question));
+                self.tell(format!(
+                    "Ask the user {}. Say in plain words what it will do. It hasn't run, so don't say it has.",
+                    question
+                ));
             }
             Verdict::Deny(why) => {
                 warn!("PermissionGate: denied — {}", why);
@@ -266,14 +272,13 @@ impl PermissionGate {
     }
 
     /// The user answered the open question; the model judged yes or no.
-    /// High-risk actions need two yeses, the second after being told it
-    /// can't be undone.
+    /// One yes is enough, even for root: the owner is asked once.
     async fn answered(&mut self, approved: bool) {
         if !self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open() {
             self.expire().await;
             return;
         }
-        let Some(mut pending) = self.pending.take() else { return };
+        let Some(pending) = self.pending.take() else { return };
         if !approved {
             info!("PermissionGate: not confirmed, discarding held action");
             self.set_awaiting(None, None);
@@ -282,16 +287,6 @@ impl PermissionGate {
             // What was cancelled is named: "it was cancelled" came out as
             // "I'll keep it open", from an example about closing Firefox.
             self.tell(format!("They said no, so you didn't {}. Nothing ran.", pending.what));
-            return;
-        }
-        if pending.requires_explicit && !pending.asked_twice {
-            let question = format!("whether they're sure you should {}, since it can't be undone", pending.what);
-            pending.asked_twice = true;
-            pending.asked_at = Instant::now();
-            pending.spoken = false;
-            self.set_awaiting(Some(pending.asked_at), Some(&question));
-            self.pending = Some(pending);
-            self.tell(format!("Ask the user once more {}. It hasn't run, so don't say it has.", question));
             return;
         }
         info!("PermissionGate: confirmed by user, executing");
@@ -599,18 +594,25 @@ mod tests {
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "declined"]);
     }
 
+    /// Even root is asked once: one yes runs it. The question says what
+    /// would run, and asks for it in plain words.
     #[tokio::test]
-    async fn high_risk_actions_are_asked_twice() {
+    async fn high_risk_actions_are_asked_once() {
         let mut r = rig("admin");
-        r.gate.review(plan_ready("sudo pacman -Syu")).await;
+        r.gate.review(plan_ready("pkexec pacman -Syu")).await;
         let (spoken, _, _) = published(&mut r.rx);
-        assert!(spoken[0].contains("run sudo pacman -Syu"), "{}", spoken[0]);
+        assert!(spoken[0].contains("run pkexec pacman -Syu") && spoken[0].contains("plain words"), "{}", spoken[0]);
         r.gate.answered(true).await;
-        let (spoken, approved, _) = published(&mut r.rx);
-        assert!(approved.is_empty(), "one yes is not enough");
-        assert!(spoken[0].contains("once more") && spoken[0].contains("can't be undone"), "{}", spoken[0]);
-        r.gate.answered(true).await;
-        assert_eq!(published(&mut r.rx).1, ["sudo pacman -Syu"]);
+        assert_eq!(published(&mut r.rx).1, ["pkexec pacman -Syu"], "one yes");
+    }
+
+    /// "Runs a shell command" isn't given as the reason: it says nothing.
+    #[tokio::test]
+    async fn a_vague_reason_isnt_given() {
+        let mut r = rig("vague");
+        r.gate.review(plan_ready("alpha --tidy")).await;
+        let (spoken, _, _) = published(&mut r.rx);
+        assert!(spoken[0].contains("run alpha --tidy") && !spoken[0].contains("shell command"), "{}", spoken[0]);
     }
 
     /// A second held plan must not replace the first without a trace.
