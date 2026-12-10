@@ -956,7 +956,8 @@ Next, in order:
   - [x] Looking things up online ([DECISIONS §10](DECISIONS.md#10-the-internet)): search, read the top pages, answer; location from the connection, the time zone before that.
   - [x] The personality heard ([DECISIONS §12](DECISIONS.md#12-personality)): jokes no longer cut, reports in its voice, the voice last in the prompt.
   - [x] Tasks step by step ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): a request with commands is worked through by the work model, a step at a time, up to 12; opened apps outlive MAVIS.
-  - [x] Twentieth run fixes: "stop", full screen opening the app first, "try again", lists said whole, web search, one confirmation, look-ups through the work model.
+  - [x] Twentieth run fixes: "stop", full screen opening the app first, "try again", lists said whole, web search, one confirmation.
+  - [x] Faster answers: look-up results told by the quick model in words (about 1 s, against 10–18 s through the work model); a task's step thinks for at most 192 tokens.
   - [ ] Progress updates during long tasks.
   - [ ] Nineteenth hardware run.
 - [ ] **2. The open action.** Built ahead of the seventh run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones need a spoken yes. Then multi-step tasks: plan, act, read the result, carry on.
