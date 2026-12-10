@@ -37,6 +37,11 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
+- "Make Firefox full screen" when Firefox wasn't open: it's opened first, then made full screen once its window is there. The model often left out the "open".
+- "Try again" refused as naming nothing: an app named in your last few requests now counts as named.
+- "Firefox is open, all yours" said when Firefox wasn't open. The report examples all had one shape, which the small model copied; they're now worded differently, and one shows a half-done request told as half done.
+- Saying something else while MAVIS was asking carried on the task that question was for, instead of starting fresh.
+- "Mavis." on its own answered as a request; it's now taken as someone getting its attention.
 - Questions acted on: "What's the active window?" offered to close it, "How many workspaces?" switched workspace, "What's my volume?" set it, and "Is your speech model loaded?" listed updates.
 - Thanks and apologies triggering actions, such as locking the screen on "thank you".
 - Promising instead of doing ("I'll start the update", "let me check"): asked to do something, it acts.
@@ -101,6 +106,7 @@ What changed in MAVIS, and why, in plain words.
 4. **A model check of "was that said to me?"** was replaced by timing and the name, since no small model judged it reliably.
 
 **Fixed:**
+- "Stop" never working: a lone "stop" (about half a second) was dropped as too short (under 0.8 seconds) before it was transcribed. The minimum is now 0.3 seconds; the worker's speech check still drops clicks. Stopping also ends a running task, so a step already on its way isn't run.
 - 60-second replies: listening never ended in a noisy room, Whisper invented sentences, and the model generated far more than it kept.
 - Hearing nothing at all:
   - the microphone was routed to a dead device;
@@ -124,6 +130,8 @@ What changed in MAVIS, and why, in plain words.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
 **Fixed:**
+- Lists cut to their first item: each numbered line counted as a sentence, so nine updates became one. A list is now said whole, as one sentence ("a, b and c").
+- Arrows read out ("46.2-3 → 46.2-4"): they're now said as "to".
 - The flat Piper voice playing while Kokoro sat loaded.
 - Replies clipped to two sentences and 180 characters.
 - Saying it had no voice, and narrating itself in the third person.
@@ -152,16 +160,25 @@ What changed in MAVIS, and why, in plain words.
 **Now:**
 - **Every plan is scored by fixed rules and recorded** before anything runs:
   - Commands that only read, and easily undone settings (volume, brightness, Bluetooth, Wi-Fi, media, workspaces), run without asking.
-  - Anything else asks "Shall I…?". Irreversible actions are asked twice, the second time saying they can't be undone.
+  - Anything else asks once, saying in plain words what would run; one yes runs it. Root and irreversible actions need a spoken yes, not a tap.
+  - Installing, removing or updating software and changing system services get the password prompt (`pkexec`) up front.
   - `sudo` goes through `pkexec`.
 - **Private places ask first,** even to read: keys, passwords, keyrings, history, browser profiles and secret-looking variables. The clipboard is never read.
 - **The model judges yes and no;** the gate keeps no word lists. A plain yes goes straight ahead, and a tap on the orb answers ordinary questions.
 - **The answer window starts once the question has been said.** A late answer is told the question timed out.
 - **The audit log is append-only.** "Undo" restores the files a command named, within five minutes.
 
-**How it got here:** high-risk actions used to need the words "yes, administrator". They're now asked twice instead, and the yes/no word lists were replaced by the model.
+**How it got here:**
+1. High-risk actions first needed the words "yes, administrator".
+2. Then they were asked about twice.
+3. Now they're asked once: the owner shouldn't have to say yes twice. In the run that settled it, "update my system" was asked about three times, because the update ran without root, failed, and was asked about again with `sudo`, then a second time for that.
+
+The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- "Update my system" asked about three times: it ran without root, failed, and was asked about again with `sudo`, then a second time for that. Root-only commands now get the password prompt up front, and one yes is enough.
+- Questions that said nothing ("Should I run pacman -Syu? It might do something."): MAVIS now says in plain words what would run.
+- "Never mind that" to a question taken as something else; it's a no.
 - A plan wrapped differently being asked about instead of refused (`rm -rf /` needed only a "yes").
 - Commands launched as an "app" skipping risk scoring.
 - "Okay, so what about…" counting as consent, and something other than a yes confirming.
@@ -202,6 +219,7 @@ What changed in MAVIS, and why, in plain words.
 - **Small fixes for small models:** "open Brave" opens the app even if the model picks the website, and "close what you just opened" works.
 
 **Fixed:**
+- "Search for X" with no site opening YouTube: it now opens a web search. The web search action itself never opened anything, because its step reached the executor unresolved.
 - Launches and closes going to the wrong app:
   - "Open Thunar" opened Bulk Rename.
   - "Open tuner" didn't find Thunar.
@@ -224,6 +242,9 @@ What changed in MAVIS, and why, in plain words.
 - **Opening a search for you to read** is a separate request, and uses the browser.
 
 **How it got here:** a film's release date and ticket prices were made up. Saying "I can't look that up" stopped the guessing but wasn't the answer you wanted, so MAVIS now looks it up.
+
+**Fixed:**
+- What a look-up found went to the small model, which opened a video search instead of answering. It now goes to the work model, which answers from it or searches again.
 
 ### The orb
 
@@ -277,6 +298,7 @@ What changed in MAVIS, and why, in plain words.
 
 ### Known issues
 - **Not yet run on hardware:**
+  - the fixes from the twentieth run (stop, full screen opening the app, lists, one confirmation, look-ups);
   - tasks worked through step by step;
   - several parts per request;
   - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built);
