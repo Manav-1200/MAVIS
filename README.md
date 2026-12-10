@@ -93,7 +93,7 @@ Full roadmap in [`PHASES.md`](PHASES.md). **Why** each thing is built the way it
 | UI | minifb |
 | System | DBus, inotify, global hotkeys |
 | AI | Python, llama-cpp-python, Qwen3-1.7B built in, Qwen3-4B for heavier work (Q4_K_M) |
-| STT | faster-whisper `small.en` (CPU int8) |
+| STT | faster-whisper `small.en`: on the graphics card beside the quick model, on the processor while the work model is loaded |
 | TTS | piper, kokoro |
 | Audio | cpal |
 | Memory search | SQLite FTS5 |
