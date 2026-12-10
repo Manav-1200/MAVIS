@@ -73,7 +73,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **A request that needs commands is a task, worked through step by step** (up to 12 steps). After each step, done or failed, the work model sees everything so far and picks the next step or answers. The small model isn't used for this: it judged "is anything left?" badly.
   - A yes to a step's question carries the task on.
   - A failed root command (often a closed password box) ends it.
-  - "Stop", or anything new said, ends it, and a step already on its way is dropped. What a look-up finds goes to the work model the same way.
+  - "Stop", or anything new said, ends it, and a step already on its way is dropped.
+  - A task's step thinks briefly (192 tokens): what happened is already in front of the model, and every thought token is time on a laptop card.
   - Apps are opened with `open`, never through a command. Each app gets its own process group, so it outlives MAVIS.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
@@ -173,7 +174,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 ## 10. The internet
 
-- **Looked up only when a request needs it,** silently in the background, with no browser. The worker searches DuckDuckGo's plain HTML page, reads the top two results, and the model answers from them. If nothing useful turns up, it searches again with better words.
+- **Looked up only when a request needs it,** silently in the background, with no browser. The worker searches DuckDuckGo's plain HTML page, reads the top two results, and the quick model answers from them in words, with no actions to pick. Handing results to the work model took 10–18 seconds. With actions on offer, the quick model once opened a video search instead of answering. If the pages don't say, MAVIS says so. Inside a task, a look-up is just another step.
 - **Never answered from memory.** News, dates, prices, weather and anything outside the computer are looked up. A failed look-up is said, never guessed.
 - **Where the user is comes from their connection** (ipapi.co, with ipinfo.io as a fallback). It's fetched during a look-up, kept on disk and refreshed after six hours. Prices and places then fit their city and currency. Before that, the system's time zone gives a first idea.
 - **Opening a search for the user to read** is a separate action, and uses the browser.
