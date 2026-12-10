@@ -407,7 +407,7 @@ class WorkerServer:
                 self.builtin.unload()
             self.work_last_used = time.time()
             with Usage("work model"):
-                result = self.engine.work(messages, grammar, "think", max_tokens, temperature)
+                result = self.engine.work(messages, grammar, "step", max_tokens, temperature)
             return self._kept(result, messages, grammar, actions, max_tokens, temperature)
         # Everyday use of the work model doesn't keep it loaded: only what's
         # handed to it does, so simple things soon go back to the quick model.
