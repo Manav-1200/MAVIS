@@ -17,6 +17,19 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
 
+/// A command for an app MAVIS opens: its own process group, no terminal
+/// input or output, so it stays open when MAVIS (or its terminal) stops.
+/// In MAVIS's group, Ctrl+C in that terminal closed the apps it opened too.
+fn launcher(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    cmd
+}
+
 #[derive(Clone)]
 pub struct Executor {
     bus: Arc<EventBus>,
@@ -389,11 +402,8 @@ impl Executor {
 
     async fn run_app(&self, target: &str, args: Vec<String>) -> Result<String> {
         info!("Executor: app launch: {} {:?}", target, args);
-        let mut cmd = Command::new(target);
+        let mut cmd = launcher(target);
         cmd.args(&args);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.stdout(std::process::Stdio::null());
-        cmd.stderr(std::process::Stdio::null());
 
         match cmd.spawn() {
             Ok(child) => {
@@ -405,11 +415,8 @@ impl Executor {
                 let looks_like_url = target.contains("://");
                 let looks_like_path = target.starts_with('/') || target.starts_with('~');
                 if looks_like_url || looks_like_path {
-                    let mut xdg = Command::new("xdg-open");
+                    let mut xdg = launcher("xdg-open");
                     xdg.arg(target);
-                    xdg.stdin(std::process::Stdio::null());
-                    xdg.stdout(std::process::Stdio::null());
-                    xdg.stderr(std::process::Stdio::null());
                     match xdg.spawn() {
                         Ok(child) => {
                             let pid = child.id().map_or("?".to_string(), |p| p.to_string());
@@ -1281,6 +1288,24 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// An app MAVIS opens isn't in MAVIS's process group, so Ctrl+C in
+    /// MAVIS's terminal (sent to that group) doesn't close it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn opened_apps_outlive_mavis() {
+        let group = |pid: &str| -> String {
+            let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid)).unwrap();
+            // Fields after the name in brackets: state, parent, group.
+            stat.rsplit(')').next().unwrap().split_whitespace().nth(2).unwrap().to_string()
+        };
+        let mut child = launcher("sleep").arg("5").spawn().unwrap();
+        let pid = child.id().unwrap().to_string();
+        assert_ne!(group(&pid), group("self"), "in MAVIS's own group");
+        assert_eq!(group(&pid), pid, "leads its own group");
+        let _ = child.kill().await;
+    }
+
     use super::*;
 
     /// A mono 16-bit WAV: `quiet` seconds of silence, then `loud` of a tone.
