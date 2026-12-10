@@ -284,6 +284,7 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Fixed:**
+- The worker's fallback settings, used only when `config/config.toml` is missing, still named a Llama 3.1 8B model and old timeouts. They now match `config.toml`.
 - MAVIS stopping mid-session: byte-index string slicing panicked on accented or curly characters, and the panic silently ended that subsystem. Every subsystem is now supervised and restarted.
 - One panic poisoning the event bus, an audio-thread deadlock, and a missing microphone taking down the whole process.
 - One failed request restarting the whole worker and every model with it.
