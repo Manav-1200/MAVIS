@@ -36,6 +36,33 @@ except ImportError as e:
 # with the first sentence, so a third costs no waiting.
 MAX_SENTENCES = 3
 MAX_CHARS = 320
+# A list asked for is said whole, as one sentence ("a, b and c"); each item
+# on its own counted as a sentence, so nine updates were cut to one.
+LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+LIST_CHARS = 2 * MAX_CHARS
+
+
+def joined_list(text: str) -> str:
+    """Runs of list lines become one spoken list after the line before."""
+    out: list[str] = []
+    items: list[str] = []
+
+    def flush() -> None:
+        if not items:
+            return
+        said = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+        lead = out.pop().rstrip(" :") + ": " if out else ""
+        out.append(lead + said + ".")
+        items.clear()
+
+    for line in text.split("\n"):
+        if LIST_ITEM.match(line):
+            items.append(LIST_ITEM.sub("", line).strip().rstrip(".;,"))
+        elif line.strip():
+            flush()
+            out.append(line.strip())
+    flush()
+    return "\n".join(out)
 
 
 # The most context each model was trained for; more than that only confuses it.
@@ -397,9 +424,10 @@ class LlamaEngine:
             if sep in text:
                 text = text.split(sep, 1)[0]
 
-        # Lines become sentences: keeping only the first line of a list
-        # spoke its first item alone.
-        lines = [re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line.strip()) for line in text.split("\n")]
+        # A list is one sentence; other lines become sentences.
+        listing = any(LIST_ITEM.match(line) for line in text.split("\n"))
+        text = joined_list(text)
+        lines = [line.strip() for line in text.split("\n")]
         text = " ".join(
             line if re.search(r"[.!?:;,]$", line) else line + "." for line in lines if line
         )
@@ -425,17 +453,18 @@ class LlamaEngine:
         # Working-memory labels the model copied: "[mavis] You are looking at…"
         text = re.sub(r"^\[(?:mavis|user|[a-z_]+)\]\s*", "", text, flags=re.IGNORECASE)
 
-        # 6. Truncate to the first few sentences.
-        # A closing quote can end a sentence too: 'the code." It' was one.
-        sentences = re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+", text)
+        # 6. Truncate to the first few sentences (a list's items aren't
+        # sentences: "(46.2-3). 2." cut a list after its first item).
+        sentences = re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+(?=[A-Z\"“])", text)
         text = " ".join(sentences)
         if len(sentences) > MAX_SENTENCES:
             text = " ".join(sentences[:MAX_SENTENCES])
 
         # 7. Hard cap, ending at a sentence boundary if possible
-        if len(text) > MAX_CHARS:
-            match = re.search(rf".{{1,{MAX_CHARS}}}[.!?]", text)
-            text = match.group(0) if match else text[:MAX_CHARS]
+        limit = LIST_CHARS if listing else MAX_CHARS
+        if len(text) > limit:
+            match = re.search(rf".{{1,{limit}}}[.!?]", text)
+            text = match.group(0) if match else text[:limit]
 
         return text.strip()
 
@@ -472,13 +501,16 @@ class LlamaEngine:
             return False
         if any(sep in t for sep in ("===", "---", "***", "___")):
             return True
+        # A list runs to its end (said whole, up to LIST_CHARS).
+        if any(LIST_ITEM.match(line) for line in t.split("\n")[1:]):
+            return len(t) > LIST_CHARS + 20
         if len(t) > MAX_CHARS + 20:
             return True
         # A sentence boundary is punctuation followed by whitespace — the
         # same rule _post_process splits on, so "3.5" or a trailing "." at
         # the very end (not yet followed by anything) don't count.
         # A line break ends a sentence too, as _post_process joins lines.
-        ends = re.findall(r"[.!?]+[\"'”’)\]]*\s|[^.!?\s](?=[ \t]*\n\s*\S)", t)
+        ends = re.findall(r"[.!?]+[\"'”’)\]]*\s(?=[A-Z\"“])|[^.!?\s](?=[ \t]*\n\s*\S)", t)
         return len(ends) >= MAX_SENTENCES
 
     def _stream(self, chunks, get_text, early: bool = True) -> tuple[str, str, int, float | None]:
