@@ -669,7 +669,7 @@ fn looked_up_fact(payload: &serde_json::Value) -> String {
     let place = payload["location"].as_str().unwrap_or_default();
     match payload["text"].as_str().filter(|t| !t.trim().is_empty()) {
         Some(text) => format!(
-            "You looked up \"{}\" online. {} What the search found:\n{}\nAnswer from what it found. If it doesn't say, or it's about another place, say so or look it up again with better words.",
+            "You looked up \"{}\" online. {} What the search found:\n{}\nAnswer their question from what it found, in a sentence or two. If it doesn't say, or it's about another place, say so; don't guess.",
             query, place, text
         ),
         None => format!(
@@ -1670,8 +1670,8 @@ impl Planner {
         }
     }
 
-    /// What a look-up online found goes to the model to answer from; it
-    /// may look again with better words, a few times at most.
+    /// What a look-up online found goes to the model to answer from, in
+    /// words; in a task, it's that task's next step.
     async fn looked_up(&self, payload: &serde_json::Value) {
         let asked = payload["intent_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
         if asked.is_some() && asked != *self.current.lock().unwrap_or_else(|p| p.into_inner()) {
@@ -1681,11 +1681,6 @@ impl Planner {
         let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let fact = looked_up_fact(payload);
         let found = payload["text"].as_str().is_some_and(|t| !t.trim().is_empty());
-        // What was found goes to the work model, like a task's step: the
-        // small one, deciding alone, opened a video search instead.
-        if found && !self.has_steps_left() {
-            self.task.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
         if self.in_task() && !self.has_steps_left() {
             return self.task_next(&said, fact).await;
         }
@@ -1694,9 +1689,12 @@ impl Planner {
             self.next_step(&said).await;
             return;
         }
+        // Told in words by the quick model: the answer is in what was
+        // found. Handed to the work model, it took 10–18 seconds (loading
+        // it, then thinking); with actions offered, the quick model once
+        // opened a video search instead of answering.
         let fact = self.done_so_far(Some(&fact));
-        let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        self.report_with(&said, &fact, found && step < MAX_STEPS).await;
+        self.report(&said, &fact).await;
     }
 
     /// A web search in the browser, for the user to read. Sent as a bare
@@ -3799,11 +3797,10 @@ mod tests {
         };
         planner.handle_event(found(asked.id, "1. Film (example.org): out on 1 May.")).await.unwrap();
         let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
-        let note = report.payload["messages"][0]["content"].as_str().unwrap();
+        let note = &told(&report)[0];
         assert!(note.contains("out on 1 May") && note.contains("Alpha City"), "{}", note);
-        assert_eq!(report.payload["task"], true, "the work model answers from it");
-        assert!(!report.payload["actions"].as_array().unwrap().is_empty(), "may look again");
-        planner.task.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(report.payload.get("task").is_none(), "told by the quick model, not handed over");
+        assert_eq!(report.payload["actions"], serde_json::json!([]), "told in words: nothing to pick");
 
         planner.handle_event(found(asked.id, "")).await.unwrap();
         let report = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
