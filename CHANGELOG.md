@@ -68,7 +68,8 @@ What changed in MAVIS, and why, in plain words.
 - **Two models.**
   - **Built-in: Qwen3.5-2B,** always loaded. It handles what you want, named actions, chat, the yes check and summaries, and runs on any computer.
   - **Work: Qwen3.5-4B,** loaded only for what's handed to it (thinking, commands, look-ups) and unloaded 90 seconds after its last job.
-  - Only one is on the graphics card at a time. Without the 2B file, Qwen3-1.7B is used if it's there; without either, the 4B does everything.
+  - Only one is on the graphics card at a time. With one model chosen, it does everything.
+- **You choose the models:** `python -m mavis.choose` asks whether to use one model for everything or two (quick and work), which ones, and what hears you. It suggests what fits the graphics card, downloads what's missing and writes the choice into `config/config.toml`. The models on offer are listed in `config/models.toml`, not in the code; any GGUF file works. The prompt format is read from the file's own architecture, not its name.
 - **Qwen3.5 can't keep part of a read prompt** the way Qwen3 did, so MAVIS saves the model's state after the instructions and after the conversation so far, and puts it back for each of a request's two or three prompts. Without that, each prompt would be read whole again.
 - **The route a request takes:** first a one-word check of what you want (do, tell or chat), and for a question, where its answer is. Chat, and questions the facts answer, are answered straight away. Calls are picked at once; only commands are thought through.
 - **Simple tasks take under a second of model time** (0.6–0.9 s in checks, against 2–4.5 s before).
@@ -84,6 +85,7 @@ What changed in MAVIS, and why, in plain words.
 5. **Device state as facts, and named actions picked straight away:** the same choices, in under a second.
 6. **The 1.7B for everyday work, the 4B for heavy work.** A "was that said to me?" model check was dropped, because it needed the 4B loaded all day.
 7. **Qwen3.5-2B and Qwen3.5-4B (December 2026).** After a month of fixing the small model's wrong choices one at a time, the models were replaced. Qwen3.5-4B came top in a public test of 13 local models on picking the right action (97.5%, against 85% for Qwen3-8B).
+8. **Models chosen, not written in (December 2026).** Model files, download links and fallbacks were in the code. They're now a list in `config/models.toml`, and the choice, including one model or two, is made with `python -m mavis.choose`.
 
 **Fixed:**
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
@@ -99,7 +101,7 @@ What changed in MAVIS, and why, in plain words.
 **Now:**
 - **When speech starts and stops:** an energy detector in the core, with thresholds that follow the room's noise above fixed minimums.
 - **What counts as speech:** Silero, in the worker. Only audio Silero marks as speech is transcribed.
-- **Transcribing is NVIDIA's Parakeet TDT 0.6B,** on the processor, in about 0.3 seconds. It's more accurate than Whisper large-v3, and it reads the audio in one pass, so it doesn't invent sentences over silence. Whisper `small.en` is the fallback when Parakeet's files are missing (`engine` under `[stt]`).
+- **Transcribing is NVIDIA's Parakeet TDT 0.6B,** on the processor, in about 0.3 seconds. It's more accurate than Whisper large-v3, and it reads the audio in one pass, so it doesn't invent sentences over silence. Whisper is the other choice, and the fallback when Parakeet's files are missing (`engine` under `[stt]`).
 - **Who it's for:**
   - Its name counts anywhere in a sentence.
   - Without the name, speech counts only while its question is open or just after it spoke.
