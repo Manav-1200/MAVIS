@@ -96,10 +96,13 @@ impl Executor {
             return self.execute_plan(event).await;
         }
         // A command can take 30 s; "one moment" and other replies said
-        // meanwhile waited behind it. Actions still run one at a time.
+        // meanwhile waited behind it. Actions still run one at a time,
+        // except a root command: an update takes minutes, and opening an
+        // app meanwhile waited for all of it.
+        let long = Self::extract_actions(&plan).iter().any(|a| a["type"] == "shell" && as_root(a["command"].as_str().unwrap_or_default()));
         let executor = self.clone();
         tokio::spawn(async move {
-            let _turn = executor.acting.lock().await;
+            let _turn = if long { None } else { Some(executor.acting.lock().await) };
             if let Err(e) = executor.execute_plan(event).await {
                 warn!("Executor error: {}", e);
             }
@@ -264,7 +267,14 @@ impl Executor {
                 // Run here and waited for, so a failure is said out loud
                 // instead of MAVIS having announced something that didn't
                 // happen. Published after, marked done, for observers.
-                let result = crate::system::dbus::run_system_op(action).await;
+                let result = match crate::system::dbus::run_system_op(action).await {
+                    // "Stop" with nothing playing: nothing to say about it.
+                    Err(e) if action["quiet"] == true => {
+                        info!("Executor: {} skipped — {}", op, e);
+                        Ok(String::new())
+                    }
+                    other => other,
+                };
                 let mut payload = action.clone();
                 payload["done"] = serde_json::json!(result.is_ok());
                 self.bus.publish(Event {
@@ -342,9 +352,10 @@ impl Executor {
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output();
-        let output = match tokio::time::timeout(SHELL_TIMEOUT, run).await {
+        let limit = if as_root(command) { ROOT_SHELL_TIMEOUT } else { SHELL_TIMEOUT };
+        let output = match tokio::time::timeout(limit, run).await {
             Ok(result) => result.map_err(|e| anyhow::anyhow!("failed to spawn shell: {}", e))?,
-            Err(_) => return Err(anyhow::anyhow!("it was still running after {} seconds, so it was stopped", SHELL_TIMEOUT.as_secs())),
+            Err(_) => return Err(anyhow::anyhow!("it was still running after {} seconds, so it was stopped", limit.as_secs())),
         };
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -494,6 +505,16 @@ pub type SpokenLog = Arc<std::sync::Mutex<std::collections::VecDeque<(String, st
 /// Longest a command may run: one that waits for input or never ends is
 /// stopped rather than holding MAVIS.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A root command (an update, an install) gets far longer: the password
+/// box alone can take 30 s, and an update stopped halfway breaks the system.
+const ROOT_SHELL_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+
+/// Run as root, through the password box or sudo.
+fn as_root(command: &str) -> bool {
+    let command = command.trim_start();
+    command.starts_with("pkexec ") || command.starts_with("sudo ")
+}
 
 /// Least words, and share of them MAVIS just said, for a transcript to be
 /// its own voice heard with a word or two wrong.
@@ -1476,6 +1497,40 @@ mod tests {
         executor.handle_event(plan(serde_json::json!({"type": "say", "text": "One moment."}))).await.unwrap();
         assert!(started.elapsed() < Duration::from_millis(500), "waited for the command");
         assert!(log.lock().unwrap().iter().any(|(said, _, _)| said == "One moment."));
+    }
+
+    /// "Stop" with nothing playing pauses nothing, and that isn't a failure
+    /// to tell: it was answered "that didn't work, no media player is open".
+    #[tokio::test]
+    async fn a_quiet_action_that_finds_nothing_to_do_is_not_a_failure() {
+        let bus = Arc::new(EventBus::new());
+        let mut rx = bus.subscribe();
+        let executor = Executor::new(bus.clone(), Arc::new(AtomicBool::new(false)), std::env::temp_dir().join("mavis_exec_quiet"));
+        let plan = serde_json::json!([{"type": "system", "op": "no_such_op", "quiet": true}]);
+        executor.execute_plan(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "test".into(),
+            event_type: EventType::PlanApproved,
+            payload: serde_json::json!({ "plan": plan }),
+        })
+        .await
+        .unwrap();
+        let mut done = None;
+        while let Ok(e) = rx.try_recv() {
+            if e.event_type == EventType::ActionComplete {
+                done = Some(e.payload);
+            }
+        }
+        assert_eq!(done.expect("ran")["success"], true);
+    }
+
+    /// An update runs for minutes: a root command isn't stopped at 30 s.
+    #[test]
+    fn root_commands_get_time_to_finish() {
+        assert!(as_root("pkexec pacman -Syu --noconfirm") && as_root("sudo ls"));
+        assert!(!as_root("df -h") && !as_root("echo pkexec"));
+        assert!(ROOT_SHELL_TIMEOUT >= Duration::from_secs(30 * 60));
     }
 
     /// A plan's outcome is handed on to be told, not spoken from here.
