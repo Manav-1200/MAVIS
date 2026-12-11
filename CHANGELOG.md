@@ -66,9 +66,10 @@ What changed in MAVIS, and why, in plain words.
 
 **Now:**
 - **Two models.**
-  - **Built-in: Qwen3-1.7B,** always loaded. It handles what you want, named actions, chat, the yes check and summaries, and runs on any computer.
-  - **Work: Qwen3-4B,** loaded only for what's handed to it (thinking, commands, look-ups) and unloaded 90 seconds after its last job.
-  - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
+  - **Built-in: Qwen3.5-2B,** always loaded. It handles what you want, named actions, chat, the yes check and summaries, and runs on any computer.
+  - **Work: Qwen3.5-4B,** loaded only for what's handed to it (thinking, commands, look-ups) and unloaded 90 seconds after its last job.
+  - Only one is on the graphics card at a time. Without the 2B file, Qwen3-1.7B is used if it's there; without either, the 4B does everything.
+- **Qwen3.5 can't keep part of a read prompt** the way Qwen3 did, so MAVIS saves the model's state after the instructions and after the conversation so far, and puts it back for each of a request's two or three prompts. Without that, each prompt would be read whole again.
 - **The route a request takes:** first a one-word check of what you want (do, tell or chat), and for a question, where its answer is. Chat, and questions the facts answer, are answered straight away. Calls are picked at once; only commands are thought through.
 - **Simple tasks take under a second of model time** (0.6–0.9 s in checks, against 2–4.5 s before).
 - **Spoken replies have no grammar:** a grammar checks all of Qwen's 150,000 tokens at every step. Replies end at a call or a thought instead. If a reply starts with a call, it's asked again with the grammar.
@@ -82,6 +83,7 @@ What changed in MAVIS, and why, in plain words.
 4. **Deciding before every request, then thinking before every action:** more accurate on questions, but every action took 2–4 seconds.
 5. **Device state as facts, and named actions picked straight away:** the same choices, in under a second.
 6. **The 1.7B for everyday work, the 4B for heavy work.** A "was that said to me?" model check was dropped, because it needed the 4B loaded all day.
+7. **Qwen3.5-2B and Qwen3.5-4B (December 2026).** After a month of fixing the small model's wrong choices one at a time, the models were replaced. Qwen3.5-4B came top in a public test of 13 local models on picking the right action (97.5%, against 85% for Qwen3-8B).
 
 **Fixed:**
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
@@ -96,7 +98,8 @@ What changed in MAVIS, and why, in plain words.
 
 **Now:**
 - **When speech starts and stops:** an energy detector in the core, with thresholds that follow the room's noise above fixed minimums.
-- **What counts as speech:** Silero, in the worker. Whisper only hears audio Silero marks as speech, so it can't invent sentences over noise.
+- **What counts as speech:** Silero, in the worker. Only audio Silero marks as speech is transcribed.
+- **Transcribing is NVIDIA's Parakeet TDT 0.6B,** on the processor, in about 0.3 seconds. It's more accurate than Whisper large-v3, and it reads the audio in one pass, so it doesn't invent sentences over silence. Whisper `small.en` is the fallback when Parakeet's files are missing (`engine` under `[stt]`).
 - **Who it's for:**
   - Its name counts anywhere in a sentence.
   - Without the name, speech counts only while its question is open or just after it spoke.
@@ -105,14 +108,15 @@ What changed in MAVIS, and why, in plain words.
 - **Talking over MAVIS pauses it.** Real speech stops the reply; anything else resumes it from where it paused.
 - **"Sorry, I didn't catch that"** below a confidence threshold, instead of answering a guess.
 - **A hotkey or a tap on the orb** switches listening off and on. Push to talk is a setting (`listen_mode = "push"`).
-- **Hearing runs on the graphics card** beside the quick model (about 0.2 s), and moves to the processor while the work model needs the room (about 1.3 s). If the card can't take it, the processor hears. Set `device = "cpu"` under `[stt]` to keep it there.
-- **Settings:** the speech model, capture device and compute type are under `[stt]`.
+- **Whisper, when it's used,** runs on the graphics card beside the quick model (about 0.2 s), and moves to the processor while the work model needs the room (about 1.3 s).
+- **Settings:** the speech engine, its files, and Whisper's model and device are under `[stt]`.
 
 **How it got here:**
 1. **Fixed thresholds** were measured in one quiet room. With fans running, utterances never ended, so the thresholds now follow the room.
 2. **Lists of Whisper's hallucinations** ("thank you for watching") only ever grew; speech detection replaced them.
 3. **Interrupting used to kill the reply,** so one false alarm lost the answer. Now it pauses, and a false alarm costs a second.
 4. **A model check of "was that said to me?"** was replaced by timing and the name, since no small model judged it reliably.
+5. **Whisper to Parakeet (December 2026).** Whisper `small.en` misheard app names ("open Timeshift" as "open time"), and needed the graphics card to be quick. Parakeet hears better on the processor alone, which also ends the juggling of the card between hearing and the work model.
 
 **Fixed:**
 - Hearing on the graphics card failed with "libcublas.so.12 not found": the CUDA libraries PyTorch brings weren't on the system's library path. They're now loaded from PyTorch's own packages first.
@@ -311,6 +315,8 @@ The yes/no word lists were replaced by the model.
 
 ### Known issues
 - **Not yet run on hardware:**
+  - Qwen3.5-2B and 4B, and their saved states;
+  - hearing with Parakeet (checked on recorded speech, not yet on a microphone);
   - the fixes from the twenty-first run and the whole-project review (questions sorted by where the answer is, quiet stop, root commands given time);
   - tasks worked through step by step;
   - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built).
