@@ -39,6 +39,9 @@ from mavis.inference import (
 )
 from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
+from mavis.stt.parakeet import DOWNLOAD as PARAKEET_DOWNLOAD
+from mavis.stt.parakeet import ParakeetEngine
+from mavis.stt.parakeet import missing as parakeet_missing
 from mavis.tts.engine import TTSEngine
 from mavis.web import describe, known_location, look_up
 
@@ -95,8 +98,13 @@ def _builtin_engine(config, threads: int) -> LlamaEngine | None:
     set or its file is missing: then the work model does everything."""
     path = config.get("builtin.path")
     if not path or not Path(path).expanduser().exists():
-        print("[worker] No built-in model; the work model does everything.", flush=True)
-        return None
+        # The one before Qwen3.5-2B, if it's still there.
+        earlier = Path("~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf").expanduser()
+        if not earlier.exists():
+            print("[worker] No built-in model; the work model does everything.", flush=True)
+            return None
+        print(f"[worker] {path} isn't there; using {earlier.name}", flush=True)
+        path = str(earlier)
     return LlamaEngine(
         model_path=path,
         n_gpu_layers=config.get("builtin.n_gpu_layers", -1),
@@ -147,7 +155,12 @@ class WorkerServer:
         # model beside it), on the processor while the work model needs the
         # room. On the processor alone it took 1.1–1.5 s of every answer.
         stt_device = self.config.get("stt.device", "auto")
-        self.stt_engine = STTEngine(
+        # Parakeet hears on the processor, in about 0.3 s; Whisper is the
+        # fallback, and its own setting.
+        parakeet = self._parakeet(share)
+        if parakeet is not None:
+            stt_device = "cpu"
+        self.stt_engine = parakeet or STTEngine(
             model_size=stt_model,
             device="cpu" if stt_device == "auto" else stt_device,
             compute_type="int8"
@@ -163,7 +176,7 @@ class WorkerServer:
                 compute_type="int8_float16",
                 confidence_threshold=0.45,
             )
-            if stt_device == "auto"
+            if stt_device == "auto" and parakeet is None
             else None
         )
         # Held while the card's copy hears, so it's never freed mid-word.
@@ -456,6 +469,29 @@ class WorkerServer:
             f"[stt] Hearing on the graphics card ({time.perf_counter() - started:.1f}s to load)",
             flush=True,
         )
+
+    def _parakeet(self, share: int) -> ParakeetEngine | None:
+        """Parakeet when it's chosen ([stt] engine) and its files are there;
+        else None, and Whisper hears."""
+        if self.config.get("stt.engine", "parakeet") != "parakeet":
+            return None
+        folder = self.config.get("stt.parakeet_path", "") or None
+        engine = ParakeetEngine(folder, threads=share) if folder else ParakeetEngine(threads=share)
+        gone = parakeet_missing(str(engine.model_dir))
+        if gone:
+            print(
+                f"[stt] Parakeet isn't in {engine.model_dir}; Whisper hears instead. "
+                f"To get it: {PARAKEET_DOWNLOAD}",
+                flush=True,
+            )
+            return None
+        try:
+            import sherpa_onnx  # noqa: F401
+        except ImportError:
+            print("[stt] sherpa-onnx isn't installed; Whisper hears instead.", flush=True)
+            return None
+        print("[stt] Hearing with Parakeet, on the processor", flush=True)
+        return engine
 
     def _quick_model_back(self) -> None:
         """The built-in model loaded and primed once the work model is gone.
