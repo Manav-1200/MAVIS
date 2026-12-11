@@ -37,6 +37,10 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
+- "What time is it?" looked up online, and "how much battery is left?" read the update history. The time and the device's state were at the top of a long prompt, so the quick model missed them. They're now repeated right before what you asked, with a rule never to look them up.
+- A part that was already so ("already on workspace 2") stopped the rest of the request. It now counts as done, and the next part runs.
+- "Stop" said when MAVIS wasn't talking was answered with "I'll stop talking"; it's now taken as something to do.
+- "Hello, Mavis!": MAVIS calling you by its own name. Its name is taken out of its replies.
 - "Make Firefox full screen" when Firefox wasn't open: it's opened first, then made full screen once its window is there. The model often left out the "open".
 - "Try again" refused as naming nothing: an app named in your last few requests now counts as named.
 - "Firefox is open, all yours" said when Firefox wasn't open. The report examples all had one shape, which the small model copied; they're now worded differently, and one shows a half-done request told as half done.
@@ -109,6 +113,7 @@ What changed in MAVIS, and why, in plain words.
 4. **A model check of "was that said to me?"** was replaced by timing and the name, since no small model judged it reliably.
 
 **Fixed:**
+- Hearing on the graphics card failed with "libcublas.so.12 not found": the CUDA libraries PyTorch brings weren't on the system's library path. They're now loaded from PyTorch's own packages first.
 - "Stop" never working: a lone "stop" (about half a second) was dropped as too short (under 0.8 seconds) before it was transcribed. The minimum is now 0.3 seconds; the worker's speech check still drops clicks. Stopping also ends a running task, so a step already on its way isn't run.
 - 60-second replies: listening never ended in a noisy room, Whisper invented sentences, and the model generated far more than it kept.
 - Hearing nothing at all:
