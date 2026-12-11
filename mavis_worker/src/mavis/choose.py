@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +28,9 @@ import tomllib
 from mavis.core.config import REPO_CONFIG, AppConfig
 
 CATALOGUE = REPO_CONFIG.parent / "models.toml"
+# A download that sends nothing for this long is retried from where it was.
+STALL_SECONDS = 30
+ATTEMPTS = 5
 
 
 def card_memory_gb() -> float:
@@ -83,19 +88,42 @@ def label(m: dict, card: float) -> str:
 
 
 def download(url: str, target: Path) -> None:
-    """To `target`, through a .part file so a cut download isn't taken for whole."""
+    """To `target`, through a .part file so a cut download isn't taken for
+    whole. A stopped or stalled download carries on where it left off."""
     part = target.with_name(target.name + ".part")
     print(f"Downloading {url}")
-    with urllib.request.urlopen(url) as response, part.open("wb") as out:
-        total = int(response.headers.get("Content-Length") or 0)
-        done = 0
-        while chunk := response.read(1 << 20):
-            out.write(chunk)
-            done += len(chunk)
-            if total:
-                print(f"\r  {done * 100 // total}% of {total / 1e9:.1f} GB", end="", flush=True)
-    print()
-    part.replace(target)
+    for attempt in range(1, ATTEMPTS + 1):
+        have = part.stat().st_size if part.exists() else 0
+        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+        try:
+            # The timeout ends a read that stalls, instead of waiting forever.
+            with urllib.request.urlopen(request, timeout=STALL_SECONDS) as response:
+                if have and response.status != 206:
+                    have = 0  # the server sent it all again
+                total = have + int(response.headers.get("Content-Length") or 0)
+                with part.open("ab" if have else "wb") as out:
+                    done = have
+                    while chunk := response.read(1 << 20):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            print(
+                                f"\r  {done * 100 // total}% of {total / 1e9:.1f} GB",
+                                end="",
+                                flush=True,
+                            )
+            print()
+            part.replace(target)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416:  # already whole
+                part.replace(target)
+                return
+            raise
+        except (OSError, TimeoutError) as exc:
+            print(f"\n  Stalled or cut off ({exc}); carrying on (try {attempt} of {ATTEMPTS})")
+            time.sleep(3)
+    raise RuntimeError(f"{url} couldn't be downloaded; run this again to carry on")
 
 
 def fetch_language(m: dict, folder: Path) -> Path:
