@@ -13,11 +13,14 @@ from .prompts import (
     COMMANDS,
     REFUSED_GRAMMAR,
     REPLY_GRAMMAR,
+    SOURCE_GRAMMAR,
     THINK_FIRST,
     WANTS_GRAMMAR,
     agreed_messages,
     calls_only,
     decide_prompt,
+    only_calls,
+    source_messages,
     wants_messages,
     with_answer,
     without_confirm,
@@ -103,6 +106,12 @@ WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution"
     " based on the thinking directly now.\n"
 )
+
+# Picked for something to do, used as picked: code checks each (a fact to
+# keep must be what they said, a name one they said). Thought through, a
+# look-up or "remember this" loaded the work model for seconds.
+TOLD = {"remember", "user_name"}
+QUICK_DO = {"look_up_online", *TOLD}
 
 # Qwen3's recommended sampling: top_p by mode, top_k 20.
 QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
@@ -555,7 +564,7 @@ class LlamaEngine:
         if compiled is None:
             compiled = self._grammars = {}
         if text not in compiled:
-            if len(compiled) > 8:
+            if len(compiled) > 16:
                 compiled.clear()
             compiled[text] = LlamaGrammar.from_string(text, verbose=False)
         return compiled[text]
@@ -653,6 +662,25 @@ class LlamaEngine:
         """do or tell: whether a question asks for an action or an answer."""
         check = wants_messages(messages[-1]["content"].strip())
         return self._one_word([*messages[:-1], *check], WANTS_GRAMMAR, "Wants")
+
+    def _source(self, messages: list[dict[str, str]]) -> str:
+        """facts, computer or online: where a question's answer is."""
+        check = source_messages(messages[-1]["content"].strip())
+        return self._one_word([*messages[:-1], *check], SOURCE_GRAMMAR, "Source")
+
+    def _pick_for(self, grammar: str, messages: list[dict[str, str]], asked: bool) -> str | None:
+        """The grammar of the quick pick, or None when the facts answer
+        the question (then it's answered in words). A question is never
+        forced into an action: it may pick "answer" instead."""
+        if not asked:
+            return calls_only(grammar)
+        source = self._source(messages)
+        if source == "facts":
+            return None
+        if source == "online":
+            return calls_only(only_calls(grammar, {"look_up_online"}))
+        # Storing a fact or a name never answers a question.
+        return with_answer(only_calls(grammar, {"look_up_online", *TOLD}, keep=False))
 
     def _decide(self, messages: list[dict[str, str]], answering: bool) -> str | None:
         """words, function or think: how the model will handle the request."""
@@ -761,15 +789,21 @@ class LlamaEngine:
                     # forced into an action; left free to reply, the
                     # built-in model made up what it hadn't looked up.
                     asked = wants == "tell"
+                    pick = self._pick_for(grammar, messages, asked)
+                    if pick is None:
+                        reply = self._complete(
+                            manual_prompt,
+                            max_tokens,
+                            temperature,
+                            {"grammar": self._grammar(REPLY_GRAMMAR)},
+                            early=True,
+                        )
+                        return self._result(reply, started)
                     quick = self._complete(
                         manual_prompt,
                         max_tokens,
                         temperature,
-                        {
-                            "grammar": self._grammar(
-                                with_answer(grammar) if asked else calls_only(grammar)
-                            )
-                        },
+                        {"grammar": self._grammar(pick)},
                         early=False,
                     )
                     names = re.findall(r'"name": "(\w+)"', quick[0])
@@ -789,8 +823,10 @@ class LlamaEngine:
                         )
                         return self._result(reply, started)
                     # Named actions are used as picked, and so are look-ups
-                    # for a question; a command is thought through.
-                    if quick_only or (asked and look_ups):
+                    # for a question, and checked ones for something to do;
+                    # a command is thought through.
+                    checked = bool(names) and all(n in QUICK_DO for n in names)
+                    if quick_only or (asked and look_ups) or checked:
                         return self._result(quick, started)
                     # Wanting words ("tell me a joke") may end in words.
                     kind = "function" if wants == "do" else "think"
