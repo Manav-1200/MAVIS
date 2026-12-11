@@ -579,14 +579,18 @@ WANTS_EXAMPLES = [
 # Asked of every question: where its answer is. Left to the action pick, the
 # quick model looked the time up online and read the update history for
 # "how much battery is left"; one word, with examples, it tells them apart.
-SOURCE_PROMPT = (
-    '[Not from the user. Their question: "{said}" Where is the answer? facts: in the facts'
+# The kinds are told once, at the first example; every question after it
+# is asked in a few words. Told each time, the check was 2,000 tokens.
+SOURCE_RULES = (
+    "[Not from the user. For each question, say where its answer is. facts: in the facts"
     " above (the time, the date, the battery, sound, screen, Wi-Fi, Bluetooth, what's open,"
-    " disk space, memory, what's busy, where they are) or the conversation. computer: on this computer, found with a command or"
-    " a look-up (files, disk space, programs, updates, the system's history, what they did"
-    " before). online: on the internet (news, release dates, prices, weather, sports, opening"
-    " times, anything outside this computer). Answer in one word: facts, computer or online.]"
+    " disk space, memory, what's busy, where they are) or the conversation. computer: on"
+    " this computer, found with a command or a look-up (files, programs, updates, the"
+    " system's history, what they did before). online: on the internet (news, release"
+    " dates, prices, weather, sports, opening times, anything outside this computer)."
+    " Answer in one word: facts, computer or online.]\n"
 )
+SOURCE_PROMPT = '[Not from the user. Where is the answer to "{said}"?]'
 SOURCE_GRAMMAR = 'root ::= "facts" | "computer" | "online"\n'
 SOURCE_EXAMPLES = [
     ("What time is it?", "facts"),
@@ -609,8 +613,9 @@ SOURCE_EXAMPLES = [
 def source_messages(said: str) -> list[dict[str, str]]:
     """The facts, computer or online check, after worked examples."""
     turns: list[dict[str, str]] = []
-    for example, answer in SOURCE_EXAMPLES:
-        turns.append({"role": "user", "content": SOURCE_PROMPT.format(said=example)})
+    for i, (example, answer) in enumerate(SOURCE_EXAMPLES):
+        ask = SOURCE_PROMPT.format(said=example)
+        turns.append({"role": "user", "content": (SOURCE_RULES + ask) if i == 0 else ask})
         turns.append({"role": "assistant", "content": answer})
     turns.append({"role": "user", "content": SOURCE_PROMPT.format(said=said)})
     return turns
