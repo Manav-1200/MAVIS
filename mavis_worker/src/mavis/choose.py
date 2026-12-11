@@ -1,0 +1,232 @@
+# mavis_worker/src/mavis/choose.py
+"""Choose MAVIS's models: `python -m mavis.choose`.
+
+Asks how many language models to use (one for everything, or a quick one
+plus a work one), which ones, and what hears; downloads what's missing and
+writes the choice into config.toml. The models on offer are in
+config/models.toml, so none are written into the code.
+
+For an installer, everything can be given at once:
+    python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes
+    python -m mavis.choose --quick qwen3.5-2b --work qwen3.5-4b --speech parakeet-en --yes
+"""
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+import tomllib
+
+from mavis.core.config import REPO_CONFIG, AppConfig
+
+CATALOGUE = REPO_CONFIG.parent / "models.toml"
+
+
+def card_memory_gb() -> float:
+    """The graphics card's memory, or 0 without an NVIDIA card."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout
+        return max(float(line) for line in out.split()) / 1024
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
+
+
+def suggest(models: list[dict], card: float) -> tuple[str, str, str]:
+    """(how many, quick id, work id) for this card."""
+    fits = [m for m in models if m["vram_gb"] <= card]
+    work = max((m for m in fits if m["work"]), key=lambda m: m["vram_gb"], default=None)
+    quick = min((m for m in models if m["quick"]), key=lambda m: m["vram_gb"], default=None)
+    if work and quick and work["id"] != quick["id"]:
+        return "two", quick["id"], work["id"]
+    # No card, or one too small for a work model: the quick one does it all.
+    only = work or quick
+    return "one", "", only["id"] if only else ""
+
+
+def ask(question: str, options: list[tuple[str, str]], default: str) -> str:
+    """A numbered choice; Enter takes the default."""
+    print(f"\n{question}")
+    for i, (key, label) in enumerate(options, 1):
+        print(f"  {i}. {label}{'  (suggested)' if key == default else ''}")
+    while True:
+        answer = input("Choose a number, or press Enter for the suggested one: ").strip()
+        if not answer:
+            return default
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1][0]
+        print("That isn't one of the numbers.")
+
+
+def label(m: dict, card: float) -> str:
+    warn = "" if m["vram_gb"] <= card else "  [too big for this card: slow, on the processor]"
+    return f"{m['name']}, {m['size_gb']} GB download. {m['about']}{warn}"
+
+
+def download(url: str, target: Path) -> None:
+    """To `target`, through a .part file so a cut download isn't taken for whole."""
+    part = target.with_name(target.name + ".part")
+    print(f"Downloading {url}")
+    with urllib.request.urlopen(url) as response, part.open("wb") as out:
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+        while chunk := response.read(1 << 20):
+            out.write(chunk)
+            done += len(chunk)
+            if total:
+                print(f"\r  {done * 100 // total}% of {total / 1e9:.1f} GB", end="", flush=True)
+    print()
+    part.replace(target)
+
+
+def fetch_language(m: dict, folder: Path) -> Path:
+    target = folder / m["file"]
+    if not target.exists():
+        download(m["url"], target)
+    return target
+
+
+def fetch_speech(s: dict, folder: Path) -> Path:
+    target = folder / s["folder"]
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            archive = Path(tmp) / "speech.tar.bz2"
+            download(s["url"], archive)
+            with tarfile.open(archive) as tar:
+                tar.extractall(tmp, filter="data")
+            shutil.move(str(Path(tmp) / s["folder"]), target)
+    return target
+
+
+def set_value(text: str, section: str, key: str, value: str) -> str:
+    """`key = "value"` in [section], keeping every comment around it."""
+    line = f'{key} = "{value}"'
+    header = re.search(rf"^\[{re.escape(section)}\][ \t]*$", text, re.MULTILINE)
+    if header is None:
+        return text.rstrip("\n") + f"\n\n[{section}]\n{line}\n"
+    start = header.end()
+    after = re.search(r"^\[", text[start:], re.MULTILINE)
+    end = start + after.start() if after else len(text)
+    body = text[start:end]
+    found = re.search(rf"^{re.escape(key)}[ \t]*=.*$", body, re.MULTILINE)
+    if found:
+        body = body[: found.start()] + line + body[found.end() :]
+    else:
+        body = "\n" + line + body
+    return text[:start] + body + text[end:]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Choose MAVIS's models.")
+    parser.add_argument("--one", metavar="ID", help="one language model for everything")
+    parser.add_argument("--quick", metavar="ID", help="the quick, everyday model")
+    parser.add_argument("--work", metavar="ID", help="the work model")
+    parser.add_argument("--speech", metavar="ID", help="what hears")
+    parser.add_argument(
+        "--yes", action="store_true", help="take the suggestion for anything not given"
+    )
+    parser.add_argument("--no-download", action="store_true", help="only write the choice")
+    args = parser.parse_args(argv)
+
+    catalogue = tomllib.loads(CATALOGUE.read_text())
+    models = {m["id"]: m for m in catalogue["language"]}
+    speech = {s["id"]: s for s in catalogue["speech"]}
+    folder = Path(catalogue.get("folder", "~/.local/share/mavis/models")).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    card = card_memory_gb()
+    print(f"Graphics card memory: {card:.1f} GB" if card else "No NVIDIA graphics card found.")
+
+    how, quick_id, work_id = suggest(list(models.values()), card)
+    if args.one:
+        how, quick_id, work_id = "one", "", args.one
+    elif args.quick or args.work:
+        how, quick_id, work_id = "two", args.quick or quick_id, args.work or work_id
+    elif not args.yes:
+        how = ask(
+            "How many language models should MAVIS use?",
+            [
+                ("one", "One model for everything: simpler, one download"),
+                ("two", "Two: a quick one for everyday requests, a bigger one for work"),
+            ],
+            how,
+        )
+        everyone = list(models.values())
+        if how == "two":
+            quick_id = ask(
+                "The quick model, for everyday requests:",
+                [(m["id"], label(m, card)) for m in everyone if m["quick"]],
+                quick_id or next(m["id"] for m in everyone if m["quick"]),
+            )
+            work_id = ask(
+                "The work model, for thinking, commands and look-ups:",
+                [(m["id"], label(m, card)) for m in everyone if m["work"]],
+                work_id or next(m["id"] for m in everyone if m["work"]),
+            )
+        else:
+            quick_id = ""
+            work_id = ask(
+                "The model for everything:",
+                [(m["id"], label(m, card)) for m in everyone],
+                work_id,
+            )
+    speech_id = args.speech or next(iter(speech))
+    if not args.speech and not args.yes:
+        speech_id = ask(
+            "What hears you?",
+            [(s["id"], f"{s['name']}. {s['about']}") for s in speech.values()],
+            speech_id,
+        )
+
+    for chosen in (quick_id, work_id):
+        if chosen and chosen not in models:
+            print(f"There's no language model called {chosen!r} in {CATALOGUE}.")
+            return 1
+    if speech_id not in speech:
+        print(f"There's no speech model called {speech_id!r} in {CATALOGUE}.")
+        return 1
+
+    heard = speech[speech_id]
+    paths: dict[str, str] = {}
+    for role, chosen in (("builtin", quick_id), ("model", work_id)):
+        if chosen:
+            m = models[chosen]
+            target = folder / m["file"]
+            if not args.no_download:
+                target = fetch_language(m, folder)
+            paths[role] = str(target)
+    if heard["engine"] == "parakeet" and not args.no_download:
+        fetch_speech(heard, folder)
+
+    config = AppConfig().path
+    if not config.exists():
+        config = REPO_CONFIG
+    text = config.read_text()
+    # One model: the quick slot stays empty, and the work model does it all.
+    text = set_value(text, "builtin", "path", paths.get("builtin", ""))
+    text = set_value(text, "model", "path", paths["model"])
+    text = set_value(text, "stt", "engine", heard["engine"])
+    if heard["engine"] == "parakeet":
+        text = set_value(text, "stt", "parakeet_path", str(folder / heard["folder"]))
+    else:
+        text = set_value(text, "stt", "model", heard["model"])
+    config.write_text(text)
+
+    names = [models[i]["name"] for i in (quick_id, work_id) if i]
+    print(f"\nMAVIS will use {' and '.join(names)}, and {heard['name']} to hear.")
+    print(f"Written to {config}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
