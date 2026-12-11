@@ -114,13 +114,13 @@ def drop_name(text: str, name: str | None) -> str:
     if not name:
         return text
     n = re.escape(name)
-    text = re.sub(rf",\s*{n}(?=\s*[.!?,]|\s*$)", "", text)
+    text = re.sub(rf",\s*{n}(?=\s*[.!?,]|\s*$)", "", text, flags=re.IGNORECASE)
 
     def opener(m: re.Match) -> str:
         rest = m.group(2)
         return m.group(1) + rest[:1].upper() + rest[1:]
 
-    text = re.sub(rf"(^|[.!?]\s+){n},\s*(\S)", opener, text)
+    text = re.sub(rf"(^|[.!?]\s+){n},\s*(\S)", opener, text, flags=re.IGNORECASE)
     return text.strip()
 
 
@@ -128,6 +128,7 @@ def drop_name(text: str, name: str | None) -> str:
 LIVE_SOURCES = {
     "datetime",
     "system",
+    "machine",
     "waiting",
     "news",
     "active_window",
@@ -149,7 +150,8 @@ VOICE = (
 )
 
 
-NOW_CHARS = 600
+# Room for the time, battery, sound, screen, radios, disks and what's busy.
+NOW_CHARS = 1200
 NOW_NOTE = (
     "[Not from the user. Right now: {now} When this answers their question, answer from it;"
     " it's never looked up online or with a command.]"
@@ -569,7 +571,70 @@ WANTS_EXAMPLES = [
     ("Mavis.", "chat"),
     # "Stop" is something to do (stop talking or playing), even said alone.
     ("Stop.", "do"),
+    # Telling it their name or a fact to keep is something to do: it's stored.
+    ("Call me Sam from now on.", "do"),
 ]
+
+
+# Asked of every question: where its answer is. Left to the action pick, the
+# quick model looked the time up online and read the update history for
+# "how much battery is left"; one word, with examples, it tells them apart.
+SOURCE_PROMPT = (
+    '[Not from the user. Their question: "{said}" Where is the answer? facts: in the facts'
+    " above (the time, the date, the battery, sound, screen, Wi-Fi, Bluetooth, what's open,"
+    " disk space, memory, what's busy, where they are) or the conversation. computer: on this computer, found with a command or"
+    " a look-up (files, disk space, programs, updates, the system's history, what they did"
+    " before). online: on the internet (news, release dates, prices, weather, sports, opening"
+    " times, anything outside this computer). Answer in one word: facts, computer or online.]"
+)
+SOURCE_GRAMMAR = 'root ::= "facts" | "computer" | "online"\n'
+SOURCE_EXAMPLES = [
+    ("What time is it?", "facts"),
+    ("How big is my Downloads folder?", "computer"),
+    ("When does the next film in that series come out?", "online"),
+    ("How much battery have I got?", "facts"),
+    ("Are there any updates waiting?", "computer"),
+    ("What's the weather like tomorrow?", "online"),
+    ("Is Bluetooth on?", "facts"),
+    ("What did I install yesterday?", "computer"),
+    ("How much is a cinema ticket here?", "online"),
+    ("What's today's date?", "facts"),
+    ("Who won the match last night?", "online"),
+    ("Which apps are open?", "facts"),
+    ("How much space is left on my disk?", "facts"),
+    ("Which kernel am I running?", "computer"),
+]
+
+
+def source_messages(said: str) -> list[dict[str, str]]:
+    """The facts, computer or online check, after worked examples."""
+    turns: list[dict[str, str]] = []
+    for example, answer in SOURCE_EXAMPLES:
+        turns.append({"role": "user", "content": SOURCE_PROMPT.format(said=example)})
+        turns.append({"role": "assistant", "content": answer})
+    turns.append({"role": "user", "content": SOURCE_PROMPT.format(said=said)})
+    return turns
+
+
+def only_calls(grammar: str, names: set[str], keep: bool = True) -> str:
+    """A tool grammar whose functions are only `names` (or, with `keep`
+    off, all but them). Calls only, one at a time."""
+    head, sep, rest = grammar.partition("fn ::= ")
+    line, newline, tail = rest.partition("\n")
+
+    def named(branch: str) -> bool:
+        found = re.match(r'"(\w+)\\"', branch.strip())
+        return bool(found) and found.group(1) in names
+
+    kept = [b for b in line.split(" | ") if named(b) == keep]
+    if not kept:
+        return grammar
+    narrowed = head + sep + " | ".join(kept) + newline + tail
+    if keep:
+        narrowed = narrowed.replace(
+            'calls ::= call ("\\n" call)? ("\\n" call)?', "calls ::= call", 1
+        )
+    return narrowed
 
 
 def wants_messages(said: str) -> list[dict[str, str]]:
