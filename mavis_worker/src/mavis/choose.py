@@ -12,6 +12,7 @@ For an installer, everything can be given at once:
 """
 
 import argparse
+import platform
 import re
 import shutil
 import subprocess
@@ -33,8 +34,7 @@ STALL_SECONDS = 30
 ATTEMPTS = 5
 
 
-def card_memory_gb() -> float:
-    """The graphics card's memory, or 0 without an NVIDIA card."""
+def nvidia_gb() -> float:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
@@ -46,6 +46,64 @@ def card_memory_gb() -> float:
         return max(float(line) for line in out.split()) / 1024
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0.0
+
+
+def sysfs_gb() -> float:
+    """AMD and Intel cards report their own memory under /sys."""
+    sizes = []
+    for f in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total"):
+        try:
+            sizes.append(int(f.read_text()) / 1024**3)
+        except (OSError, ValueError):
+            continue
+    return max(sizes, default=0.0)
+
+
+def ram_gb() -> float:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) / 1024**2
+    except (OSError, ValueError):
+        pass
+    try:
+        out = subprocess.run(
+            ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=False
+        )
+        return int(out.stdout) / 1024**3
+    except (OSError, ValueError):
+        return 0.0
+
+
+def hardware() -> tuple[str, float, float]:
+    """(the graphics card's kind, its memory in GB, the computer's RAM in GB).
+    Apple's chips share RAM with the graphics; about two thirds is usable."""
+    ram = ram_gb()
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        return "apple", ram * 2 / 3, ram
+    if (card := nvidia_gb()) > 0:
+        return "nvidia", card, ram
+    if (card := sysfs_gb()) > 0:
+        return "amd", card, ram
+    return "", 0.0, ram
+
+
+# How llama-cpp-python is built to use each kind of card.
+BUILDS = {
+    "nvidia": 'CMAKE_ARGS="-DGGML_CUDA=on"',
+    "amd": 'CMAKE_ARGS="-DGGML_VULKAN=on"',
+    "apple": 'CMAKE_ARGS="-DGGML_METAL=on"',
+}
+
+
+def card_usable() -> bool:
+    """Whether the installed llama-cpp-python can use a graphics card."""
+    try:
+        import llama_cpp
+
+        return bool(llama_cpp.llama_supports_gpu_offload())
+    except (ImportError, AttributeError, OSError):
+        return False
 
 
 def suggest(models: list[dict], card: float) -> tuple[str, str, str]:
@@ -188,8 +246,16 @@ def main(argv: list[str] | None = None) -> int:
     speech = {s["id"]: s for s in catalogue["speech"]}
     folder = Path(catalogue.get("folder", "~/.local/share/mavis/models")).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    card = card_memory_gb()
-    print(f"Graphics card memory: {card:.1f} GB" if card else "No NVIDIA graphics card found.")
+    kind, card, ram = hardware()
+    print(f"Memory: {ram:.0f} GB. Graphics: {f'{kind}, {card:.1f} GB' if card else 'none found'}.")
+    if card and not card_usable():
+        # Models would run on the processor anyway: suggest for that.
+        print(
+            "llama-cpp-python here can't use the graphics card, so models would run on the\n"
+            f"processor. To use it, reinstall it built for the card:\n  {BUILDS[kind]} pip install "
+            '"llama-cpp-python>=0.3.38" --force-reinstall --no-deps --no-cache-dir'
+        )
+        card = 0.0
 
     how, quick_id, work_id = suggest(list(models.values()), card)
     if args.one:
