@@ -53,6 +53,36 @@ def _speech_gate_enabled() -> bool:
 BEAM_SIZE = 2
 
 
+def _preload_cuda_libraries() -> None:
+    """Load the CUDA maths and cuDNN libraries that came with PyTorch (the
+    nvidia-* pip packages), so speech recognition on the graphics card finds
+    them. It looks only on the system's library path, where Arch has no
+    libcublas.so.12, so it failed and the processor heard instead."""
+    import ctypes
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.find_spec("nvidia")
+    if spec is None or not spec.submodule_search_locations:
+        return
+    libraries: list[Path] = []
+    for root in spec.submodule_search_locations:
+        for package in ("cublas", "cudnn"):
+            libraries += sorted((Path(root) / package / "lib").glob("lib*.so.*"))
+    # Some need others loaded first: keep going while anything new loads.
+    waiting = libraries
+    while waiting:
+        failed = []
+        for library in waiting:
+            try:
+                ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                failed.append(library)
+        if len(failed) == len(waiting):
+            break
+        waiting = failed
+
+
 class STTEngine:
     """
     AI-agnostic STT wrapper. Currently backed by faster-whisper.
@@ -104,6 +134,8 @@ class STTEngine:
                 "faster-whisper is not installed. Run: pip install faster-whisper"
             ) from exc
 
+        if self.device == "cuda":
+            _preload_cuda_libraries()
         logger.info(
             "Loading STT model: size=%s device=%s compute_type=%s",
             self.model_size,
