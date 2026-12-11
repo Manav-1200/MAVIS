@@ -149,6 +149,13 @@ VOICE = (
 )
 
 
+NOW_CHARS = 600
+NOW_NOTE = (
+    "[Not from the user. Right now: {now} When this answers their question, answer from it;"
+    " it's never looked up online or with a command.]"
+)
+
+
 def build_chat_messages(
     user_messages: list[dict[str, str]],
     working_memory: list[dict[str, Any]] | None = None,
@@ -162,6 +169,8 @@ def build_chat_messages(
     """
     profile_lines: list[str] = []
     context_lines: list[str] = []
+    # The time and the device's state, said again next to the question.
+    now_lines: list[str] = []
     # What the screen shows now. Kept apart from the conversation: mixed in,
     # the model repeats its last reply instead of reading the screen.
     live_lines: list[str] = []
@@ -176,6 +185,8 @@ def build_chat_messages(
             profile_lines.append(content)
         elif source in LIVE_SOURCES:
             live_lines.append(f"- {content}")
+            if source in ("datetime", "system"):
+                now_lines.append(content)
         elif source == "result":
             # What a command printed, as Qwen expects a tool's answer.
             answer = f"<tool_response>\n{content}\n</tool_response>"
@@ -233,6 +244,15 @@ def build_chat_messages(
         # Its own message, never merged into the conversation before it.
         messages.append({"role": role, "content": content})
 
+    # The time, battery and the rest, right before what they asked: at the
+    # top of a long prompt, the quick model looked the time up online and
+    # read the update history for "how much battery is left".
+    last = messages[-1] if len(messages) > 1 else None
+    heard = last is not None and last["role"] == "user"
+    if now_lines and heard and not str(last["content"]).startswith(("[Not from the user", "<")):
+        now = " ".join(now_lines)[:NOW_CHARS]
+        messages.insert(-1, {"role": "user", "content": NOW_NOTE.format(now=now)})
+
     return messages
 
 
@@ -261,6 +281,7 @@ A bigger job (installing something, changing a setting no function covers, findi
 Call answer when nothing needs doing or looking up: the facts or the conversation already answer it.
 For news, release dates, prices, weather, opening times or anything else outside this computer and this conversation, call look_up_online; never answer those from memory. Put the place in the search when it matters (a price, the weather, cinemas), from where they are in the facts.
 Never say you did or tried something unless the conversation shows you did it.
+The date, the time, the battery, sound, screen, Wi-Fi and Bluetooth are in the facts: answer them from there, never with a look-up or a command.
 Anything else you answer in your own words. A question never changes anything.
 
 You are provided with function signatures within <tools></tools> XML tags:
@@ -546,6 +567,8 @@ WANTS_EXAMPLES = [
     ("I asked you to open the terminal, you didn't.", "do"),
     # Its name alone is someone getting its attention, not a request.
     ("Mavis.", "chat"),
+    # "Stop" is something to do (stop talking or playing), even said alone.
+    ("Stop.", "do"),
 ]
 
 
