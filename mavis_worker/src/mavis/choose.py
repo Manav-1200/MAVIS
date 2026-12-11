@@ -44,14 +44,22 @@ def card_memory_gb() -> float:
 
 
 def suggest(models: list[dict], card: float) -> tuple[str, str, str]:
-    """(how many, quick id, work id) for this card."""
+    """(how many, quick id, work id): the most capable of each that fits
+    this card. Without a card, one small model: on the processor, size
+    costs too much time."""
     fits = [m for m in models if m["vram_gb"] <= card]
-    work = max((m for m in fits if m["work"]), key=lambda m: m["vram_gb"], default=None)
-    quick = min((m for m in models if m["quick"]), key=lambda m: m["vram_gb"], default=None)
-    if work and quick and work["id"] != quick["id"]:
+
+    def best(kind: str) -> dict | None:
+        return max((m for m in fits if m[kind]), key=lambda m: m.get("rank", 0), default=None)
+
+    work, quick = best("work"), best("quick")
+    if work and quick:
         return "two", quick["id"], work["id"]
-    # No card, or one too small for a work model: the quick one does it all.
-    only = work or quick
+    only = (
+        work
+        or quick
+        or min((m for m in models if m["quick"]), key=lambda m: m["vram_gb"], default=None)
+    )
     return "one", "", only["id"] if only else ""
 
 
