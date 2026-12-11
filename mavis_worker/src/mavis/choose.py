@@ -145,6 +145,15 @@ def label(m: dict, card: float) -> str:
     return f"{m['name']}, {m['size_gb']} GB download. {m['about']}{warn}"
 
 
+def progress(done: int, have: int, total: int, started: float) -> None:
+    """How far, how fast and how long to go, so a slow download doesn't
+    look stuck."""
+    speed = (done - have) / max(time.monotonic() - started, 0.1)
+    left = f", about {(total - done) / speed / 60:.0f} min left" if total and speed else ""
+    share = f"{done * 100 // total}% of {total / 1e9:.1f} GB" if total else f"{done / 1e9:.2f} GB"
+    print(f"\r  {share} at {speed / 1e6:.1f} MB/s{left}    ", end="", flush=True)
+
+
 def download(url: str, target: Path) -> None:
     """To `target`, through a .part file so a cut download isn't taken for
     whole. A stopped or stalled download carries on where it left off."""
@@ -160,16 +169,11 @@ def download(url: str, target: Path) -> None:
                     have = 0  # the server sent it all again
                 total = have + int(response.headers.get("Content-Length") or 0)
                 with part.open("ab" if have else "wb") as out:
-                    done = have
-                    while chunk := response.read(1 << 20):
+                    done, started = have, time.monotonic()
+                    while chunk := response.read(1 << 18):
                         out.write(chunk)
                         done += len(chunk)
-                        if total:
-                            print(
-                                f"\r  {done * 100 // total}% of {total / 1e9:.1f} GB",
-                                end="",
-                                flush=True,
-                            )
+                        progress(done, have, total, started)
             print()
             part.replace(target)
             return
@@ -339,4 +343,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("\nStopped. Run this again to carry on where the download left off.")
+        sys.exit(130)
