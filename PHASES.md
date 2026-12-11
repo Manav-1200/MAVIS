@@ -960,6 +960,7 @@ Next, in order:
   - [x] Faster answers: look-up results told by the quick model in words (about 1 s, against 10–18 s through the work model); a task's step thinks for at most 192 tokens.
   - [x] Quicker simple answers: hearing on the graphics card beside the quick model, spoken replies without a grammar.
   - [x] Twenty-first run fixes: the time and device state next to the question, a part already done doesn't stop the rest, "stop" as something to do, CUDA libraries for hearing on the card.
+  - [x] Whole-project review: questions sorted by where the answer is (facts, computer, online), look-ups and "remember this" without the work model, a quiet "stop" with nothing playing, root commands given time to finish and the package manager its answer, the quick model loaded again as soon as the work model leaves.
   - [ ] Progress updates during long tasks.
   - [ ] Nineteenth hardware run.
 - [ ] **2. The open action.** Built ahead of the seventh run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones need a spoken yes. Then multi-step tasks: plan, act, read the result, carry on.
@@ -1213,7 +1214,7 @@ Models by machine (chosen by the install script, changeable in `config/config.to
 
 ### B. Definition of Done for Each Phase
 
-- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-11-25: 275 + 277 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
+- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-11: 381 + 384 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
 - [ ] Python code passes `ruff` pre-commit
 - [ ] Feature documented in `PHASES.md`, with the reasons in `DECISIONS.md`
 - [ ] E2E test script exists and passes
