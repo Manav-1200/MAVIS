@@ -51,9 +51,9 @@ enabled = true
 device = "auto"
 
 [stt]
-# "parakeet": NVIDIA's Parakeet TDT 0.6B, on the processor (about 0.3 s).
-# More accurate than Whisper, and it doesn't invent words over silence.
-# Its files go in parakeet_path; without them, Whisper below hears.
+# What hears you, chosen with `python -m mavis.choose` (the choices are in
+# config/models.toml). "parakeet": Parakeet TDT 0.6B, on the processor.
+# Its files are in parakeet_path; without them, Whisper below hears.
 engine = "parakeet"
 parakeet_path = "~/.local/share/mavis/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 # Whisper, with engine = "whisper" or without Parakeet's files.
@@ -81,12 +81,15 @@ search_url = "https://www.google.com/search?q={query}"
 [ai]
 provider = "local"
 
+# The language models are chosen with `python -m mavis.choose`: one for
+# everything, or a quick one plus a work one. The choices are in
+# config/models.toml; any GGUF file's path works here too.
+
 [builtin]
-# The built-in model: everyday things (actions, questions about the
+# The quick, built-in model: everyday things (actions, questions about the
 # computer, chat, the yes check), loaded whenever the work model isn't:
-# only one of them is on the graphics card at a time. Without this file,
-# the work model below does everything.
-# Qwen3.5-2B, Q4_K_M (about 1.3 GB). If it's missing, Qwen3-1.7B is used.
+# only one of them is on the graphics card at a time. Empty: one model,
+# and the work model below does everything.
 path = "~/.local/share/mavis/models/Qwen3.5-2B-Q4_K_M.gguf"
 # -1: on the graphics card if there is one; otherwise it runs on the processor.
 n_gpu_layers = -1
@@ -96,9 +99,7 @@ n_ctx = 8192
 
 [model]
 # The work model: what the built-in model hands over (thinking, commands,
-# look-ups, files, plans), loaded only then.
-# Qwen3.5-4B, Q4_K_M (about 2.7 GB). If the file is missing, the worker
-# tries Qwen3-4B, Qwen2.5, Phi-3 and TinyLlama files in the same folder.
+# look-ups, files, plans), loaded only then. With one model, everything.
 path = "~/.local/share/mavis/models/Qwen3.5-4B-Q4_K_M.gguf"
 # How much conversation the model can see at once, in tokens. 8192 keeps
 # it on a 6 GB card.
