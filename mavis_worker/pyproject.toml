@@ -5,7 +5,11 @@ version = "0.3.0"
 description = "MAVIS AI inference worker"
 requires-python = ">=3.10"
 dependencies = [
-    "llama-cpp-python>=0.2.90",
+    # 0.3.38 is the first that runs Qwen3.5.
+    "llama-cpp-python>=0.3.38",
+    # Parakeet, for hearing; faster-whisper stays for its speech check
+    # and as the fallback.
+    "sherpa-onnx>=2.0.4",
     "faster-whisper>=1.0.0",
     "kokoro>=0.9.4",
     "soundfile>=0.12.1",
