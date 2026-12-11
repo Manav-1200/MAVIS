@@ -1,0 +1,101 @@
+# config/models.toml
+# ============================================================================
+# The models MAVIS can use, offered by `python -m mavis.choose`.
+# ============================================================================
+# Add any model here and it's offered too. The choice itself is written
+# to config.toml ([builtin], [model] and [stt]).
+#
+# Language models:
+#   file, url  where it comes from and what it's saved as
+#   size_gb    the download
+#   vram_gb    graphics card memory it needs to run whole on the card
+#   quick      fast enough for everyday requests (the built-in model)
+#   work       good enough for thinking, commands and look-ups
+# ============================================================================
+
+# Where downloaded models are kept.
+folder = "~/.local/share/mavis/models"
+
+[[language]]
+id = "qwen3.5-2b"
+name = "Qwen3.5-2B"
+file = "Qwen3.5-2B-Q4_K_M.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
+size_gb = 1.3
+vram_gb = 2.0
+quick = true
+work = false
+about = "Fast. Everyday requests in under a second; runs on any computer."
+
+[[language]]
+id = "qwen3.5-4b"
+name = "Qwen3.5-4B"
+file = "Qwen3.5-4B-Q4_K_M.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+size_gb = 2.7
+vram_gb = 3.5
+quick = true
+work = true
+about = "Accurate at choosing actions. Good alone on a 4 GB card or more."
+
+[[language]]
+id = "qwen3.5-9b"
+name = "Qwen3.5-9B"
+file = "Qwen3.5-9B-Q4_K_M.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+size_gb = 5.7
+vram_gb = 7.0
+quick = false
+work = true
+about = "The most capable here. Needs an 8 GB card or more."
+
+[[language]]
+id = "qwen3-1.7b"
+name = "Qwen3-1.7B (older)"
+file = "Qwen_Qwen3-1.7B-Q4_K_M.gguf"
+url = "https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen_Qwen3-1.7B-Q4_K_M.gguf"
+size_gb = 1.1
+vram_gb = 2.0
+quick = true
+work = false
+about = "The previous quick model."
+
+[[language]]
+id = "qwen3-4b"
+name = "Qwen3-4B (older)"
+file = "Qwen3-4B-Q4_K_M.gguf"
+url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+size_gb = 2.5
+vram_gb = 3.5
+quick = false
+work = true
+about = "The previous work model."
+
+# Hearing. "parakeet" models are folders unpacked from an archive;
+# "whisper" ones download themselves on first start.
+
+[[speech]]
+id = "parakeet-en"
+name = "Parakeet TDT 0.6B v2, English"
+engine = "parakeet"
+folder = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"
+size_gb = 0.5
+about = "The most accurate for English, about 0.3 s on the processor."
+
+[[speech]]
+id = "parakeet-multi"
+name = "Parakeet TDT 0.6B v3, 25 European languages"
+engine = "parakeet"
+folder = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
+size_gb = 0.5
+about = "English and 24 other European languages."
+
+[[speech]]
+id = "whisper-small-en"
+name = "Whisper small.en"
+engine = "whisper"
+model = "small.en"
+size_gb = 0.5
+about = "The earlier engine. Needs the graphics card to be quick."
