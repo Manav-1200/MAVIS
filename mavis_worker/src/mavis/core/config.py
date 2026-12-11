@@ -80,12 +80,12 @@ class AppConfig:
             # The same models and settings as config/config.toml, for when
             # that file is missing.
             "builtin": {
-                "path": "~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf",
+                "path": "~/.local/share/mavis/models/Qwen3.5-2B-Q4_K_M.gguf",
                 "n_ctx": 8192,
                 "n_gpu_layers": -1,
             },
             "model": {
-                "path": "~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf",
+                "path": "~/.local/share/mavis/models/Qwen3.5-4B-Q4_K_M.gguf",
                 "n_ctx": 8192,
                 "n_gpu_layers": -1,
                 "think": True,
@@ -95,6 +95,7 @@ class AppConfig:
                 "idle_timeout": 1800,
                 "work_idle_timeout": 90,
             },
+            "stt": {"engine": "parakeet", "model": "small.en", "device": "auto"},
         }
 
     def _validate(self) -> None:
