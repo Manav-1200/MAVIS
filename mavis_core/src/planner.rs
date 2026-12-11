@@ -663,6 +663,11 @@ fn split_calls(action: &str, call: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Nothing needed doing because it's already so: not a failure.
+fn already_so(fact: &str) -> bool {
+    fact.starts_with("Nothing was done:") && fact.contains(" already ")
+}
+
 /// What a look-up online found, or why it found nothing, as the model is told.
 fn looked_up_fact(payload: &serde_json::Value) -> String {
     let query = payload["query"].as_str().unwrap_or_default();
@@ -1618,6 +1623,12 @@ impl Planner {
                     event_type: EventType::PlanReady,
                     payload: serde_json::json!({ "plan": with_tell(plan, line.trim()), "did": call.trim() }),
                 });
+            }
+            // Already so ("already on workspace 2") is a part done: the rest
+            // of the request goes on. It stopped the rest before.
+            Err(fact) if already_so(&fact) && self.has_steps_left() => {
+                self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
+                Box::pin(self.next_step(said)).await;
             }
             // In a task, the model hears why and may try another way.
             Err(fact) if self.in_task() => self.task_next(said, fact).await,
@@ -4037,6 +4048,22 @@ mod tests {
         assert!(!planner.in_task(), "moved on");
         assert_eq!(*planner.last_said.lock().unwrap(), "open webby");
         assert_eq!(plans(&mut rx).len(), 1, "and it's done");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A part that's already so ("already on workspace 2") doesn't stop the
+    /// rest of the request.
+    #[tokio::test]
+    async fn a_part_already_done_doesnt_stop_the_rest() {
+        let (planner, mut rx, dir) = planner_with_pending_change("already_part");
+        planner.working.write().await.active_workspace = Some(2);
+        let said = "go to workspace 2 and open webby";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("workspace 2\nopen Webby", said)).await.unwrap();
+        let ran = plans(&mut rx);
+        assert_eq!(ran.len(), 1, "webby still opened: {:?}", ran);
+        assert!(ran[0].to_string().contains("\"type\":\"app\""));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
