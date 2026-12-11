@@ -457,6 +457,16 @@ class WorkerServer:
             flush=True,
         )
 
+    def _quick_model_back(self) -> None:
+        """The built-in model loaded and primed once the work model is gone.
+        Best effort: the next request loads it anyway."""
+        if self.builtin is None or self.engine.is_loaded:
+            return
+        try:
+            self.builtin.warm_up(self.system_prompt)
+        except (RuntimeError, OSError, ValueError) as exc:
+            print(f"[worker] Built-in model not loaded early: {exc}", flush=True)
+
     def _room_for_work(self) -> None:
         """The work model takes the card alone: the quick model and the
         card's copy of hearing make way (the processor hears meanwhile)."""
@@ -775,7 +785,11 @@ class WorkerServer:
             ):
                 print("[worker] Work model unused; unloading it.", flush=True)
                 self.engine.unload()
-                asyncio.get_event_loop().run_in_executor(self.stt_executor, self._gpu_hearing)
+                loop = asyncio.get_event_loop()
+                loop.run_in_executor(self.stt_executor, self._gpu_hearing)
+                # The quick model back now, not at the next request: that
+                # one waited a second or two for it to load.
+                loop.run_in_executor(self.llm_executor, self._quick_model_back)
             everyday = self.builtin if self.builtin and not self.engine.is_loaded else self.engine
             # STT model stays permanently loaded (Phase 5 latency fix).
             llm_idle = now - self.last_activity > self.idle_timeout
