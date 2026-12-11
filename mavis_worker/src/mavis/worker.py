@@ -39,7 +39,6 @@ from mavis.inference import (
 )
 from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
-from mavis.stt.parakeet import DOWNLOAD as PARAKEET_DOWNLOAD
 from mavis.stt.parakeet import ParakeetEngine
 from mavis.stt.parakeet import missing as parakeet_missing
 from mavis.tts.engine import TTSEngine
@@ -97,14 +96,16 @@ def _builtin_engine(config, threads: int) -> LlamaEngine | None:
     """The built-in model ([builtin] in config.toml), or None when it isn't
     set or its file is missing: then the work model does everything."""
     path = config.get("builtin.path")
-    if not path or not Path(path).expanduser().exists():
-        # The one before Qwen3.5-2B, if it's still there.
-        earlier = Path("~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf").expanduser()
-        if not earlier.exists():
-            print("[worker] No built-in model; the work model does everything.", flush=True)
-            return None
-        print(f"[worker] {path} isn't there; using {earlier.name}", flush=True)
-        path = str(earlier)
+    if not path:
+        print("[worker] One model: the work model does everything.", flush=True)
+        return None
+    if not Path(path).expanduser().exists():
+        print(
+            f"[worker] No built-in model at {path}; the work model does everything. "
+            "Choose models with: python -m mavis.choose",
+            flush=True,
+        )
+        return None
     return LlamaEngine(
         model_path=path,
         n_gpu_layers=config.get("builtin.n_gpu_layers", -1),
@@ -473,15 +474,14 @@ class WorkerServer:
     def _parakeet(self, share: int) -> ParakeetEngine | None:
         """Parakeet when it's chosen ([stt] engine) and its files are there;
         else None, and Whisper hears."""
-        if self.config.get("stt.engine", "parakeet") != "parakeet":
+        if self.config.get("stt.engine", "whisper") != "parakeet":
             return None
-        folder = self.config.get("stt.parakeet_path", "") or None
-        engine = ParakeetEngine(folder, threads=share) if folder else ParakeetEngine(threads=share)
-        gone = parakeet_missing(str(engine.model_dir))
+        folder = str(self.config.get("stt.parakeet_path", "") or "")
+        gone = parakeet_missing(folder) if folder else ["the folder"]
         if gone:
             print(
-                f"[stt] Parakeet isn't in {engine.model_dir}; Whisper hears instead. "
-                f"To get it: {PARAKEET_DOWNLOAD}",
+                f"[stt] Parakeet isn't at {folder or '(none set)'}; Whisper hears instead. "
+                "Choose models with: python -m mavis.choose",
                 flush=True,
             )
             return None
@@ -491,7 +491,7 @@ class WorkerServer:
             print("[stt] sherpa-onnx isn't installed; Whisper hears instead.", flush=True)
             return None
         print("[stt] Hearing with Parakeet, on the processor", flush=True)
-        return engine
+        return ParakeetEngine(folder, threads=share)
 
     def _quick_model_back(self) -> None:
         """The built-in model loaded and primed once the work model is gone.
