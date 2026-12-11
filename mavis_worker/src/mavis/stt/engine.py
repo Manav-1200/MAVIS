@@ -83,6 +83,64 @@ def _preload_cuda_libraries() -> None:
         waiting = failed
 
 
+def prepare_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray | None:
+    """The level brought inside full scale, and None when the speech check
+    finds no speech in it. Both speech engines hear only what passes."""
+    duration = audio.size / sample_rate
+
+    # Bring the level back inside range before anything looks at it.
+    #
+    # Audio has been arriving at peak 2.2–2.3 — more than twice full
+    # scale — because the capture gain is set above 100%. Whisper and
+    # the speech detector both expect samples in [-1, 1]; feeding them
+    # double that distorts everything downstream of it. Scaling can't
+    # restore a waveform the microphone itself squared off, but where
+    # the overshoot came from gain applied after capture, which a peak
+    # well above 1.0 suggests, this recovers it exactly.
+    peak_in = float(np.abs(audio).max())
+    if peak_in > 1.0:
+        audio = (audio / peak_in) * 0.95
+        print(
+            f"[stt] Input at {peak_in:.2f}× full scale — scaled down. "
+            "Lower the capture gain a step: wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 10%-",
+            flush=True,
+        )
+
+    gate = _speech_gate_enabled()
+    if gate:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        speech = get_speech_timestamps(audio, VadOptions(**SPEECH_GATE_OPTIONS))
+        speech_s = sum(t["end"] - t["start"] for t in speech) / sample_rate
+        peak = float(np.abs(audio).max())
+        logger.info(
+            "STT input: %.2fs audio, %.2fs speech in %d region(s), peak=%.3f",
+            duration,
+            speech_s,
+            len(speech),
+            peak,
+        )
+        if peak >= 0.99 and peak_in <= 1.0:
+            # A peak at exactly 1.000 means the signal is hitting the
+            # ceiling and the waveform is being squared off. Whisper degrades badly on that, and
+            # no threshold or model change compensates — the input has
+            # to be quieter.
+            print(
+                f"[stt] Microphone is CLIPPING (peak {peak:.2f}, should stay under 1.0). "
+                "Lower the input gain a step: wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 10%-",
+                flush=True,
+            )
+        if not speech:
+            print(
+                f"[stt] No speech in {duration:.2f}s of audio — not transcribing",
+                flush=True,
+            )
+            return None
+    else:
+        logger.info("STT input: %.2fs audio, speech gate OFF", duration)
+    return audio
+
+
 class STTEngine:
     """
     AI-agnostic STT wrapper. Currently backed by faster-whisper.
@@ -266,58 +324,10 @@ class STTEngine:
         if audio.size == 0:
             return "", 0.0
 
-        duration = audio.size / sample_rate
-
-        # Bring the level back inside range before anything looks at it.
-        #
-        # Audio has been arriving at peak 2.2–2.3 — more than twice full
-        # scale — because the capture gain is set above 100%. Whisper and
-        # the speech detector both expect samples in [-1, 1]; feeding them
-        # double that distorts everything downstream of it. Scaling can't
-        # restore a waveform the microphone itself squared off, but where
-        # the overshoot came from gain applied after capture, which a peak
-        # well above 1.0 suggests, this recovers it exactly.
-        peak_in = float(np.abs(audio).max())
-        if peak_in > 1.0:
-            audio = (audio / peak_in) * 0.95
-            print(
-                f"[stt] Input at {peak_in:.2f}× full scale — scaled down. "
-                "Lower the capture gain a step: wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 10%-",
-                flush=True,
-            )
-
+        audio = prepare_audio(audio, sample_rate)
+        if audio is None:
+            return "", 0.0
         gate = _speech_gate_enabled()
-        if gate:
-            from faster_whisper.vad import VadOptions, get_speech_timestamps
-
-            speech = get_speech_timestamps(audio, VadOptions(**SPEECH_GATE_OPTIONS))
-            speech_s = sum(t["end"] - t["start"] for t in speech) / sample_rate
-            peak = float(np.abs(audio).max())
-            logger.info(
-                "STT input: %.2fs audio, %.2fs speech in %d region(s), peak=%.3f",
-                duration,
-                speech_s,
-                len(speech),
-                peak,
-            )
-            if peak >= 0.99 and peak_in <= 1.0:
-                # A peak at exactly 1.000 means the signal is hitting the
-                # ceiling and the waveform is being squared off. Whisper degrades badly on that, and
-                # no threshold or model change compensates — the input has
-                # to be quieter.
-                print(
-                    f"[stt] Microphone is CLIPPING (peak {peak:.2f}, should stay under 1.0). "
-                    "Lower the input gain a step: wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 10%-",
-                    flush=True,
-                )
-            if not speech:
-                print(
-                    f"[stt] No speech in {duration:.2f}s of audio — not transcribing",
-                    flush=True,
-                )
-                return "", 0.0
-        else:
-            logger.info("STT input: %.2fs audio, speech gate OFF", duration)
 
         segments, info = self._model.transcribe(
             audio,
