@@ -74,8 +74,10 @@ def joined_list(text: str) -> str:
 # The most context each model was trained for; more than that only confuses it.
 TRAINED_CONTEXT = {"phi3": 4096, "tinyllama": 2048}
 
-# Fallback layers on the graphics card for a model other than the one
-# configured, which a full offload might not fit.
+# Prompt formats by the architecture a GGUF file records.
+ARCHITECTURES = [("qwen3", "qwen3"), ("qwen2", "chatml"), ("phi3", "phi3")]
+
+# Layers on the graphics card when the whole model doesn't fit there.
 FALLBACK_GPU_LAYERS = 20
 
 # Room kept free in the context beyond the reply.
@@ -168,27 +170,10 @@ class LlamaEngine:
             configured = Path(self._model_path).expanduser()
             if configured.exists():
                 return str(configured)
-
-        folder = Path.home() / ".local/share/mavis/models"
-        # The 4B models fit the card whole; older, bigger ones may not.
-        candidates = [
-            ("Qwen3.5-4B-Q4_K_M.gguf", True),
-            ("Qwen3-4B-Q4_K_M.gguf", True),
-            ("qwen2.5-3b-instruct-q4_k_m.gguf", False),
-            ("Phi-3-mini-4k-instruct-Q4_K_M.gguf", False),
-            ("tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", False),
-        ]
-        for name, fits in candidates:
-            if (folder / name).exists():
-                if not fits:
-                    self._n_gpu_layers = (
-                        min(self._n_gpu_layers, FALLBACK_GPU_LAYERS)
-                        if self._n_gpu_layers >= 0
-                        else FALLBACK_GPU_LAYERS
-                    )
-                return str(folder / name)
-
-        raise FileNotFoundError("No GGUF model found. Download one to ~/.local/share/mavis/models/")
+        raise FileNotFoundError(
+            f"No language model at {self._model_path or '(none set)'}. "
+            "Choose one with: python -m mavis.choose"
+        )
 
     def _detect_model_type(self, path: str) -> str:
         p = path.lower()
@@ -240,6 +225,13 @@ class LlamaEngine:
                 if i + 1 == len(ladder):
                     raise
                 print(f"[engine] Loading failed; retrying with {ladder[i + 1]} layers on the GPU")
+        # The file's own record of its architecture beats its name, which
+        # anyone can choose.
+        arch = str((self._llm.metadata or {}).get("general.architecture", "")).lower()
+        kind = next((k for a, k in ARCHITECTURES if arch.startswith(a)), None)
+        if kind and kind != self._model_name_hint:
+            print(f"[engine] Architecture {arch}: prompts as {kind}", flush=True)
+            self._model_name_hint = kind
         print("[engine] Model loaded.")
 
     def unload(self):
