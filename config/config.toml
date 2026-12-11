@@ -100,7 +100,7 @@ n_ctx = 8192
 [model]
 # The work model: what the built-in model hands over (thinking, commands,
 # look-ups, files, plans), loaded only then. With one model, everything.
-path = "~/.local/share/mavis/models/Qwen3.5-4B-Q4_K_M.gguf"
+path = "~/.local/share/mavis/models/Qwen3.5-9B-Q4_K_M.gguf"
 # How much conversation the model can see at once, in tokens. 8192 keeps
 # it on a 6 GB card.
 n_ctx = 8192
