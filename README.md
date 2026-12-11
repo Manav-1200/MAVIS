@@ -92,8 +92,8 @@ Full roadmap in [`PHASES.md`](PHASES.md). **Why** each thing is built the way it
 | Runtime | Rust, tokio, serde, rusqlite |
 | UI | minifb |
 | System | DBus, inotify, global hotkeys |
-| AI | Python, llama-cpp-python (0.3.38 or later), Qwen3.5-2B built in, Qwen3.5-4B for heavier work (Q4_K_M) |
-| STT | NVIDIA Parakeet TDT 0.6B through sherpa-onnx, on the processor; faster-whisper `small.en` as the fallback |
+| AI | Python, llama-cpp-python (0.3.38 or later); one or two GGUF models, chosen with `python -m mavis.choose` (suggested: Qwen3.5-2B built in, Qwen3.5-4B for work) |
+| STT | NVIDIA Parakeet TDT 0.6B through sherpa-onnx, on the processor, or faster-whisper; chosen the same way |
 | TTS | piper, kokoro |
 | Audio | cpal |
 | Memory search | SQLite FTS5 |
@@ -118,25 +118,24 @@ CMAKE_ARGS="-DGGML_CUDA=on" pip install "llama-cpp-python>=0.3.38" --force-reins
 python -m mavis
 ```
 
-Hearing uses Parakeet (about 480 MB, downloaded once). Without it, Whisper hears.
+**Choosing the models.** Run this once, in the worker's environment:
 
 ```bash
-cd ~/.local/share/mavis/models
-curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
-tar xjf sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
+python -m mavis.choose
 ```
 
-MAVIS uses two language models, downloaded once:
+It asks:
+- **How many language models:** one for everything, or two (a quick one for everyday requests, a bigger one for work). It suggests what fits your graphics card.
+- **Which ones,** from `config/models.toml`. Add a model there and it's offered too; any GGUF file's path can also go straight into `config/config.toml`.
+- **What hears you:** Parakeet (English, or 25 European languages) or Whisper.
 
-- **The built-in model, Qwen3.5-2B** (about 1.3 GB): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor, so MAVIS runs on any computer.
-- **The work model, Qwen3.5-4B** (about 2.7 GB): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and answering everything until it's unloaded 90 seconds after the last job handed to it (`work_idle_timeout` under `[worker]`); everyday requests meanwhile don't keep it loaded.
+It downloads what's missing into `~/.local/share/mavis/models` and writes the choice into `config/config.toml`. An installer can pass everything at once, for example `python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes`.
 
-```bash
-curl -L -o ~/.local/share/mavis/models/Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
-curl -L -o ~/.local/share/mavis/models/Qwen3.5-4B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
-```
+With two models:
+- **The built-in model** (`[builtin]`): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor.
+- **The work model** (`[model]`): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and unloaded 90 seconds after the last job handed to it (`work_idle_timeout` under `[worker]`).
 
-Without the built-in model, Qwen3-1.7B is used if it's there, else the work model does everything. Without the work model, the worker falls back to a Qwen3-4B, Qwen2.5-3B, Phi-3 or TinyLlama file in the same folder.
+With one model, `[builtin]`'s path is empty and the model under `[model]` does everything, staying loaded.
 
 **Working out what you want, then acting.** First the built-in model works out in one word whether you want something done, want to be told something, or are just talking:
 - **Talk** is answered straight away.
@@ -363,7 +362,7 @@ MAVIS_VAD_DEBUG=1 cargo run               # logs levels every ~3 s
 
 `VAD: calibrated — noise_floor=…` shows what MAVIS measured. While you talk, `peak=` should clearly exceed `start=`; while you're silent, `level=` should sit below `end=`. If speech barely clears `start=`, raise the mic (`wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.5`, say). If the room alone is near `start=`, lower it or reduce the noise — MAVIS can follow a noisy room, but it can't hear speech that isn't much louder than it. `room got louder mid-utterance` in the log means it caught itself listening to the room and recovered. `No speech in N s of audio` means the worker's speech detector heard only noise, so nothing was transcribed — which is how MAVIS avoids inventing words.
 
-**MAVIS often says it didn't catch what you said.** Check that Parakeet is in use: the worker's log says "Hearing with Parakeet" at start. If it says Whisper hears instead, Parakeet's files are missing (see Development). Also check the microphone level, below.
+**MAVIS often says it didn't catch what you said.** Check that Parakeet is in use: the worker's log says "Hearing with Parakeet" at start. If it says Whisper hears instead, run `python -m mavis.choose` to get it. Also check the microphone level, below.
 
 **A video opens but doesn't start.** Some browsers block videos with sound from starting on their own. Allow autoplay for the site in your browser's site settings.
 
