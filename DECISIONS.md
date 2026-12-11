@@ -76,6 +76,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - "Stop", or anything new said, ends it, and a step already on its way is dropped.
   - A task's step thinks briefly (192 tokens): what happened is already in front of the model, and every thought token is time on a laptop card.
   - Apps are opened with `open`, never through a command. Each app gets its own process group, so it outlives MAVIS.
+- **The time and the device's state are said twice:** with the other facts in the system prompt, and again right before what the user asked. Only at the top of a long prompt, the quick model looked the time up online.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
 
