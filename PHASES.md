@@ -961,6 +961,7 @@ Next, in order:
   - [x] Quicker simple answers: hearing on the graphics card beside the quick model, spoken replies without a grammar.
   - [x] Twenty-first run fixes: the time and device state next to the question, a part already done doesn't stop the rest, "stop" as something to do, CUDA libraries for hearing on the card.
   - [x] Whole-project review: questions sorted by where the answer is (facts, computer, online), look-ups and "remember this" without the work model, a quiet "stop" with nothing playing, root commands given time to finish and the package manager its answer, the quick model loaded again as soon as the work model leaves.
+  - [x] New models: Parakeet TDT 0.6B for hearing, Qwen3.5-2B built in, Qwen3.5-4B for work, with saved states so Qwen3.5 doesn't read each prompt whole. Waiting on hardware.
   - [ ] Progress updates during long tasks.
   - [ ] Nineteenth hardware run.
 - [ ] **2. The open action.** Built ahead of the seventh run ([DECISIONS §3](DECISIONS.md#3-understanding-the-model-decides-code-checks)): the model writes a command for anything the catalogue and the facts don't cover, reads its output and answers or acts again, up to three times. Read-only commands run without asking. Waiting on hardware. Beyond the catalogue, the model can propose its own command for anything the catalogue doesn't cover. Everything goes through the risk gate: harmless commands run, risky ones are explained in plain words and wait for a yes, root goes through `pkexec`, irreversible ones need a spoken yes. Then multi-step tasks: plan, act, read the result, carry on.
@@ -1227,8 +1228,8 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 | Component | Max RAM | Max VRAM | Notes |
 |-----------|---------|----------|-------|
-| LLM (Qwen2.5-3B, Q4_K_M) | 3 GB | 3 GB | Fully on the graphics card |
-| STT (faster-whisper small.en) | 1 GB | 0 GB | CPU-only, `int8` |
+| LLM (Qwen3.5-2B built in, or Qwen3.5-4B for work, Q4_K_M) | 3 GB | 3 GB | One at a time, fully on the graphics card |
+| STT (Parakeet TDT 0.6B, int8) | 1 GB | 0 GB | On the processor |
 | Embeddings (MiniLM) | 300 MB | 0 GB | Not used — memory search is SQLite FTS5 (Phase 7) |
 | Vision (YOLO / small DETR) | 200 MB | 2 GB | Optional; unload when idle |
 | Rust runtime + UI | 200 MB | 0 GB | Orb, event bus, context engine |
