@@ -25,6 +25,7 @@ from .prompts import (
     with_answer,
     without_confirm,
 )
+from .states import PromptStates
 
 try:
     from llama_cpp import Llama
@@ -157,6 +158,10 @@ class LlamaEngine:
         self._n_ctx = n_ctx
         self._llm: Llama | None = None
         self._model_name_hint: str = ""
+        # Saved states, for a model that can't keep part of a prompt.
+        self._states = PromptStates()
+        # The prompt so far that this request's prompts share.
+        self._shared = ""
 
     def _resolve_model_path(self) -> str:
         if self._model_path:
@@ -164,21 +169,24 @@ class LlamaEngine:
             if configured.exists():
                 return str(configured)
 
-        self._n_gpu_layers = (
-            min(self._n_gpu_layers, FALLBACK_GPU_LAYERS)
-            if self._n_gpu_layers >= 0
-            else FALLBACK_GPU_LAYERS
-        )
+        folder = Path.home() / ".local/share/mavis/models"
+        # The 4B models fit the card whole; older, bigger ones may not.
         candidates = [
-            Path.home() / ".local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf",
-            Path.home() / ".local/share/mavis/models/qwen2.5-3b-instruct-q4_k_m.gguf",
-            Path.home() / ".local/share/mavis/models/Phi-3-mini-4k-instruct-Q4_K_M.gguf",
-            Path.home() / ".local/share/mavis/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+            ("Qwen3.5-4B-Q4_K_M.gguf", True),
+            ("Qwen3-4B-Q4_K_M.gguf", True),
+            ("qwen2.5-3b-instruct-q4_k_m.gguf", False),
+            ("Phi-3-mini-4k-instruct-Q4_K_M.gguf", False),
+            ("tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", False),
         ]
-
-        for candidate in candidates:
-            if candidate.exists():
-                return str(candidate)
+        for name, fits in candidates:
+            if (folder / name).exists():
+                if not fits:
+                    self._n_gpu_layers = (
+                        min(self._n_gpu_layers, FALLBACK_GPU_LAYERS)
+                        if self._n_gpu_layers >= 0
+                        else FALLBACK_GPU_LAYERS
+                    )
+                return str(folder / name)
 
         raise FileNotFoundError("No GGUF model found. Download one to ~/.local/share/mavis/models/")
 
@@ -243,6 +251,7 @@ class LlamaEngine:
                 self._llm._cache = None
             del self._llm
             self._llm = None
+            self._states.clear()
             for _ in range(3):
                 gc.collect()
             try:
@@ -288,7 +297,10 @@ class LlamaEngine:
                 break
         try:
             started = time.perf_counter()
-            self._llm.create_completion(prompt=prefix, max_tokens=1, temperature=0.0)
+            if PromptStates.needed(self._llm):
+                self._states.prime(self._llm, prefix)
+            else:
+                self._llm.create_completion(prompt=prefix, max_tokens=1, temperature=0.0)
             print(
                 f"[engine] System prompt prefilled in {time.perf_counter() - started:.2f}s",
                 flush=True,
@@ -493,12 +505,23 @@ class LlamaEngine:
         stop: list[str] | None = None,
     ) -> dict[str, Any]:
         self.load_model()
-        return self._llm(
-            prompt=prompt,
+        return self._run(
+            prompt,
             max_tokens=max_tokens,
             temperature=temperature,
             stop=stop or [],
         )
+
+    def _run(self, prompt: str, **settings):
+        """The model on a prompt, from a saved state where that saves work."""
+        self._states.prime(self._llm, prompt, self._shared)
+        return self._llm(prompt=prompt, **settings)
+
+    def _share(self, messages: list[dict[str, str]]) -> None:
+        """What this request's prompts all start with: everything before
+        what was just said."""
+        before = self._format_chat_prompt(messages[:-1]) if len(messages) > 1 else None
+        self._shared = before.rsplit("<|im_start|>assistant\n", 1)[0] if before else ""
 
     @staticmethod
     def _reply_complete(text: str) -> bool:
@@ -574,8 +597,8 @@ class LlamaEngine:
     ) -> tuple[str, str, int, float | None]:
         # Words only: a call or a thought starting ends the reply there.
         words_only = extra.get("grammar") is None
-        chunks = self._llm(
-            prompt=prompt,
+        chunks = self._run(
+            prompt,
             max_tokens=max_tokens,
             temperature=temperature,
             repeat_penalty=REPEAT_PENALTY,
@@ -601,8 +624,8 @@ class LlamaEngine:
         thought in place, ready for the answer, and the thought."""
         before = prompt.removesuffix(NO_THOUGHT) + THINK_OPEN
         started = time.perf_counter()
-        chunks = self._llm(
-            prompt=before,
+        chunks = self._run(
+            before,
             max_tokens=budget,
             temperature=THINK_TEMPERATURE,
             repeat_penalty=REPEAT_PENALTY,
@@ -625,8 +648,8 @@ class LlamaEngine:
         """A one-word answer to a check put as the last messages."""
         prompt = self._format_chat_prompt(messages)
         started = time.perf_counter()
-        out = self._llm(
-            prompt=prompt,
+        out = self._run(
+            prompt,
             max_tokens=4,
             temperature=0.0,
             stop=self._get_stop_tokens(),
@@ -687,8 +710,8 @@ class LlamaEngine:
         question, grammar = decide_prompt(self._think, answering)
         prompt = self._format_chat_prompt([*messages, {"role": "user", "content": question}])
         started = time.perf_counter()
-        out = self._llm(
-            prompt=prompt,
+        out = self._run(
+            prompt,
             # The grammar ends it after one word; a word can take several tokens.
             max_tokens=8,
             temperature=0.0,
@@ -725,6 +748,7 @@ class LlamaEngine:
         started = time.perf_counter()
         deciding = decide and self.decides
         messages = self._fit(messages, max_tokens + (THINK_TOKENS if deciding else 0))
+        self._share(messages)
 
         manual_prompt = self._format_chat_prompt(messages)
         if manual_prompt is not None:
@@ -871,6 +895,7 @@ class LlamaEngine:
         self.load_model()
         started = time.perf_counter()
         messages = self._fit(messages, max_tokens + THINK_TOKENS)
+        self._share(messages)
         prompt = self._format_chat_prompt(messages)
         if prompt is None:
             return self.chat(messages, max_tokens, temperature, grammar)
