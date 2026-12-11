@@ -91,7 +91,9 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **The built-in model, Qwen3-1.7B,** is always loaded. It handles what the user wants, named actions, replies, the yes check and summaries.
   - **The work model, Qwen3-4B,** is loaded only for what the built-in model hands over: thinking, commands, look-ups and plans. It's unloaded 90 seconds after its last job.
   - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
-- **Why these:** in fixed checks, Qwen3-4B was the most accurate model that fits a 6 GB card (8 of 10, against 5 for Qwen2.5-3B and 6 for Qwen3-4B-Instruct-2507). Qwen3-0.6B made up answers. The 1.7B makes everyday requests take under a second of model time.
+- **Why these: Qwen3.5-2B and Qwen3.5-4B** (December 2026), replacing Qwen3-1.7B and Qwen3-4B. Most bugs over a month of runs were the 1.7B choosing wrong among some 45 actions; each was fixed with more help around it, and the next run found another. Qwen3.5-4B came top in a public test of 13 local models on tool calling (97.5%, against 85% for Qwen3-8B), including declining when no action fits. Earlier, in fixed checks, Qwen3-4B had beaten Qwen2.5-3B (8 of 10 against 5); Qwen3-0.6B made up answers.
+- **Calls stay in the JSON format** (`{"name": …, "arguments": …}` in `<tool_call>`), not Qwen3.5's own XML one. The grammar holds the model to it either way, and the core, the history and the checks all read JSON.
+- **Saved states for Qwen3.5.** It's a hybrid model: most layers keep a running state instead of a per-token memory, so llama.cpp can't cut back to a shared start and would read each prompt whole. A request asks the model two or three times, each time with the same instructions and conversation first. The state is saved after the instructions and after the conversation, and put back before each prompt (`inference/states.py`). `MAVIS_KEEP_STATES=0` turns it off.
 - **The route a request takes:**
   1. A one-word check of what they want: do, tell or chat. For a question, a second one: where its answer is (facts, computer or online).
   2. Chat, and a question the facts answer, are answered at once.
@@ -117,7 +119,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Speech not meant for MAVIS isn't answered, kept or logged.
   - A model check of "was that said to me?" was tried and dropped: it needed the 4B loaded all day.
 - **A hotkey switches listening off and on**; the user binds it in their compositor.
-- **Hearing goes where there's room.** On the graphics card beside the quick model, it takes about 0.2 s. On the processor, it took 1.1–1.5 s of every answer. While the work model is loaded, the card has no room (all three no longer fit), so the processor hears; the card's copy comes back when the work model leaves. If the card can't take it at all, the processor hears.
+- **Hearing is Parakeet TDT 0.6B, on the processor** (December 2026), through sherpa-onnx. In public tests it's more accurate than Whisper large-v3; it reads the audio in one pass, so it can't write sentences over silence; and it takes about 0.3 s on the processor, so the graphics card is left to the language models. Its word boosting made no difference in checks, so app names aren't passed to it. Whisper `small.en` stays as the fallback, on the card beside the quick model when there's room.
 - **The voice is Kokoro,** spoken sentence by sentence so the first sentence starts sooner.
 - **"I didn't catch that"** below a confidence threshold, instead of answering a guess.
 
