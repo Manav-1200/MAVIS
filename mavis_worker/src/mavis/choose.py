@@ -109,6 +109,14 @@ def fetch_speech(s: dict, folder: Path) -> Path:
     return target
 
 
+def short(path: Path) -> str:
+    """With ~ for the home folder, so config.toml holds no one's username."""
+    try:
+        return "~/" + str(path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
 def set_value(text: str, section: str, key: str, value: str) -> str:
     """`key = "value"` in [section], keeping every comment around it."""
     line = f'{key} = "{value}"'
@@ -204,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             target = folder / m["file"]
             if not args.no_download:
                 target = fetch_language(m, folder)
-            paths[role] = str(target)
+            paths[role] = short(target)
     if heard["engine"] == "parakeet" and not args.no_download:
         fetch_speech(heard, folder)
 
@@ -217,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     text = set_value(text, "model", "path", paths["model"])
     text = set_value(text, "stt", "engine", heard["engine"])
     if heard["engine"] == "parakeet":
-        text = set_value(text, "stt", "parakeet_path", str(folder / heard["folder"]))
+        text = set_value(text, "stt", "parakeet_path", short(folder / heard["folder"]))
     else:
         text = set_value(text, "stt", "model", heard["model"])
     config.write_text(text)
