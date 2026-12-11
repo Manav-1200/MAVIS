@@ -21,6 +21,7 @@ What changed in MAVIS, and why, in plain words.
 - **Questions about the computer:**
   - Device state is a fact read for every request: battery, volume, brightness, Wi-Fi and its network, Bluetooth and paired devices, what's playing, system usage and free disk space.
   - Anything else is found with a command the model writes. It reads the output and answers, up to three tries.
+  - Every question is first sorted by where its answer is: the facts, this computer, or the internet. The facts are answered at once, the internet is always looked up, and nothing on this computer is looked up online.
   - A question can "answer" instead of acting, so it never changes anything.
 - **MAVIS says everything in its own words,** including failures, refusals, questions and system news. Actions report facts; the model tells them.
 - **No claims without actions:** a reply saying it did or tried something, when nothing ran, is worded again.
@@ -37,10 +38,10 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
-- "What time is it?" looked up online, and "how much battery is left?" read the update history. The time and the device's state were at the top of a long prompt, so the quick model missed them. They're now repeated right before what you asked, with a rule never to look them up.
+- "What time is it?" looked up online, and "how much battery is left?" read the update history. Choosing among some 45 functions, the quick model picked the wrong kind. A question is now first sorted by where its answer is (one word: facts, computer or online), and the time and device state are repeated right before what you asked. What the computer is (its system and tools) used to crowd them out of that note; it's now kept apart.
 - A part that was already so ("already on workspace 2") stopped the rest of the request. It now counts as done, and the next part runs.
 - "Stop" said when MAVIS wasn't talking was answered with "I'll stop talking"; it's now taken as something to do.
-- "Hello, Mavis!": MAVIS calling you by its own name. Its name is taken out of its replies.
+- "Hello, Mavis!": MAVIS calling you by its own name. Its name is taken out of its replies, however it's written.
 - "Make Firefox full screen" when Firefox wasn't open: it's opened first, then made full screen once its window is there. The model often left out the "open".
 - "Try again" refused as naming nothing: an app named in your last few requests now counts as named.
 - "Firefox is open, all yours" said when Firefox wasn't open. The report examples all had one shape, which the small model copied; they're now worded differently, and one shows a half-done request told as half done.
@@ -68,7 +69,7 @@ What changed in MAVIS, and why, in plain words.
   - **Built-in: Qwen3-1.7B,** always loaded. It handles what you want, named actions, chat, the yes check and summaries, and runs on any computer.
   - **Work: Qwen3-4B,** loaded only for what's handed to it (thinking, commands, look-ups) and unloaded 90 seconds after its last job.
   - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
-- **The route a request takes:** first a one-word check of what you want (do, tell or chat). Chat is answered straight away. Calls are picked at once; only commands are thought through.
+- **The route a request takes:** first a one-word check of what you want (do, tell or chat), and for a question, where its answer is. Chat, and questions the facts answer, are answered straight away. Calls are picked at once; only commands are thought through.
 - **Simple tasks take under a second of model time** (0.6–0.9 s in checks, against 2–4.5 s before).
 - **Spoken replies have no grammar:** a grammar checks all of Qwen's 150,000 tokens at every step. Replies end at a call or a thought instead. If a reply starts with a call, it's asked again with the grammar.
 - **Lighter on the machine:** at most half the processor cores for everyday work, and models kept loaded while they're used. Each request logs its processor use.
@@ -85,7 +86,8 @@ What changed in MAVIS, and why, in plain words.
 **Fixed:**
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
 - The work model running mostly on the processor: two language models and the voice didn't fit on a 6 GB card.
-- Simple questions staying slow after a long job: the work model now leaves 90 seconds after its last job.
+- Simple questions staying slow after a long job: the work model now leaves 90 seconds after its last job, and the quick model is loaded again right then, not at your next request.
+- "Look up …" and "remember that …" loading the work model for several seconds. They're checked by code anyway (a fact must be what you said), so the quick model's pick is used.
 - "One moment" coming just before a quick answer, cancelled by another request's answer, or kept in the conversation.
 - A long pause after answers while it had more to say.
 - Release builds taking minutes: link-time optimisation is off.
@@ -185,6 +187,7 @@ The yes/no word lists were replaced by the model.
 
 **Fixed:**
 - "Update my system" asked about three times: it ran without root, failed, and was asked about again with `sudo`, then a second time for that. Root-only commands now get the password prompt up front, and one yes is enough.
+- Updates and installs stopped after 30 seconds, which could leave the system half updated, and the package manager waiting for a "y" nobody could type. Root commands now get 45 minutes, the one yes is passed on as the answer (`--noconfirm`, `-y`), `sudo …` commands get the same, and other actions no longer wait behind an update.
 - Questions that said nothing ("Should I run pacman -Syu? It might do something."): MAVIS now says in plain words what would run.
 - "Never mind that" to a question taken as something else; it's a no.
 - A plan wrapped differently being asked about instead of refused (`rm -rf /` needed only a "yes").
@@ -227,6 +230,7 @@ The yes/no word lists were replaced by the model.
 - **Small fixes for small models:** "open Brave" opens the app even if the model picks the website, and "close what you just opened" works.
 
 **Fixed:**
+- "Stop" with nothing playing answered "that didn't work, no media player is open". Pausing nothing is now quiet.
 - "Search for X" with no site opening YouTube: it now opens a web search. The web search action itself never opened anything, because its step reached the executor unresolved.
 - Launches and closes going to the wrong app:
   - "Open Thunar" opened Bulk Rename.
@@ -307,11 +311,10 @@ The yes/no word lists were replaced by the model.
 
 ### Known issues
 - **Not yet run on hardware:**
-  - the fixes from the twentieth run (stop, full screen opening the app, lists, one confirmation, faster look-up answers);
+  - the fixes from the twenty-first run and the whole-project review (questions sorted by where the answer is, quiet stop, root commands given time);
   - tasks worked through step by step;
-  - several parts per request;
-  - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built);
-  - the personality changes.
+  - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built).
+- **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
 - **Windows and macOS** app discovery and Sentinel sources are untested. The Fedora (RPM) parser is unverified.
 - **On the user's machine, every build recompiles all dependencies;** the cause hasn't been found yet.
 - **The personality isn't configurable yet.**
