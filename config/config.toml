@@ -51,13 +51,16 @@ enabled = true
 device = "auto"
 
 [stt]
-# Whisper model for speech recognition. "small.en" is English-only and
-# hears English better than "small" at the same speed (downloaded once,
-# about 460 MB). "medium.en" is better again, but roughly 3x slower on CPU.
+# "parakeet": NVIDIA's Parakeet TDT 0.6B, on the processor (about 0.3 s).
+# More accurate than Whisper, and it doesn't invent words over silence.
+# Its files go in parakeet_path; without them, Whisper below hears.
+engine = "parakeet"
+parakeet_path = "~/.local/share/mavis/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+# Whisper, with engine = "whisper" or without Parakeet's files.
+# "small.en" is English-only (downloaded once, about 460 MB).
 model = "small.en"
-# "auto": on the graphics card beside the quick model (about 0.2 s), on
-# the processor while the work model is loaded (about 1.3 s). "cpu" keeps
-# it on the processor always; "cuda" on the card always.
+# "auto": Whisper on the graphics card beside the quick model, on the
+# processor while the work model is loaded. "cpu" or "cuda" keep it there.
 device = "auto"
 compute_type = "int8"    # for "cpu" or "cuda" only ("float16" with cuda)
 
@@ -83,8 +86,8 @@ provider = "local"
 # computer, chat, the yes check), loaded whenever the work model isn't:
 # only one of them is on the graphics card at a time. Without this file,
 # the work model below does everything.
-# Qwen3-1.7B, Q4_K_M (about 1.3 GB).
-path = "~/.local/share/mavis/models/Qwen_Qwen3-1.7B-Q4_K_M.gguf"
+# Qwen3.5-2B, Q4_K_M (about 1.3 GB). If it's missing, Qwen3-1.7B is used.
+path = "~/.local/share/mavis/models/Qwen3.5-2B-Q4_K_M.gguf"
 # -1: on the graphics card if there is one; otherwise it runs on the processor.
 n_gpu_layers = -1
 # The instructions and the actions take about 3,500 tokens; 8192 leaves
@@ -94,13 +97,13 @@ n_ctx = 8192
 [model]
 # The work model: what the built-in model hands over (thinking, commands,
 # look-ups, files, plans), loaded only then.
-# Qwen3-4B, Q4_K_M (about 2.5 GB). If the file is missing, the worker
-# tries Qwen3, Qwen2.5, Phi-3 and TinyLlama files in the same folder.
-path = "~/.local/share/mavis/models/Qwen3-4B-Q4_K_M.gguf"
-# How much conversation the model can see at once, in tokens. Qwen3-4B's
-# memory for it is four times Qwen2.5-3B's, so 8192 keeps it on a 6 GB card.
+# Qwen3.5-4B, Q4_K_M (about 2.7 GB). If the file is missing, the worker
+# tries Qwen3-4B, Qwen2.5, Phi-3 and TinyLlama files in the same folder.
+path = "~/.local/share/mavis/models/Qwen3.5-4B-Q4_K_M.gguf"
+# How much conversation the model can see at once, in tokens. 8192 keeps
+# it on a 6 GB card.
 n_ctx = 8192
-# Let the model think before it acts or works something out (Qwen3 only).
+# Let the model think before it acts or works something out (Qwen3 and 3.5).
 # Off answers sooner on slow machines, but it picks wrong functions more.
 think = true
 # -1: the whole model on the graphics card. If it doesn't fit, the worker
