@@ -31,7 +31,7 @@ from mavis.core.config import REPO_CONFIG, AppConfig
 CATALOGUE = REPO_CONFIG.parent / "models.toml"
 # A download that sends nothing for this long is retried from where it was.
 STALL_SECONDS = 30
-ATTEMPTS = 5
+ATTEMPTS = 20
 
 
 def nvidia_gb() -> float:
@@ -175,6 +175,9 @@ def download(url: str, target: Path) -> None:
                         done += len(chunk)
                         progress(done, have, total, started)
             print()
+            # A connection the server closes early ends like a whole file.
+            if total and done < total:
+                raise ConnectionError(f"cut off at {done * 100 // total}%")
             part.replace(target)
             return
         except urllib.error.HTTPError as exc:
@@ -190,6 +193,10 @@ def download(url: str, target: Path) -> None:
 
 def fetch_language(m: dict, folder: Path) -> Path:
     target = folder / m["file"]
+    # Too small for what it should be: cut off, so carried on from there.
+    if target.exists() and target.stat().st_size < m["size_gb"] * 1e9 * 0.95:
+        print(f"{target.name} is incomplete; finishing it.")
+        target.replace(target.with_name(target.name + ".part"))
     if not target.exists():
         download(m["url"], target)
     return target
