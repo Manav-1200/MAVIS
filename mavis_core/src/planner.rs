@@ -623,7 +623,9 @@ type WaitingStep = (String, (String, String), std::time::Instant);
 /// asked about a second time with `sudo`.
 fn with_root(command: &str) -> String {
     let command = command.trim();
-    let words: Vec<&str> = command.split_whitespace().collect();
+    // "sudo …" is asked the same way; it skipped the answer-for-them below.
+    let bare = ["sudo ", "pkexec "].iter().find_map(|p| command.strip_prefix(p)).unwrap_or(command).trim();
+    let words: Vec<&str> = bare.split_whitespace().collect();
     let needs_root = match words.as_slice() {
         ["pacman", op, ..] => {
             let op = op.trim_start_matches('-');
@@ -641,10 +643,20 @@ fn with_root(command: &str) -> String {
         ["systemctl", verb, ..] => matches!(*verb, "start" | "stop" | "restart" | "enable" | "disable" | "mask" | "unmask"),
         _ => false,
     };
-    if needs_root {
-        format!("pkexec {}", command)
+    if !needs_root {
+        return command.to_string();
+    }
+    // The owner said yes once already; nobody can type "y" to a prompt
+    // here, so the package manager is told the answer.
+    let answer = match words[0] {
+        "pacman" => "--noconfirm",
+        "apt" | "apt-get" | "dnf" | "yum" => "-y",
+        _ => "",
+    };
+    if answer.is_empty() || words.contains(&answer) || words.contains(&"--yes") || words.contains(&"--assume-yes") {
+        format!("pkexec {}", bare)
     } else {
-        command.to_string()
+        format!("pkexec {} {}", bare, answer)
     }
 }
 
@@ -815,7 +827,7 @@ const ACTIONS: &[Action] = &[
     act("stop", "", "stop talking, or pause what's playing if you're quiet", None, false),
     act("confirm", "", "yes to the question you just asked", None, false),
     act("cancel", "", "no to the question you just asked", None, false),
-    act("system_changes", "<number>", "look up what changed on the system (updates, installs, removals) over that many days counting today (1 is today only; yesterday needs 2), to answer a question about it", None, false),
+    act("system_changes", "<number>", "look up what already changed on the system (updates, installs, removals) over that many days counting today (1 is today only; yesterday needs 2), to answer a question about it; updates still waiting to install are found with run_command", None, false),
     act("update_details", "", "look up the details of the system update you last mentioned, or the latest one, with the names of the packages, to answer a question about it", None, false),
     act("user_history", "<number>", "look up what the user did over that many days, to answer a question about their past", None, false),
     act("remember", "<fact>", "keep a lasting fact the user told you about themselves", None, false),
@@ -2235,12 +2247,14 @@ impl Planner {
         }
         if !speaking {
             info!("Planner: nothing of MAVIS's to stop — pausing media");
+            // Quiet: with nothing playing either, "stop" was answered with
+            // "that didn't work, no media player is open".
             self.bus.publish(Event {
                 id: uuid::Uuid::new_v4(),
                 timestamp: chrono::Utc::now(),
                 source: "planner".to_string(),
                 event_type: EventType::PlanReady,
-                payload: serde_json::json!({ "plan": [{"type": "system", "op": "media_pause"}] }),
+                payload: serde_json::json!({ "plan": [{"type": "system", "op": "media_pause", "quiet": true}] }),
             });
         }
         for (event_type, payload) in [
@@ -2450,7 +2464,10 @@ impl Planner {
 
         // What this computer is, so commands that look things up fit it.
         if let Some(profile) = system_profile() {
-            items.push(serde_json::json!({ "source": "system", "content": profile }));
+            // "machine": what it is, not how it is now; said apart from the
+            // battery and the rest, which crowded them out of the note
+            // read next to the question.
+            items.push(serde_json::json!({ "source": "machine", "content": profile }));
         }
         // Battery, sound, screen, Wi-Fi and Bluetooth now: questions about
         // them are answered from this instead of a command.
@@ -3934,15 +3951,24 @@ mod tests {
     /// Installing or updating software runs as root; looking doesn't.
     #[test]
     fn only_root_commands_get_the_password_prompt() {
-        assert_eq!(with_root("pacman -Syu"), "pkexec pacman -Syu");
-        assert_eq!(with_root("pacman -S alpha"), "pkexec pacman -S alpha");
-        assert_eq!(with_root("pacman -Rns alpha"), "pkexec pacman -Rns alpha");
-        assert_eq!(with_root("apt install alpha"), "pkexec apt install alpha");
+        assert_eq!(with_root("pacman -Syu"), "pkexec pacman -Syu --noconfirm");
+        assert_eq!(with_root("pacman -S alpha"), "pkexec pacman -S alpha --noconfirm");
+        assert_eq!(with_root("pacman -Rns alpha"), "pkexec pacman -Rns alpha --noconfirm");
+        assert_eq!(with_root("apt install alpha"), "pkexec apt install alpha -y");
         assert_eq!(with_root("systemctl restart alphad"), "pkexec systemctl restart alphad");
         for reads in ["pacman -Ss alpha", "pacman -Si alpha", "pacman -Qu", "checkupdates", "systemctl --user restart a", "apt list --upgradable"] {
             assert_eq!(with_root(reads), reads);
         }
-        assert_eq!(with_root("sudo pacman -Syu"), "sudo pacman -Syu", "already asks");
+    }
+
+    /// "sudo pacman -Syu" waited for a "y" nobody could type: it gets the
+    /// password box and the answer, like the bare command.
+    #[test]
+    fn sudo_package_commands_get_the_answer_too() {
+        assert_eq!(with_root("sudo pacman -Syu"), "pkexec pacman -Syu --noconfirm");
+        assert_eq!(with_root("sudo pacman -S alpha --noconfirm"), "pkexec pacman -S alpha --noconfirm");
+        assert_eq!(with_root("sudo apt-get upgrade --yes"), "pkexec apt-get upgrade --yes");
+        assert_eq!(with_root("sudo ls /root"), "sudo ls /root", "only what this knows is changed");
     }
 
     /// A web search, or a search in no named site, opens in the browser:
@@ -4372,6 +4398,23 @@ mod tests {
         assert!(memory.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("Memory: "))), "{:?}", memory);
         let device = planner.action_plan("bluetooth_connect Gadget Nine", "connect to gadget nine").await;
         assert!(format!("{:?}", device).contains("no paired Bluetooth device is called"), "{:?}", device);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the computer is goes apart from how it is now: as "system"
+    /// too, it filled the note beside the question and cut off the rest.
+    #[tokio::test]
+    async fn what_the_computer_is_is_kept_apart_from_its_state() {
+        let (planner, _rx, dir) = planner_with_pending_change("machine");
+        let memory = planner.build_working_memory("hello", uuid::Uuid::new_v4(), None).await;
+        let says = |source: &str, text: &str| {
+            memory.iter().any(|m| m["source"] == source && m["content"].as_str().is_some_and(|c| c.contains(text)))
+        };
+        if system_profile().is_some() {
+            assert!(says("machine", "This computer runs"), "{:?}", memory);
+            assert!(!says("system", "This computer runs"), "{:?}", memory);
+        }
+        assert!(says("system", "Memory: "), "{:?}", memory);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
