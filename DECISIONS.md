@@ -76,7 +76,10 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - "Stop", or anything new said, ends it, and a step already on its way is dropped.
   - A task's step thinks briefly (192 tokens): what happened is already in front of the model, and every thought token is time on a laptop card.
   - Apps are opened with `open`, never through a command. Each app gets its own process group, so it outlives MAVIS.
-- **The time and the device's state are said twice:** with the other facts in the system prompt, and again right before what the user asked. Only at the top of a long prompt, the quick model looked the time up online.
+- **A question is sorted by where its answer is before any action is picked:** the facts, this computer (a command or a look-up), or online. It's a one-word check with worked examples, like the do/tell/chat check.
+  - The facts are answered in words; online always looks it up; for this computer, the online look-up isn't on offer.
+  - Left to the action pick among some 45 functions, the quick model looked the time up online and read the update history for "how much battery is left". Choosing one of three words, it tells them apart.
+  - The time and the device's state are also said again right before the question, apart from what the computer is (its system and tools), which crowded them out.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
 
@@ -90,10 +93,10 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
 - **Why these:** in fixed checks, Qwen3-4B was the most accurate model that fits a 6 GB card (8 of 10, against 5 for Qwen2.5-3B and 6 for Qwen3-4B-Instruct-2507). Qwen3-0.6B made up answers. The 1.7B makes everyday requests take under a second of model time.
 - **The route a request takes:**
-  1. A one-word check of what they want: do, tell or chat.
-  2. Chat is answered at once.
-  3. Something to do, or a question, goes to an immediate pick of calls.
-  4. Named actions run as picked; a look-up for a question is used at once; commands are thought through by the work model.
+  1. A one-word check of what they want: do, tell or chat. For a question, a second one: where its answer is (facts, computer or online).
+  2. Chat, and a question the facts answer, are answered at once.
+  3. Anything else goes to an immediate pick of calls.
+  4. Named actions run as picked, and so do a look-up for a question and what code checks anyway (a look-up online, a fact to remember, a name). Commands are thought through by the work model.
   - Deciding before every request, and thinking before every action, were both tried. They were slower, and no more accurate once the device state was in the facts.
 - **Spoken replies have no grammar.** llama-cpp-python checks a grammar against every one of Qwen's ~150,000 tokens at each step, which taxed every reply. Replies stop at `<tool_call>` or `<think>` instead. If a reply comes out empty because it went straight for a call, it's asked again with the grammar. Calls keep their grammar, because it's what holds them to the catalogue.
 - **Thinking is short and never spoken:** 192 tokens before a call, 384 for a plan. The thought is never kept in the conversation.
@@ -138,6 +141,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
   - **Otherwise MAVIS asks once,** saying in plain words what would run. One yes runs it, even for root, because the owner shouldn't have to answer twice. Root and irreversible actions need a spoken yes; a tap isn't enough.
   - `sudo` runs as `pkexec`. Commands only root can run (installing, removing or updating software, system services) get `pkexec` up front, so they aren't run, fail and get asked about again.
+  - **The one yes also answers the package manager** (`--noconfirm`, `-y`): nobody can type at its own prompt.
+  - **A root command may run 45 minutes;** others stop at 30 seconds. An update stopped halfway can break the system. Other actions don't wait behind it.
 - **The model hears the question and judges the answer.** The gate no longer reads speech or keeps word lists. A one-word check catches a plain yes. A tap on the orb answers an ordinary question, never a high-risk one.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
