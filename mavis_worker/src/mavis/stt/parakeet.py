@@ -5,6 +5,7 @@ More accurate than Whisper large-v3 at a quarter of its size, and it reads
 the audio in one pass instead of writing text word by word, so it doesn't
 invent sentences over silence. Fast enough on the processor (about 0.3 s
 for a request), which keeps the graphics card for the language models.
+Which Parakeet, and where it is, is chosen with `python -m mavis.choose`.
 """
 
 import logging
@@ -17,12 +18,7 @@ from .engine import prepare_audio
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DIR = "~/.local/share/mavis/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
-DOWNLOAD = (
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"
-)
 
 
 def missing(model_dir: str) -> list[str]:
@@ -35,7 +31,7 @@ class ParakeetEngine:
     """The same calls as the Whisper engine: transcribe, warm_up, unload."""
 
     def __init__(
-        self, model_dir: str = DEFAULT_DIR, threads: int = 0, confidence_threshold: float = 0.45
+        self, model_dir: str, threads: int = 0, confidence_threshold: float = 0.45
     ) -> None:
         self.model_dir = Path(model_dir).expanduser()
         self.threads = threads or 4
@@ -47,9 +43,10 @@ class ParakeetEngine:
     def is_loaded(self) -> bool:
         return self._model is not None
 
-    def _load(self) -> None:
+    def _load(self):
+        """The recogniser, loaded on first use."""
         if self._model is not None:
-            return
+            return self._model
         try:
             import sherpa_onnx
         except ImportError as exc:
@@ -68,6 +65,7 @@ class ParakeetEngine:
             num_threads=self.threads,
         )
         logger.info("Parakeet loaded in %.1fs", time.perf_counter() - started)
+        return self._model
 
     def warm_up(self) -> None:
         print("[stt] Warming up Parakeet...", flush=True)
@@ -95,7 +93,7 @@ class ParakeetEngine:
         `hints` is taken for the same call but not used: Parakeet's word
         boosting made no difference in checks."""
         del hints
-        self._load()
+        model = self._load()
         audio = np.frombuffer(audio_bytes, dtype=np.float32)
         if audio.size == 0:
             return "", 0.0
@@ -103,9 +101,9 @@ class ParakeetEngine:
         if audio is None:
             return "", 0.0
         started = time.perf_counter()
-        stream = self._model.create_stream()
+        stream = model.create_stream()
         stream.accept_waveform(sample_rate, audio)
-        self._model.decode_stream(stream)
+        model.decode_stream(stream)
         result = stream.result
         text = result.text.strip()
         if not text:
