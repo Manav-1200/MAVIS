@@ -10,9 +10,10 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+from mavis.card import Card
 from mavis.core.config import load_config
 from mavis.core.logger import setup_logging
 from mavis.inference import (
@@ -20,6 +21,7 @@ from mavis.inference import (
     REPLY_GRAMMAR,
     SYSTEM_PROMPT,
     LlamaEngine,
+    asked_again,
     build_chat_messages,
     claims_done,
     drop_name,
@@ -30,6 +32,7 @@ from mavis.inference import (
     report_messages,
     reword_messages,
     spoken,
+    steady_system,
     summary_messages,
     tidy,
     tool_grammar,
@@ -44,9 +47,12 @@ from mavis.stt.parakeet import missing as parakeet_missing
 from mavis.tts.engine import TTSEngine
 from mavis.web import describe, known_location, look_up
 
+# How often the idle monitor looks: the card is handed back within this.
+IDLE_CHECK = 5
+
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _make_event(payload: dict, event_type: str = "WorkerResponse") -> dict:
@@ -92,7 +98,7 @@ def _prefer_local_models(whisper_model: str) -> None:
         hub.HF_HUB_OFFLINE = True
 
 
-def _builtin_engine(config, threads: int) -> LlamaEngine | None:
+def _builtin_engine(config, threads: int, card: Card) -> LlamaEngine | None:
     """The built-in model ([builtin] in config.toml), or None when it isn't
     set or its file is missing: then the work model does everything."""
     path = config.get("builtin.path")
@@ -112,6 +118,7 @@ def _builtin_engine(config, threads: int) -> LlamaEngine | None:
         n_ctx=config.get("builtin.n_ctx", 8192),
         think=config.get("model.think", True),
         threads=threads,
+        card=card,
     )
 
 
@@ -122,12 +129,24 @@ def _heard(messages: list[dict]) -> str:
 
 
 def _before(messages: list[dict]) -> str:
-    """MAVIS's last reply, when the user has just spoken."""
-    if not _heard(messages):
+    """MAVIS's last reply, when the user has just spoken: a reply that says
+    it again is held back. Not when they asked the same again: then the
+    same answer is right."""
+    heard = _heard(messages)
+    if not heard:
         return ""
-    for m in reversed(messages[:-1]):
-        if m.get("role") == "assistant":
-            return str(m.get("content", ""))
+    for i in range(len(messages) - 2, -1, -1):
+        if messages[i].get("role") == "assistant":
+            earlier = next(
+                (
+                    str(m.get("content", ""))
+                    for m in reversed(messages[:i])
+                    if m.get("role") == "user"
+                    and not str(m.get("content", "")).startswith(("[", "<"))
+                ),
+                "",
+            )
+            return "" if asked_again(heard, earlier) else str(messages[i].get("content", ""))
     return ""
 
 
@@ -138,15 +157,23 @@ class WorkerServer:
         # Everyday work uses a share of the processor, not all of it.
         share = threads(self.config.get("worker.cpu_share", DEFAULT_SHARE))
         print(f"[worker] Using up to {share} processor threads for everyday work", flush=True)
-        # Two models: the built-in one for everyday things, always loaded;
-        # the work model for what it hands over, loaded only then.
-        self.builtin = _builtin_engine(self.config, share)
+        # How much of the graphics card the models may use ([card]).
+        self.card = Card.configured(self.config)
+        print(
+            f"[worker] Graphics card: {self.card.mode}, keeping {self.card.reserve_mb} MB free"
+            + (f", using at most {self.card.budget_mb} MB" if self.card.budget_mb else ""),
+            flush=True,
+        )
+        # Two models: the built-in one for everyday things; the work model
+        # for what it hands over, loaded only then.
+        self.builtin = _builtin_engine(self.config, share, self.card)
         self.engine = LlamaEngine(
             model_path=self.config.get("model.path"),
             n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
             n_ctx=self.config.get("model.n_ctx", 4096),
             think=self.config.get("model.think", True),
             threads=share,
+            card=self.card,
         )
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
@@ -182,8 +209,10 @@ class WorkerServer:
         )
         # Held while the card's copy hears, so it's never freed mid-word.
         self.stt_gpu_lock = threading.Lock()
+        # The voice on the processor unless set otherwise: on the card beside
+        # the work model it left the desktop too little, and ran out itself.
         self.tts_engine = TTSEngine(
-            device=self.config.get("voice_out.device", "auto"), threads=share
+            device=self.config.get("voice_out.device", "cpu"), threads=share
         )
 
         # Separate executors so STT never blocks behind TTS warm-up or LLM inference.
@@ -200,10 +229,17 @@ class WorkerServer:
         self.work_last_used = 0.0
         # The user's name is said in the first reply of a run at most.
         self.replied_once = False
-        # The prompt the last reply used, actions included: what warm-up primes.
-        self.system_prompt = SYSTEM_PROMPT
-        # The last actions and apps sent, kept for calls that send none.
+        # The system message the last reply used: what warm-up has ready.
+        self.system_prompt = ""
+        # Every action offered so far, in the order first seen, and the
+        # apps: the system message lists them all, so it stays the same
+        # whether or not a question is open (confirm and cancel).
+        self.actions: dict[str, str] = {}
         self.tools: tuple[list[str], list[str]] | None = None
+        # Raised by "stop": requests from before it are dropped.
+        self.epoch = 0
+        # Replies waiting for the model: a summary gives way to them.
+        self.chats_waiting = 0
         # Requests being worked on. The idle monitor never unloads a model
         # while this is above zero, so an inference can't lose its model
         # halfway through.
@@ -292,6 +328,8 @@ class WorkerServer:
             return await self._web(payload)
         elif req_type == "warmup":
             return await self._warmup()
+        elif req_type == "cancel":
+            return self._cancel()
         elif req_type == "unload":
             return await self._unload()
         elif req_type == "memory":
@@ -343,13 +381,14 @@ class WorkerServer:
             )
 
         # With actions, a reply or one tool call; without, a reply only. The
-        # system prompt is the same either way, so the model's cache of it
-        # (the tool list is most of it) carries from one call to the next.
+        # system message lists every action offered so far, so it stays the
+        # same from call to call and its saved state is reused.
         answering = ""
         if actions:
             targets = payload.get("targets") or []
-            # "answer" is listed with the tools for questions to pick.
-            self.tools = ([*actions, ANSWER_ACTION], payload.get("apps") or [])
+            for entry in [*actions, ANSWER_ACTION]:
+                self.actions.setdefault(parse_action(entry)[0], entry)
+            self.tools = (list(self.actions.values()), payload.get("apps") or [])
             grammar = tool_grammar(actions, targets)
             # A yes-or-no question is open while confirm is on offer; an
             # outcome to tell (a note, not the user) is never the answer.
@@ -359,7 +398,7 @@ class WorkerServer:
         else:
             grammar = REPLY_GRAMMAR
         system_prompt = with_tools(SYSTEM_PROMPT, *self.tools) if self.tools else SYSTEM_PROMPT
-        self.system_prompt = system_prompt
+        self.system_prompt = steady_system(system_prompt, working_memory)
         chat_messages = report_messages(
             build_chat_messages(
                 user_messages=messages,
@@ -368,6 +407,13 @@ class WorkerServer:
             )
         )
 
+        # Dropped if "stop" comes before it's done.
+        epoch = self.epoch
+
+        def halt() -> bool:
+            return self.epoch != epoch
+
+        self.chats_waiting += 1
         try:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
@@ -380,8 +426,11 @@ class WorkerServer:
                     max_tokens,
                     temperature,
                     task=bool(payload.get("task")),
+                    halt=halt,
                 ),
             )
+            if result.get("cancelled") or halt():
+                return _make_event({"type": "cancelled"})
             if result.get("action"):
                 return _make_event(
                     {
@@ -421,6 +470,15 @@ class WorkerServer:
                     "error": f"Inference failed: {e!s}",
                 }
             )
+        finally:
+            self.chats_waiting -= 1
+
+    def _cancel(self) -> dict:
+        """ "Stop": what the model is working on now, and every request
+        waiting for it, ends at once."""
+        self.epoch += 1
+        print("[worker] Stopped: requests under way are dropped", flush=True)
+        return _make_event({"type": "cancelled"})
 
     def _hear(self, audio: bytes, active_listen: bool, hints: str) -> tuple[str, float]:
         """Transcribe on the graphics card when its copy is there, else on
@@ -523,17 +581,20 @@ class WorkerServer:
         return self.builtin
 
     def _answer(
-        self, messages, grammar, actions, answering, max_tokens, temperature, task=False
+        self, messages, grammar, actions, answering, max_tokens, temperature, task=False, halt=None
     ) -> dict:
         """The built-in model answers; what it hands over goes to the work model.
         A task's next step is always the work model's: it thinks over what
-        happened so far, then calls the next step or answers."""
+        happened so far, then calls the next step or answers. `halt` ends
+        it early ("stop")."""
         if task and actions and grammar:
             self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
-                result = self.engine.work(messages, grammar, "step", max_tokens, temperature)
-            return self._kept(result, messages, grammar, actions, max_tokens, temperature)
+                result = self.engine.work(
+                    messages, grammar, "step", max_tokens, temperature, halt=halt
+                )
+            return self._kept(result, messages, grammar, actions, max_tokens, temperature, halt)
         # Everyday use of the work model doesn't keep it loaded: only what's
         # handed to it does, so simple things soon go back to the quick model.
         everyday = self._everyday()
@@ -545,7 +606,10 @@ class WorkerServer:
             decide=bool(actions),
             answering=answering,
             hand_over=everyday is self.builtin,
+            halt=halt,
         )
+        if result.get("cancelled"):
+            return result
         kind = result.get("hand_over")
         if not kind:
             said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
@@ -556,24 +620,30 @@ class WorkerServer:
                     messages=unbacked_messages(messages, said),
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    halt=halt,
                 )
             if (
                 everyday is not self.builtin
                 or result.get("action")
                 or spoken(said, _heard(messages), _before(messages))
             ):
-                return self._kept(result, messages, grammar, actions, max_tokens, temperature)
-            if spoken(said):
-                # Their own words, or its last reply, said back: the same
-                # model answers again, told so; no need for the work model.
-                print("[worker] Said back what was already said — worded again", flush=True)
-                return everyday.chat(
-                    messages=reword_messages(messages, said),
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                )
-            # The built-in model read out words meant for it.
-            print("[worker] Reply not fit to say — the work model words it", flush=True)
+                return self._kept(result, messages, grammar, actions, max_tokens, temperature, halt)
+            # Not fit to say (its notes named, their words or its last reply
+            # said back, a label): the same model answers again, told so.
+            # Only if that's still unfit does the work model word it.
+            print("[worker] Reply not fit to say — worded again", flush=True)
+            again = everyday.chat(
+                messages=reword_messages(messages, said),
+                max_tokens=max_tokens,
+                temperature=temperature,
+                halt=halt,
+            )
+            if again.get("cancelled"):
+                return again
+            worded = again.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if spoken(worded, _heard(messages), _before(messages)):
+                return again
+            print("[worker] Still not fit to say — the work model words it", flush=True)
             self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
@@ -584,6 +654,7 @@ class WorkerServer:
                     grammar=grammar,
                     decide=bool(actions),
                     answering=answering,
+                    halt=halt,
                 )
         print(f"[worker] Handed to the work model ({kind})", flush=True)
         # Its room on the graphics card goes to the work model.
@@ -592,12 +663,14 @@ class WorkerServer:
         with Usage("work model"):
             # Narrowed by the built-in model: not a yes or no can't confirm.
             narrowed = result.get("grammar") or grammar
-            result = self.engine.work(messages, narrowed, kind, max_tokens, temperature)
-        return self._kept(result, messages, grammar, actions, max_tokens, temperature)
+            result = self.engine.work(messages, narrowed, kind, max_tokens, temperature, halt=halt)
+        return self._kept(result, messages, grammar, actions, max_tokens, temperature, halt)
 
-    def _kept(self, result, messages, grammar, actions, max_tokens, temperature) -> dict:
+    def _kept(self, result, messages, grammar, actions, max_tokens, temperature, halt=None) -> dict:
         """A reply that only promises to do something is done instead, and
         one too bare to say ("79%") is said again in a sentence."""
+        if result.get("cancelled"):
+            return result
         said = result.get("choices", [{}])[0].get("message", {}).get("content", "")
         if result.get("action") or not said:
             return result
@@ -607,7 +680,9 @@ class WorkerServer:
             self.work_last_used = time.time()
             with Usage("work model"):
                 # Thought through, so it can still answer in words.
-                return self.engine.work(messages, grammar, "think", max_tokens, temperature)
+                return self.engine.work(
+                    messages, grammar, "think", max_tokens, temperature, halt=halt
+                )
         if not spoken(said, _heard(messages), _before(messages)) and self.engine.is_loaded:
             print("[worker] Reply not fit to say — worded again", flush=True)
             with Usage("work model"):
@@ -615,20 +690,34 @@ class WorkerServer:
                     messages=reword_messages(messages, said),
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    halt=halt,
                 )
         return result
 
     async def _summarise(self, payload: dict) -> dict:
         """Fold new lines of the conversation into the running summary."""
         messages = summary_messages(payload.get("summary", ""), payload.get("lines") or [])
+        epoch = self.epoch
+
+        # A summary never makes a reply wait: it stops when one comes, and
+        # is tried again later.
+        def halt() -> bool:
+            return self.chats_waiting > 0 or self.epoch != epoch
+
         try:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 self.llm_executor,
-                lambda: self._everyday().chat(
-                    messages=messages, max_tokens=200, temperature=0.2, raw=True
+                lambda: (
+                    None
+                    if halt()
+                    else self._everyday().chat(
+                        messages=messages, max_tokens=200, temperature=0.2, raw=True, halt=halt
+                    )
                 ),
             )
+            if result is None or result.get("cancelled"):
+                return _make_event({"type": "summary_failed", "error": "a reply came first"})
             text = result.get("choices", [{}])[0].get("message", {}).get("content", "")
             return _make_event({"type": "summary", "text": text})
         except (RuntimeError, OSError, ValueError) as e:
@@ -807,8 +896,9 @@ class WorkerServer:
 
     async def idle_monitor(self):
         print(f"[worker] Idle monitor started (timeout={self.idle_timeout}s)", flush=True)
+        loop = asyncio.get_event_loop()
         while self.running:
-            await asyncio.sleep(30)
+            await asyncio.sleep(IDLE_CHECK)
             if self.in_flight:
                 continue
             now = time.time()
@@ -820,34 +910,42 @@ class WorkerServer:
                 and now - self.work_last_used > self.work_idle_timeout
             ):
                 print("[worker] Work model unused; unloading it.", flush=True)
-                self.engine.unload()
-                loop = asyncio.get_event_loop()
+                await loop.run_in_executor(self.llm_executor, self.engine.unload)
                 loop.run_in_executor(self.stt_executor, self._gpu_hearing)
                 # The quick model back now, not at the next request: that
                 # one waited a second or two for it to load.
                 loop.run_in_executor(self.llm_executor, self._quick_model_back)
-            everyday = self.builtin if self.builtin and not self.engine.is_loaded else self.engine
-            # STT model stays permanently loaded (Phase 5 latency fix).
+                continue
+            loaded = [e for e in (self.builtin, self.engine) if e is not None and e.is_loaded]
+            if not loaded:
+                continue
+            # Off the graphics card when nobody's talking to MAVIS, or when
+            # another program needs it: the file stays in memory, so the
+            # next time someone speaks it's back in about a second.
+            if self.card.lets_go:
+                quiet = now - self.last_activity > self.card.release_after
+                crowded = (
+                    not quiet
+                    and any(e.on_card for e in loaded)
+                    and await loop.run_in_executor(None, self.card.crowded)
+                )
+                if quiet or crowded:
+                    why = "nobody is talking to me" if quiet else "another program needs the card"
+                    print(f"[worker] Language model unloaded: {why}", flush=True)
+                    for e in loaded:
+                        await loop.run_in_executor(self.llm_executor, e.unload)
+                    continue
             llm_idle = now - self.last_activity > self.idle_timeout
             tts_idle = now - self.tts_engine.last_activity > self.idle_timeout
-
-            any_loaded = everyday.is_loaded or self.tts_engine.is_loaded
-            all_idle = llm_idle and tts_idle
-
-            if any_loaded and all_idle:
+            if llm_idle and tts_idle:
                 print(
                     "[worker] Idle timeout reached. Unloading models (STT stays resident).",
                     flush=True,
                 )
-                everyday.unload()
-                self.engine.unload()
+                for e in loaded:
+                    await loop.run_in_executor(self.llm_executor, e.unload)
                 # Intentionally do NOT unload STT
                 self.tts_engine.unload()
-            elif any_loaded:
-                print(
-                    f"[worker] Idle check: loaded, llm_idle={llm_idle}, tts_idle={tts_idle}",
-                    flush=True,
-                )
 
     async def run(self):
         self._start_time = time.time()
@@ -889,19 +987,16 @@ class WorkerServer:
             pass
 
     async def shutdown(self):
-        print("[worker] Shutting down...", flush=True)
+        """Out at once. Unloading first, or waiting for a reply being worked
+        out, kept MAVIS running long after Ctrl+C; ending the process frees
+        every model anyway."""
+        print("[worker] Shutting down", flush=True)
         self.running = False
-        self.engine.unload()
-        if self.builtin:
-            self.builtin.unload()
-        self.stt_engine.unload()
-        self.tts_engine.unload()
-        self.llm_executor.shutdown(wait=False)
-        self.stt_executor.shutdown(wait=False)
-        self.tts_executor.shutdown(wait=False)
-        if os.path.exists(self.socket_path):
+        try:
             os.remove(self.socket_path)
-        self._stop.set()
+        except OSError:
+            pass
+        os._exit(0)
 
 
 def main():
