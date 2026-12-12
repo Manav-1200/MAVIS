@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# toggle_listen.sh
+# scripts/toggle_listen.sh
 # Always listening: switch listening off, or back on. Push to talk: start
 # (or stop) listening for one utterance. Bind it to a key in your
 # compositor; the README shows how.
