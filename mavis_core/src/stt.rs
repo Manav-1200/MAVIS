@@ -942,14 +942,14 @@ impl Capture {
         });
     }
 
-    /// Something about its own hearing, for MAVIS to tell in its own words.
-    fn publish_tell(&self, fact: &str) {
+    /// A notice about the microphone: said only outside a conversation.
+    fn publish_notice(&self, fact: &str) {
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "stt".to_string(),
             event_type: EventType::Tell,
-            payload: serde_json::json!({ "fact": fact }),
+            payload: serde_json::json!({ "fact": fact, "notice": "mic" }),
         });
     }
 
@@ -1100,7 +1100,7 @@ impl Capture {
                 "VAD: sound keeps arriving below the speech threshold — the mic is probably too quiet \
                  (wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 5%+)"
             );
-            self.publish_tell("You can hear sound, but it's too quiet to make out words: their microphone level is probably too low.");
+            self.publish_notice("You can hear sound, but it's too quiet to make out words: their microphone level is probably too low.");
         }
 
         // Someone has talked over MAVIS long enough to be the user, not a
