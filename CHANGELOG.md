@@ -27,6 +27,9 @@ What changed in MAVIS, and why, in plain words.
 - **No claims without actions:** a reply saying it did or tried something, when nothing ran, is worded again.
 - **Bigger jobs are worked through step by step.** A request that needs commands is a task, like "install Steam and open it" or "move yesterday's PDF to Documents". After each step, the work model sees everything so far and picks the next step, tries another way if one failed, or answers when it's done or stuck. That's up to 12 steps. Every step goes through the safety gate, a yes to its question carries the task on, and a closed password box ends it.
 - **Apps MAVIS opens stay open** when MAVIS or its terminal is closed.
+- **"Stop" is heard at once,** without the model: said on its own ("stop", "would you stop?", "shut up", "that's enough"), it stops MAVIS talking, drops every reply and step still being worked on, and lets a waiting question go. Anything more ("stop the music") goes to the model as before.
+- **Answers you can check:** numbers (battery time left, temperatures, prices, counts) come only from the facts, a command or a look-up. The battery's time left is now measured, so "how long will it last?" has a real answer.
+- **Command hints for the system:** the facts say which command answers what where it isn't obvious (packages not from the official repositories, damaged packages, the graphics card).
 
 **How it got here:**
 1. **Phrase matching (Phases 6–6.5).** Known requests were matched by patterns. It only worked for the sentences written into it: "it's way too loud" or "kill the browser" weren't understood.
@@ -61,6 +64,11 @@ What changed in MAVIS, and why, in plain words.
 - Setting something to what it already is: it now says so instead of running.
 - Apps MAVIS opened closing when MAVIS was stopped with Ctrl+C. They ran in MAVIS's process group, which Ctrl+C reaches; each app now gets its own.
 - An app installed during a task couldn't be opened, because it wasn't in the list read at startup. Its program is now found by name.
+- "Stop" came ten seconds late, after the reply it was meant to stop: it waited for the model behind other requests. It's now heard without the model, and the requests before it are dropped.
+- "How long will the battery last?" answered with a made-up "a few more hours", then repeated. The time left is now in the facts when it can be measured, and figures that aren't anywhere are never given.
+- Asked about "corrupted packages", it listed orphans (`pacman -Qtd`), and asked to read a terminal showing `nvidia-smi`, it kept offering `pacman -Qq | grep`. The facts now say which commands answer those.
+- Replies mentioning their source ("the Bluetooth status in the facts says…") and opening with "You're right" when you weren't correcting it.
+- A question asked again ("What's my name?" twice) got "I'm here to help you with whatever you need": the same answer was blocked as a repeat. Asked again, it's answered again.
 
 ### Models and speed
 
@@ -70,7 +78,14 @@ What changed in MAVIS, and why, in plain words.
   - **Work: Qwen3.5-4B,** loaded only for what's handed to it (thinking, commands, look-ups) and unloaded 90 seconds after its last job.
   - Only one is on the graphics card at a time. With one model chosen, it does everything.
 - **You choose the models:** `python -m mavis.choose` asks whether to use one model for everything or two (quick and work), which ones, and what hears you. It suggests the most capable quick and work models that fit the graphics card (on 6 GB: Qwen3.5-2B at Q8 and Qwen3.5-4B at Q6), downloads what's missing and saves the choice for that computer only (`~/.config/mavis/config/chosen.toml`); the model lines in `config/config.toml` stay empty, so nobody inherits another machine's choice. The models on offer are listed in `config/models.toml`, not in the code; any GGUF file works. The prompt format is read from the file's own architecture, not its name.
-- **Qwen3.5 can't keep part of a read prompt** the way Qwen3 did, so MAVIS saves the model's state after the instructions and after the conversation so far, and puts it back for each of a request's two or three prompts. Without that, each prompt would be read whole again.
+- **Qwen3.5 can't keep part of a read prompt** the way Qwen3 did, so MAVIS saves the model's state where prompts stop being the same, and puts it back:
+  - **The instructions never change during a session:** everything that does (the time, the computer's state, what's open, memory) goes in a note right before what you said. So the instructions are read once, not with every request.
+  - **The one-word checks** (what you want, where the answer is, yes or no) are short prompts of their own, with worked examples read once per session; each check reads only your words.
+  - **The conversation so far** is saved too, for the next request.
+  - **Warm-up** (while you talk) now only loads the model; there's nothing left to read.
+- **The graphics card is shared** (`[card]` in `config/config.toml`): the language model goes on the card only while you're talking to MAVIS and there's room, leaving 1 GB free; a minute after you stop, or when another program needs the room, it leaves. The file stays in memory, so it's back in about a second. A budget can cap it; with too little room, as much as fits goes on the card, or none. "always" and "never" are settings too.
+- **The voice runs on the processor,** leaving the card to the language model and everything else.
+- **Requests to the worker run side by side:** a reply being worked out no longer holds up a look-up, a "stop" or the next request, and a summary gives way to a reply.
 - **The route a request takes:** first a one-word check of what you want (do, tell or chat), and for a question, where its answer is. Chat, and questions the facts answer, are answered straight away. Calls are picked at once; only commands are thought through.
 - **Simple tasks take under a second of model time** (0.6–0.9 s in checks, against 2–4.5 s before).
 - **Spoken replies have no grammar:** a grammar checks all of Qwen's 150,000 tokens at every step. Replies end at a call or a thought instead. If a reply starts with a call, it's asked again with the grammar.
@@ -95,6 +110,11 @@ What changed in MAVIS, and why, in plain words.
 - "One moment" coming just before a quick answer, cancelled by another request's answer, or kept in the conversation.
 - A long pause after answers while it had more to say.
 - Release builds taking minutes: link-time optimisation is off.
+- Everyday replies taking 1.5–2 seconds on the 2B, and 4–5 on the 4B: the facts that change every request were part of the instructions, so all of them (about 2,500 tokens) were read again every time, and the one-word checks read them too. The saved states never matched twice.
+- Every start of speech re-reading the instructions (0.6 s on the 2B, 1.6–2 s on the 4B), even speech not meant for MAVIS, with your request waiting behind it.
+- The desktop freezing, DMS restarting and apps not opening while MAVIS ran: the 4B and the voice left about 30 MB of the 6 GB card, so the desktop had none to draw with, and the voice itself ran out.
+- Every request to the worker waited for the one before it to be answered, so "stop", look-ups and replies queued behind each other.
+- Summaries running in the middle of a conversation and holding up the next reply for 2–4 seconds.
 
 ### Hearing
 
@@ -108,7 +128,10 @@ What changed in MAVIS, and why, in plain words.
   - During a call, only the name counts.
   - Speech not meant for MAVIS isn't answered, kept or logged; the worker logs only word counts.
 - **Talking over MAVIS pauses it.** Real speech stops the reply; anything else resumes it from where it paused.
-- **"Sorry, I didn't catch that"** below a confidence threshold, instead of answering a guess.
+- **"Sorry, I didn't catch that"** below a confidence threshold, instead of answering a guess. Without MAVIS's name, speech heard that unclearly isn't answered at all.
+- **A sentence split by a pause** is put back together: the second part, coming within a second, is heard with the first.
+- **Its name misheard** as a word that sounds like it, set off with a comma at the start or end, still counts as its name; the model is told the words come from speech recognition and that its name is often misheard.
+- **The quiet-microphone notice** is only said outside a conversation.
 - **A hotkey or a tap on the orb** switches listening off and on. Push to talk is a setting (`listen_mode = "push"`).
 - **Whisper, when it's used,** runs on the graphics card beside the quick model (about 0.2 s), and moves to the processor while the work model needs the room (about 1.3 s).
 - **Settings:** the speech engine, its files, and Whisper's model and device are under `[stt]`.
@@ -137,11 +160,15 @@ What changed in MAVIS, and why, in plain words.
 - "Mavis" heard as "movies" or "maybe", and open app names misheard. Both are now given to Whisper as expected words.
 - Audio arriving above full scale, integer-format microphones refused, and `MAVIS_AUDIO_DEVICE` breaking playback.
 - Sitting deaf without saying so: a too-quiet microphone now gets one spoken warning.
+- Answering words never said: "Yeah, I closed it myself" was split in two and misheard as "The former that I created" and "I did a mountain", and MAVIS answered the mountain. Unclear speech without its name is now dropped.
+- A request split by a pause losing its first half: "Now close it." then "I don't want a project." only got "no project then".
+- Its name misheard as "Margus" and taken for yours ("You're Manav, Doc Margus") for minutes after you corrected it.
+- The quiet-microphone notice spoken mid-conversation, cutting off what you were saying, which was then dropped as not said to MAVIS. It's held back in a conversation now, and speech that started before MAVIS began talking isn't taken for talking over it.
 
 ### Speaking
 
 **Now:**
-- **The voice is Kokoro,** spoken a sentence at a time, on the processor if the graphics card is full.
+- **The voice is Kokoro,** spoken a sentence at a time, on the processor (`[voice_out]`).
 - **Media pauses** while MAVIS speaks.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
@@ -155,6 +182,7 @@ What changed in MAVIS, and why, in plain words.
 - "Hmm" said as "hum", and markdown or emoji read out.
 - "Mavis." getting the previous answer again, and its last answer repeated on unclear input.
 - "Sorry, how was that?" getting a different answer.
+- "I can check those with . Should I run it?": a command in code marks was cut out of the sentence whole. The marks go, the command stays.
 
 ### Conversation and memory
 
@@ -181,7 +209,10 @@ What changed in MAVIS, and why, in plain words.
   - `sudo` goes through `pkexec`.
 - **Private places ask first,** even to read: keys, passwords, keyrings, history, browser profiles and secret-looking variables. The clipboard is never read.
 - **The model judges yes and no;** the gate keeps no word lists. A plain yes goes straight ahead, and a tap on the orb answers ordinary questions.
-- **The answer window starts once the question has been said.** A late answer is told the question timed out.
+- **The answer window starts once the question has been said, and lasts 45 seconds.** A late answer is told which question timed out.
+- **Asking for the same thing again while MAVIS waits is the yes,** except for root or what can't be undone, which still needs a yes said out loud.
+- **"Stop" lets a waiting question go,** quietly.
+- **Every package query only reads** (`pacman -Q…`, searches, package information), and a pattern in quotes is one argument, so `grep -E 'a|b'` isn't taken for a pipeline.
 - **The audit log is append-only.** "Undo" restores the files a command named, within five minutes.
 
 **How it got here:**
@@ -204,6 +235,12 @@ The yes/no word lists were replaced by the model.
 - The worker socket open to every local user (now owner-only), and speech audio in shared `/tmp`.
 - The deny-list refusing to delete a project folder while `curl … | bash` slipped through.
 - The audit log recording held actions as "blocked".
+- "Should I close Timeshift?" / "Yes, close it" / "Should I close Timeshift?": an answer that wasn't a plain yes was planned as a new request, which asked again. Asking for the same thing again is now the yes.
+- "There we start." taken as yes to closing an app. Words that aren't about the question are now an example of what isn't a yes.
+- "I missed that answer, so I didn't close Firefox" when the question was about Timeshift: the time-out didn't say what had been asked, and the model guessed.
+- Questions running out in 20 seconds, before an answer to "should I run the update?" came.
+- Commands that only read asking first: `pacman -Qtd` wasn't on the list of queries, and `pacman -Qq | grep -iE 'nvidia|amdgpu'` was split at the `|` inside the quotes, so "amdgpu" looked like a program. The same check was asked three times in a row.
+- A search that found nothing (exit 1, nothing printed) turning the orb red and logged as an error.
 
 ### System Sentinel
 
@@ -258,11 +295,14 @@ The yes/no word lists were replaced by the model.
 - **Where you are comes from your connection,** so prices and places fit your city and currency.
 - **It only goes online when a request needs it.** A failed look-up is said, never guessed.
 - **Opening a search for you to read** is a separate request, and uses the browser.
+- **Nothing about this computer goes into a search:** the Wi-Fi network's name, Bluetooth devices, the computer's name, your login name and file paths are taken out in code, and a question about this computer is never looked up online.
+- **What a page says is only told, never acted on:** a task that looked something up ends with telling what was found.
 
 **How it got here:** a film's release date and ticket prices were made up. Saying "I can't look that up" stopped the guessing but wasn't the answer you wanted, so MAVIS now looks it up.
 
 **Fixed:**
 - What a look-up found went to the small model with actions on offer, and it opened a video search instead of answering. Handing it to the work model then made answers take 10–18 seconds (loading the model, then thinking). Now the quick model tells the answer in words, with no actions to pick, in about a second.
+- "But what about Wi-Fi?" was looked up online, with your Wi-Fi network's name in the search.
 
 ### The orb
 
@@ -307,6 +347,7 @@ The yes/no word lists were replaced by the model.
 - Errors read out as jargon: they're said plainly now, and logged in full.
 - The worker's logs never appearing, and the full prompt filling the log (now only with `MAVIS_PROMPT_DEBUG=1`).
 - The speech model setting in `config/config.toml` being ignored.
+- Ctrl+C taking a long time: the worker finished the reply it was on and unloaded every model before leaving, and MAVIS waited for it. The worker now leaves at once, MAVIS ends it first, everything is out within three seconds, and a second Ctrl+C leaves immediately. `stop_mavis.sh` ends MAVIS even when it isn't responding.
 - The worker claiming to run on Python 3.10, which can't read its settings (they need `tomllib`, from 3.11). It now asks for 3.11 or later, which Ubuntu 24.04, Mint 22 and Debian 12 all have.
 
 ### Removed
@@ -317,18 +358,15 @@ The yes/no word lists were replaced by the model.
 - **The browser-extension approach to tab awareness.**
 
 ### Known issues
-- **Not yet run on hardware:**
-  - Qwen3.5-2B and 4B, and their saved states;
-  - hearing with Parakeet (checked on recorded speech, not yet on a microphone);
-  - the fixes from the twenty-first run and the whole-project review (questions sorted by where the answer is, quiet stop, root commands given time);
-  - tasks worked through step by step;
-  - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built).
+- **Not yet run on hardware:** the shared graphics card, the steady instructions with the notes before each message, the stand-alone checks, "stop" without the model, requests to the worker side by side, and the faster shutdown.
 - **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
 - **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, step 7).
 - **Built and run only on Arch so far;** Ubuntu, Mint, Debian, Fedora and openSUSE are planned (PHASES, step 8).
 - **Windows and macOS** app discovery and Sentinel sources are untested. The Fedora (RPM) parser is unverified.
 - **On the user's machine, every build recompiles all dependencies;** the cause hasn't been found yet.
 - **The personality isn't configurable yet.**
+- **MAVIS can't see the screen yet:** asked to read a terminal, it can only run the command itself. Reading what's on screen (a terminal's text, or a screenshot read by Qwen3.5) is planned, asking first.
+- **When MAVIS leaves the graphics card,** the card's driver keeps about 300 MB for it until the worker ends.
 - **Long tasks don't give progress updates yet;** MAVIS speaks when the task is done (or says "one moment" after 5 seconds).
 - **The version numbers of the two halves don't match,** and nothing has been tagged since August.
 
