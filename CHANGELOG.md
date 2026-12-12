@@ -347,7 +347,7 @@ The yes/no word lists were replaced by the model.
 - Errors read out as jargon: they're said plainly now, and logged in full.
 - The worker's logs never appearing, and the full prompt filling the log (now only with `MAVIS_PROMPT_DEBUG=1`).
 - The speech model setting in `config/config.toml` being ignored.
-- Ctrl+C taking a long time: the worker finished the reply it was on and unloaded every model before leaving, and MAVIS waited for it. The worker now leaves at once, MAVIS ends it first, everything is out within three seconds, and a second Ctrl+C leaves immediately. `stop_mavis.sh` ends MAVIS even when it isn't responding.
+- Ctrl+C taking a long time: the worker finished the reply it was on and unloaded every model before leaving, and MAVIS waited for it. The worker now leaves at once, MAVIS ends it first, everything is out within three seconds, and a second Ctrl+C leaves immediately. `scripts/stop_mavis.sh` ends MAVIS even when it isn't responding.
 - The worker claiming to run on Python 3.10, which can't read its settings (they need `tomllib`, from 3.11). It now asks for 3.11 or later, which Ubuntu 24.04, Mint 22 and Debian 12 all have.
 
 ### Removed
