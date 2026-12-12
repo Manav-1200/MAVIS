@@ -38,8 +38,15 @@ use util::supervise;
 /// covers the band above it, where Whisper returns fluent-but-wrong text.
 const UNCLEAR_CONFIDENCE: f32 = 0.5;
 
+/// Speech without MAVIS's name, heard below this, isn't answered: misheard
+/// that badly, it's more likely someone else's, or words never said.
+const REPLY_CONFIDENCE: f32 = 0.75;
+
 /// Longest the orb shows a request still being worked out.
 const ORB_WORKING_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest a shutdown may take before MAVIS leaves anyway.
+const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Speech starting this soon after the last utterance ended (which is the
 /// end-of-speech silence after its last word) is the rest of a sentence
@@ -431,6 +438,9 @@ async fn main() -> Result<()> {
     let mut last_heard: Option<std::time::Instant> = None;
     // When the last utterance ended, to spot the rest of a split sentence.
     let mut last_ended: Option<std::time::Instant> = None;
+    // What was last passed on as said to MAVIS, while the next piece could
+    // still be the rest of it.
+    let mut last_passed: Option<String> = None;
     // When the user last said something to MAVIS, name or not: talking on
     // over its answer straight after is still talking to it.
     let mut last_addressed: Option<std::time::Instant> = None;
@@ -445,6 +455,9 @@ async fn main() -> Result<()> {
         while let Some((audio, started, ended, over_voice)) = utterance_rx.recv().await {
             let fragment = last_ended.is_some_and(|prev| started.saturating_duration_since(prev) < FRAGMENT_GAP);
             last_ended = Some(ended);
+            // The first part of a split sentence, if it was passed on.
+            let first_part = if fragment { last_passed.take() } else { None };
+            last_passed = None;
             let socket_ready = timeout(Duration::from_secs(30), async {
                 while !std::path::Path::new(WORKER_SOCKET).exists() {
                     info!("STT: waiting for worker socket...");
@@ -598,16 +611,22 @@ async fn main() -> Result<()> {
                 // asked 9 s after MAVIS spoke was dropped as not for it.
                 let since = |at: std::time::Instant| started.saturating_duration_since(at);
                 let since_spoke = executor::last_spoke(&spoken_for_stt).map(since);
+                // Begun before MAVIS started talking: not talking over it,
+                // even if MAVIS started saying something meanwhile.
+                let began_first = executor::last_spoke(&spoken_for_stt).is_some_and(|at| started < at);
                 let since_named = last_heard.map(since);
                 let addressed: Result<&str, String> = if active_listen {
                     Ok("asked")
                 } else if planner::says_name(&text) {
                     Ok("named")
+                } else if first_part.is_some() {
+                    // The rest of what was just said to MAVIS.
+                    Ok("reply")
                 } else if let Some(app) = listen::other_app_recording().await {
                     Err(format!("{} is using the microphone", app))
                 } else if listen::without_name(
                     answering,
-                    paused_playback && !executor::saying_aside(&spoken_for_stt),
+                    paused_playback && !executor::saying_aside(&spoken_for_stt) && !began_first,
                     since_spoke,
                     since_named,
                     last_addressed.map(since),
@@ -620,6 +639,12 @@ async fn main() -> Result<()> {
                     last_heard = Some(ended);
                 }
                 let unclear = confidence < UNCLEAR_CONFIDENCE && !answering;
+                // Without its name, heard poorly: most likely not for MAVIS,
+                // or so misheard that answering it acts on words never said.
+                let unsure_reply = matches!(addressed, Ok("reply"))
+                    && first_part.is_none()
+                    && !answering
+                    && confidence < REPLY_CONFIDENCE;
                 // Heard over MAVIS's voice, even if it has stopped since:
                 // MAVIS heard back is never taken for the user.
                 if (paused_playback || over_voice) && executor::is_echo(&text, &spoken_for_stt) {
@@ -652,6 +677,19 @@ async fn main() -> Result<()> {
                     info!("STT: not said to me ({}) — dropped", why);
                     if paused_playback {
                         resume("not said to me");
+                    } else {
+                        bus_for_stt.publish(Event {
+                            id: uuid::Uuid::new_v4(),
+                            timestamp: chrono::Utc::now(),
+                            source: "stt".to_string(),
+                            event_type: EventType::UiStateChange,
+                            payload: serde_json::json!({ "state": "idle" }),
+                        });
+                    }
+                } else if unsure_reply {
+                    info!("STT: unclear, and without my name ({:.2}) — dropped", confidence);
+                    if paused_playback {
+                        resume("unclear, without my name");
                     } else {
                         bus_for_stt.publish(Event {
                             id: uuid::Uuid::new_v4(),
@@ -702,6 +740,13 @@ async fn main() -> Result<()> {
                 } else {
                     info!("STT transcription: {} (confidence {:.2})", text, confidence);
                     last_addressed = Some(ended);
+                    // A sentence split by a pause goes on whole: answered
+                    // in two halves, the first half was lost.
+                    let text = match &first_part {
+                        Some(first) => format!("{} {}", first, text),
+                        None => text,
+                    };
+                    last_passed = Some(text.clone());
                     let event = Event {
                         id: uuid::Uuid::new_v4(),
                         timestamp: chrono::Utc::now(),
@@ -712,7 +757,7 @@ async fn main() -> Result<()> {
                             "text": text,
                             "addressed": addressed.as_deref().unwrap_or_default(),
                             // Started just after the last: the rest of it.
-                            "continues": fragment,
+                            "continues": first_part.is_some(),
                         }),
                     };
                     let _ = bus_for_stt.publish(event);
@@ -1072,6 +1117,20 @@ async fn main() -> Result<()> {
 
     wait_for_shutdown().await;
 
+    // Out within a few seconds whatever happens, and at once on a second
+    // Ctrl+C: a shutdown that waited on a busy worker kept the machine busy.
+    tokio::spawn(async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => warn!("Second Ctrl+C — leaving now"),
+            _ = tokio::time::sleep(SHUTDOWN_LIMIT) => warn!("Shutdown taking too long — leaving now"),
+        }
+        bridge::worker_lifecycle::kill_own_worker(bridge::worker_bridge::WORKER_MODULE);
+        std::process::exit(0);
+    });
+    // The worker goes first: it may be in the middle of a reply, and needs
+    // nothing saved.
+    bridge::worker_lifecycle::kill_own_worker(bridge::worker_bridge::WORKER_MODULE);
+
     // Final save
     if let Err(e) = memory_for_shutdown.save_working().await {
         warn!("Final working memory save failed: {}", e);
@@ -1085,7 +1144,7 @@ async fn main() -> Result<()> {
         drop(h);
     }
 
-    let timeout = std::time::Duration::from_secs(5);
+    let timeout = std::time::Duration::from_secs(2);
     let _ = tokio::join!(
         tokio::time::timeout(timeout, ctx_handle),
         tokio::time::timeout(timeout, planner_handle),
