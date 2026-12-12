@@ -1219,7 +1219,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 ### B. Definition of Done for Each Phase
 
-- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-11: 381 + 384 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
+- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-12: 391 + 394 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
 - [ ] Python code passes `ruff` pre-commit
 - [ ] Feature documented in `PHASES.md`, with the reasons in `DECISIONS.md`
 - [ ] E2E test script exists and passes
@@ -1232,7 +1232,8 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 | Component | Max RAM | Max VRAM | Notes |
 |-----------|---------|----------|-------|
-| LLM (Qwen3.5-2B built in, or Qwen3.5-4B for work, Q4_K_M) | 3 GB | 3 GB | One at a time, fully on the graphics card |
+| LLM (Qwen3.5-2B built in, or Qwen3.5-4B for work) | 3–4 GB | 0–4 GB | One at a time; on the card only while talking to MAVIS and within `[card]`, 1 GB always left free |
+| Voice (Kokoro 82M) | 1 GB | 0 GB | On the processor |
 | STT (Parakeet TDT 0.6B, int8) | 1 GB | 0 GB | On the processor |
 | Embeddings (MiniLM) | 300 MB | 0 GB | Not used — memory search is SQLite FTS5 (Phase 7) |
 | Vision (YOLO / small DETR) | 200 MB | 2 GB | Optional; unload when idle |
@@ -1258,7 +1259,7 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 - Never block the async runtime.
 - No circular dependencies.
 - Privacy is default.
-- No scripts: phrase lists, sample sentences, run logs and pre-written replies never decide what MAVIS does or says.
+- No scripts: phrase lists, sample sentences, run logs and pre-written replies never decide what MAVIS does or says. The one exception is "stop" said on its own, which has to work without the model (DECISIONS §3).
 - Fix the ability behind a problem, not the one sentence that failed. Run history goes in `DECISIONS.md`, never in code.
 - Test data is neutral: no real people, machines or session transcripts.
 
