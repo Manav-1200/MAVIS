@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from .prompts import (
     agreed_messages,
     calls_only,
     decide_prompt,
+    is_notes,
     only_calls,
     source_messages,
     wants_messages,
@@ -136,6 +138,10 @@ def after_thinking(grammar: str, messages: list[dict[str, str]]) -> str:
     return calls_only(grammar)
 
 
+class Cancelled(Exception):
+    """The request was cancelled ("stop") while the model worked on it."""
+
+
 class LlamaEngine:
     def __init__(
         self,
@@ -144,8 +150,14 @@ class LlamaEngine:
         n_ctx: int = 4096,
         think: bool = True,
         threads: int | None = None,
+        card=None,
     ):
         self._model_path = model_path
+        # How much of the graphics card it may take (mavis.card.Card).
+        self._card = card
+        # Layers on the card as loaded, and the model's layer count.
+        self.layers_on_card = 0
+        self._n_layers: int | None = None
         # Processor threads, for any part of the model not on the graphics card.
         self._threads = threads
         self._think = think
@@ -164,6 +176,8 @@ class LlamaEngine:
         self._states = PromptStates()
         # The prompt so far that this request's prompts share.
         self._shared = ""
+        # Checked while it works: true once its request was cancelled.
+        self._halt = lambda: False
 
     def _resolve_model_path(self) -> str:
         if self._model_path:
@@ -213,13 +227,19 @@ class LlamaEngine:
         }
         if self._threads:
             settings["n_threads"] = settings["n_threads_batch"] = self._threads
-        # Whole on the graphics card if it fits; if not (the built-in model
-        # and the voice may be there too), part of it, then none.
+        # As much on the graphics card as the room allows ([card]); if
+        # loading fails even so, part of it, then none.
         wanted = self._n_gpu_layers
+        if self._card is not None and wanted != 0:
+            wanted = self._card.layers(path, self._layer_count(path), wanted)
+            if wanted != self._n_gpu_layers:
+                place = f"{wanted} layers" if wanted > 0 else "none"
+                print(f"[engine] Room on the graphics card: {place} of the model there", flush=True)
         ladder = [wanted] + [n for n in (FALLBACK_GPU_LAYERS, 0) if wanted < 0 or n < wanted]
         for i, layers in enumerate(ladder):
             try:
                 self._llm = Llama(n_gpu_layers=layers, **settings)
+                self.layers_on_card = layers
                 break
             except ValueError:
                 if i + 1 == len(ladder):
@@ -234,6 +254,23 @@ class LlamaEngine:
             self._model_name_hint = kind
         print("[engine] Model loaded.")
 
+    def _layer_count(self, path: str) -> int | None:
+        """How many layers the model has, read from the file's header."""
+        if self._n_layers is None:
+            try:
+                head = Llama(model_path=path, vocab_only=True, verbose=False)
+                meta = head.metadata or {}
+                arch = meta.get("general.architecture", "")
+                self._n_layers = int(meta.get(f"{arch}.block_count", 0)) or None
+                del head
+            except (ValueError, OSError, RuntimeError):
+                self._n_layers = None
+        return self._n_layers
+
+    @property
+    def on_card(self) -> bool:
+        return self._llm is not None and self.layers_on_card != 0
+
     def unload(self):
         if self._llm is not None:
             print("[engine] Unloading model...")
@@ -243,16 +280,17 @@ class LlamaEngine:
                 self._llm._cache = None
             del self._llm
             self._llm = None
-            self._states.clear()
+            self.layers_on_card = 0
+            # The saved states stay: the same model loaded again continues
+            # from them, so it needn't read its instructions again.
             for _ in range(3):
                 gc.collect()
-            try:
-                import torch
-
+            # Only if PyTorch already uses the card: importing it here and
+            # asking set up its own hold on the card, hundreds of MB.
+            torch = sys.modules.get("torch")
+            if torch is not None and torch.cuda.is_initialized():
                 torch.cuda.empty_cache()
                 print("[engine] CUDA cache cleared.")
-            except ImportError:
-                pass
             print("[engine] Model unloaded.")
 
     @property
@@ -267,38 +305,51 @@ class LlamaEngine:
 
     def warm_up(self, system_prompt: str | None = None):
         """
-        Eagerly load model weights so the next chat request is fast.
+        Load the model, and have the steady start of every prompt ready.
 
-        With a system prompt, also evaluate it now. Warm-up is requested the
-        moment the user starts speaking, so this runs while they talk; every
-        prompt starts with the same system block, and llama.cpp reuses an
-        evaluated prefix instead of recomputing it. Best effort — a failure
-        here only means the chat request does the work itself.
+        Asked for the moment the user starts speaking, so this runs while
+        they talk. With the system message (it never changes during a
+        session) and the checks' examples already saved, there's nothing
+        to read: loading is all. Best effort: a failure here only means
+        the request does the work itself.
         """
         self.load_model()
-        if not system_prompt:
+        if not system_prompt or not PromptStates.needed(self._llm):
             return
-        prefix = self._format_chat_prompt([{"role": "system", "content": system_prompt}])
-        if prefix is None:
+        starts = [self._start([{"role": "system", "content": system_prompt}])]
+        starts += [self._start(m[:fixed]) for m, fixed in self._checks()]
+        todo = [s for s in starts if s and not self._states.has(self._llm, s)]
+        if not todo:
             return
-        # Drop the assistant opener the formatter appends: the real prompt
-        # continues with working memory there instead.
-        for opener in ("<|im_start|>assistant", "<|assistant|>"):
-            if opener in prefix:
-                prefix = prefix.rsplit(opener, 1)[0]
-                break
         try:
             started = time.perf_counter()
-            if PromptStates.needed(self._llm):
-                self._states.prime(self._llm, prefix)
-            else:
-                self._llm.create_completion(prompt=prefix, max_tokens=1, temperature=0.0)
+            for start in todo:
+                self._states.prime(self._llm, start, steady=(start,))
             print(
-                f"[engine] System prompt prefilled in {time.perf_counter() - started:.2f}s",
+                f"[engine] Steady prompts read in {time.perf_counter() - started:.2f}s",
                 flush=True,
             )
         except (RuntimeError, ValueError) as e:
             print(f"[engine] Prefill skipped: {e}", flush=True)
+
+    @staticmethod
+    def _checks() -> list[tuple[list[dict[str, str]], int]]:
+        """The checks, with something in place of what's asked."""
+        return [
+            wants_messages("."),
+            source_messages("."),
+            agreed_messages("whether you should do it", "."),
+            agreed_messages("whether you should do it", ".", refused=True),
+        ]
+
+    def _start(self, messages: list[dict[str, str]]) -> str:
+        """The prompt text of these messages, as the start of a longer one."""
+        if not messages:
+            return ""
+        prompt = self._format_chat_prompt([*messages, {"role": "user", "content": "."}])
+        if prompt is None:
+            return ""
+        return prompt.rsplit("<|im_start|>user\n.<|im_end|>", 1)[0]
 
     def get_memory_usage(self) -> dict[str, float]:
         if not self.is_loaded:
@@ -394,12 +445,13 @@ class LlamaEngine:
 
     def _fit(self, messages: list[dict[str, str]], max_tokens: int) -> list[dict[str, str]]:
         """Drop the oldest turns of the conversation until the prompt fits the
-        context with room for the reply. The system prompt and the current
-        message always stay."""
+        context with room for the reply. The system message, the notes and
+        the current message always stay."""
         budget = self._n_ctx - max_tokens - CONTEXT_MARGIN
         fitted = list(messages)
         dropped = 0
-        while len(fitted) > 2 and self._tokens(fitted) > budget:
+        # The notes and what was just said always stay.
+        while len(fitted) > 2 and not is_notes(fitted[1]) and self._tokens(fitted) > budget:
             del fitted[1]
             dropped += 1
             # The conversation still starts with the user.
@@ -458,7 +510,9 @@ class LlamaEngine:
         text = re.sub(r"^\d+\.\s+", "", text, flags=re.MULTILINE)
         text = re.sub(r"^#+\s+", "", text, flags=re.MULTILINE)
         text = re.sub(r"\[.*?\]\(.*?\)", "", text)
-        text = re.sub(r"`.*?`", "", text)
+        # Code marks go, what's in them stays: dropping the whole span left
+        # a gap in the sentence where a command was named.
+        text = re.sub(r"`([^`]*)`", r"\1", text)
 
         # 4. Clean whitespace
         text = re.sub(r"\s+", " ", text).strip()
@@ -504,16 +558,19 @@ class LlamaEngine:
             stop=stop or [],
         )
 
-    def _run(self, prompt: str, **settings):
+    def _run(self, prompt: str, steady: tuple[str, ...] = (), **settings):
         """The model on a prompt, from a saved state where that saves work."""
-        self._states.prime(self._llm, prompt, self._shared)
+        if self._halt():
+            raise Cancelled
+        self._states.prime(self._llm, prompt, self._shared, steady)
         return self._llm(prompt=prompt, **settings)
 
     def _share(self, messages: list[dict[str, str]]) -> None:
-        """What this request's prompts all start with: everything before
-        what was just said."""
-        before = self._format_chat_prompt(messages[:-1]) if len(messages) > 1 else None
-        self._shared = before.rsplit("<|im_start|>assistant\n", 1)[0] if before else ""
+        """What this request's prompts start with, and the next request's
+        will too: the system message and the conversation, up to the notes
+        (which change every time) or, without notes, what was just said."""
+        cut = next((i for i, m in enumerate(messages) if is_notes(m)), len(messages) - 1)
+        self._shared = self._start(messages[:cut]) if cut > 0 else ""
 
     @staticmethod
     def _reply_complete(text: str) -> bool:
@@ -554,6 +611,8 @@ class LlamaEngine:
         finish_reason = ""
         tokens = 0
         for chunk in chunks:
+            if self._halt():
+                raise Cancelled
             choice = chunk.get("choices", [{}])[0]
             piece = get_text(choice) or ""
             if piece and first_token_at is None:
@@ -636,36 +695,46 @@ class LlamaEngine:
             thought += WRAP_UP
         return before + thought + "\n" + THINK_CLOSE, thought
 
-    def _one_word(self, messages: list[dict[str, str]], grammar: str, label: str) -> str:
-        """A one-word answer to a check put as the last messages."""
+    def _one_word(self, check: tuple[list[dict[str, str]], int], grammar: str, label: str) -> str:
+        """A one-word answer to a check. Its system message and examples
+        never change: saved once, only the question is read."""
+        messages, fixed = check
         prompt = self._format_chat_prompt(messages)
         started = time.perf_counter()
-        out = self._run(
-            prompt,
-            max_tokens=4,
-            temperature=0.0,
-            stop=self._get_stop_tokens(),
-            grammar=self._grammar(grammar),
-        )
+        shared, self._shared = self._shared, ""
+        try:
+            out = self._run(
+                prompt,
+                steady=(self._start(messages[:fixed]),),
+                max_tokens=4,
+                temperature=0.0,
+                stop=self._get_stop_tokens(),
+                grammar=self._grammar(grammar),
+            )
+        finally:
+            self._shared = shared
         word = out["choices"][0]["text"].strip()
         print(f"[engine] {label}: {word} in {time.perf_counter() - started:.2f}s", flush=True)
         return word
 
+    @staticmethod
+    def _said_last(messages: list[dict[str, str]]) -> str:
+        """MAVIS's last reply before what was just said."""
+        return next(
+            (str(m["content"]) for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
+        )
+
     def _agreed(self, messages: list[dict[str, str]], question: str) -> str:
         """yes, no or other: what the last message says to MAVIS's question."""
         if not question.strip():
-            asked = next(
-                (m["content"] for m in reversed(messages[:-1]) if m["role"] == "assistant"), ""
-            )
+            asked = self._said_last(messages)
             question = f'"{asked.strip()}"' if asked.strip() else "a yes-or-no question"
         said = messages[-1]["content"].strip()
-        answer = self._one_word(
-            [*messages[:-1], *agreed_messages(question.strip(), said)], AGREED_GRAMMAR, "Answer"
-        )
+        answer = self._one_word(agreed_messages(question.strip(), said), AGREED_GRAMMAR, "Answer")
         if answer == "no":
             return "no"
         other = self._one_word(
-            [*messages[:-1], *agreed_messages(question.strip(), said, refused=True)],
+            agreed_messages(question.strip(), said, refused=True),
             REFUSED_GRAMMAR,
             "Agree or refuse",
         )
@@ -674,14 +743,14 @@ class LlamaEngine:
         return "yes" if answer == "yes" and other == "agree" else "other"
 
     def _wants(self, messages: list[dict[str, str]]) -> str:
-        """do or tell: whether a question asks for an action or an answer."""
-        check = wants_messages(messages[-1]["content"].strip())
-        return self._one_word([*messages[:-1], *check], WANTS_GRAMMAR, "Wants")
+        """do, tell or chat: whether they want an action, an answer, or talk."""
+        check = wants_messages(messages[-1]["content"].strip(), self._said_last(messages))
+        return self._one_word(check, WANTS_GRAMMAR, "Wants")
 
     def _source(self, messages: list[dict[str, str]]) -> str:
         """facts, computer or online: where a question's answer is."""
-        check = source_messages(messages[-1]["content"].strip())
-        return self._one_word([*messages[:-1], *check], SOURCE_GRAMMAR, "Source")
+        check = source_messages(messages[-1]["content"].strip(), self._said_last(messages))
+        return self._one_word(check, SOURCE_GRAMMAR, "Source")
 
     def _pick_for(self, grammar: str, messages: list[dict[str, str]], asked: bool) -> str | None:
         """The grammar of the quick pick, or None when the facts answer
@@ -714,7 +783,26 @@ class LlamaEngine:
         print(f"[engine] Decided: {decision} in {time.perf_counter() - started:.2f}s", flush=True)
         return decision if decision in ("words", "function", "think") else None
 
-    def chat(
+    def chat(self, *args, halt=None, **kwargs) -> dict[str, Any]:
+        """As _chat; `halt` is checked as it works, and once it's true the
+        work stops and the result says it was cancelled."""
+        return self._halting(halt, self._chat, *args, **kwargs)
+
+    def work(self, *args, halt=None, **kwargs) -> dict[str, Any]:
+        """As _work, stopped the same way."""
+        return self._halting(halt, self._work, *args, **kwargs)
+
+    def _halting(self, halt, run, *args, **kwargs) -> dict[str, Any]:
+        self._halt = halt or (lambda: False)
+        try:
+            return run(*args, **kwargs)
+        except Cancelled:
+            print("[engine] Cancelled", flush=True)
+            return {"cancelled": True, "action": None, "call": "", "choices": [{}]}
+        finally:
+            self._halt = lambda: False
+
+    def _chat(
         self,
         messages: list[dict[str, str]],
         max_tokens: int = 256,
@@ -874,7 +962,7 @@ class LlamaEngine:
 
         return self._result((raw_text, finish_reason, tokens, ttft), started, raw)
 
-    def work(
+    def _work(
         self,
         messages: list[dict[str, str]],
         grammar: str,
@@ -890,7 +978,7 @@ class LlamaEngine:
         self._share(messages)
         prompt = self._format_chat_prompt(messages)
         if prompt is None:
-            return self.chat(messages, max_tokens, temperature, grammar)
+            return self._chat(messages, max_tokens, temperature, grammar)
         if self._think:
             prompt, _ = self._think_through(prompt, self.think_budget.get(kind, THINK_TOKENS))
         if kind == "function":
