@@ -10,7 +10,7 @@ A persistent desktop-native AI companion. Not a chatbot. Not a web app.
 
 - A **local-first, privacy-first** desktop companion that stays alive forever
 - A **Rust runtime** (~50 MB) that owns the desktop: the orb, the event bus, the context engine
-- A **Python AI worker** that loads only when needed, runs your local LLM, then unloads after 30 minutes unused to reclaim VRAM
+- A **Python AI worker** that runs your local models, and takes the graphics card only while you're talking to it and there's room (see "The graphics card")
 - **Light on resources:** everyday work uses at most half the processor's cores ([worker] cpu_share), the orb draws 30 frames a second, and nothing heavy runs while it's idle
 - A **living orb**, a glass marble that shows what MAVIS is doing and moves with its voice
 - A system that **remembers**, **plans**, and **assists** without taking control
@@ -132,7 +132,7 @@ It asks:
 It downloads what's missing into `~/.local/share/mavis/models` and saves the choice for this computer only, in `~/.config/mavis/config/chosen.toml`, which overrides the empty model lines in `config/config.toml`. Nobody who clones the repository inherits someone else's choice. An installer can pass everything at once, for example `python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes`.
 
 With two models:
-- **The built-in model** (`[builtin]`): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor.
+- **The built-in model** (`[builtin]`): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't, on the graphics card when `[card]` allows it.
 - **The work model** (`[model]`): what the built-in model hands over, such as thinking something through, commands, look-ups, files and plans. Loaded only then, in place of the built-in model so the two never share the graphics card, and unloaded 90 seconds after the last job handed to it (`work_idle_timeout` under `[worker]`).
 
 With one model, `[builtin]`'s path is empty and the model under `[model]` does everything, staying loaded.
@@ -151,6 +151,16 @@ More details:
 - A plain yes to one of its questions is recognised first and goes straight ahead.
 - The thought is written to the log, never spoken, and isn't kept in the conversation.
 - `think = false` under `[model]` turns thinking off. `n_ctx` and `n_gpu_layers` under `[builtin]` and `[model]` set how much conversation each model sees and how much of it runs on the graphics card.
+- **Quick from one request to the next:** everything that changes (the time, the computer's state, what's open, memory) goes in a note just before what you said, never in the instructions. The instructions, and the worked examples of the one-word checks, are read once per session and their model state kept, so each request reads only what's new.
+
+### The graphics card
+
+MAVIS shares the card with everything else you run, as set under `[card]` in `config/config.toml`:
+- **`mode = "free"`** (the default): the language model goes on the card only while you're talking to MAVIS, and only if `reserve_mb` (1 GB) stays free for the desktop, games and other programs. A minute after you stop talking (`release_after`), or as soon as another program needs the room, it leaves the card. The model file stays in memory, so the next time you speak it's back in about a second, while you're still talking.
+- **Not enough room for all of it:** as much of it as fits goes on the card, the rest runs on the processor; with too little room, all of it runs on the processor (slower, but the card is untouched).
+- **`budget_mb`** caps how much of the card MAVIS may ever use (0: no cap beyond the room).
+- **`mode = "always"`** keeps it on the card (fastest); **`"never"`** keeps it on the processor.
+- **The voice** (Kokoro) runs on the processor (`[voice_out] device = "cpu"`), so it never takes the card's memory.
 
 `cargo test` runs the unit tests. `cargo clippy` passes with warnings — mostly Sentinel code waiting for its next step, and platform stubs.
 
@@ -176,7 +186,10 @@ Set `listen_mode` under `[voice]` in `config/config.toml`:
 
 - **Always** (the default) — MAVIS hears everything but answers only what's said to it:
   - **Its name counts anywhere:** "Mavis, what's the battery at?" or "…, Mavis?".
-  - **Replies without its name count for 15 seconds** after MAVIS finished speaking or was last called, while it's still working on what you asked (up to 45 seconds), and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS's answer needs its name too, unless you'd been talking to it just before; its own voice coming back through the speakers is recognised and ignored.
+  - **Replies without its name count for 15 seconds** after MAVIS finished speaking or was last called, while it's still working on what you asked (up to 45 seconds), and while it waits for an answer to its question, so follow-ups like "and the brightness?" work. After that, say its name. Talking over MAVIS's answer needs its name too, unless you'd been talking to it just before, or started before it did; its own voice coming back through the speakers is recognised and ignored.
+  - **A reply heard too unclearly isn't answered** unless it has MAVIS's name: misheard that badly, it's more likely someone else's, or words you never said.
+  - **A sentence split by a pause** is put back together: the second part, coming within a second, is heard with the first.
+  - **Its name misheard** as a word that sounds like it, set off with a comma at the start or end, still counts as its name.
   - **During a call, only its name counts.** A call means another program is recording from your microphone (a browser call, Discord, a phone-link app), as PipeWire reports it.
   - **Speech not said to MAVIS is dropped:** not answered, not kept in the conversation, and not written to the log.
   - **Your hotkey (or a tap on the orb) switches listening off,** and on again. While it's off, MAVIS hears nothing at all and the orb sleeps. Use it for calls, meetings, or whenever you want quiet.
@@ -202,6 +215,20 @@ Hyprland  bind = SUPER SHIFT, F23, exec, bash /path/to/MAVIS/toggle_listen.sh
 ```
 
 Many laptops send the Copilot key's press and release together however long it's held, which is why push to talk is a press to start rather than a hold.
+
+### Stopping MAVIS
+
+- **"Stop"** (or "Mavis, stop it", "shut up", "that's enough") works at once, however busy MAVIS is: it stops talking, drops whatever it was working on, and lets a question it asked go. It's the one thing heard without the model, so it's never stuck behind a reply.
+- **Ctrl+C** in its terminal ends it within a second or two; a second Ctrl+C ends it at once.
+- **`stop_mavis.sh`** ends MAVIS and its worker immediately, even when it isn't responding. Bind it to a key:
+
+```
+niri      Mod+Shift+Escape { spawn "bash" "/path/to/MAVIS/stop_mavis.sh"; }
+sway      bindsym $mod+Shift+Escape exec bash /path/to/MAVIS/stop_mavis.sh
+Hyprland  bind = SUPER SHIFT, ESCAPE, exec, bash /path/to/MAVIS/stop_mavis.sh
+```
+
+Apps MAVIS opened keep running either way.
 
 ### Voice commands
 
@@ -337,7 +364,7 @@ The date and time, which system this is (its name and the tools installed), and 
 | `MAVIS_SENTINEL` | from config | The System Sentinel, for one run |
 | `MAVIS_SENTINEL_ADVISORIES` | off | Also ask `arch-audit` / `debsecan` for security advisories — they download the advisory list |
 | `MAVIS_SENTINEL_CHECK_NOW` | off | Run the Sentinel's daily checks at startup even if they ran recently — for testing |
-| `MAVIS_TTS_ENGINE` | `kokoro` | `kokoro` (natural voice, via the worker) or `piper` (lighter, flatter). Kokoro runs on the graphics card when it has room and on the processor otherwise (`[voice_out] device`), so the voice stays the same; Piper is used only if Kokoro can't load at all |
+| `MAVIS_TTS_ENGINE` | `kokoro` | `kokoro` (natural voice, via the worker) or `piper` (lighter, flatter). Kokoro runs on the processor by default (`[voice_out] device`; "auto" uses the graphics card when it has room), and sounds the same either way; Piper is used only if Kokoro can't load at all |
 | `MAVIS_VOICE_MODEL` | `~/.local/share/piper-voices/en_US-lessac-medium.onnx` | Piper voice model |
 | `MAVIS_KOKORO_VOICE` | `af_heart` | Kokoro voice, e.g. `af_bella`, `af_nicole`, `am_michael`, `am_fenrir` (American English) |
 | `MAVIS_AUDIO_DEVICE` | auto | Exact microphone name as cpal reports it |
