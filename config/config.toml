@@ -45,10 +45,25 @@ browser = false
 enabled = true
 
 [voice_out]
-# Where MAVIS's voice (Kokoro) runs. "auto" uses the graphics card when it
-# has room beside the language model, else the processor; the voice is the
-# same either way.
-device = "auto"
+# Where MAVIS's voice (Kokoro) runs. "cpu" leaves the graphics card to the
+# language model and to everything else; "auto" uses the card when it has
+# room. The voice is the same either way.
+device = "cpu"
+
+[card]
+# How the language models use the graphics card.
+# "free": on the card only while you're talking to MAVIS and there's room,
+# keeping reserve_mb free for the desktop, games and everything else; when
+# another program needs it, or after release_after seconds of quiet, the
+# model leaves it (it stays in memory, so coming back takes about a second).
+# "always": on the card the whole time, as n_gpu_layers says (fastest).
+# "never": the processor only (slower; the card is all yours).
+mode = "free"
+# The most of the card MAVIS may use, in MB; 0 for no limit beyond the room.
+# Less than a whole model puts only part of it there.
+budget_mb = 0
+reserve_mb = 1024
+release_after = 60
 
 [stt]
 # What hears you, chosen with `python -m mavis.choose` (the choices are in
