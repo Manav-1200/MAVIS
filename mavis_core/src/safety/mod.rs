@@ -32,10 +32,10 @@ struct Pending {
     spoken: bool,
 }
 
-/// How long a held action stays answerable. Short on purpose: a "yes" thirty
-/// seconds later probably answers a different question, and silently running
-/// something the user has moved on from is worse than making them repeat it.
-pub const CONFIRMATION_WINDOW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+/// How long a held action stays answerable, from when the question was
+/// said. Shorter ran out while people were still thinking it over; much
+/// longer and a "yes" may answer something else.
+pub const CONFIRMATION_WINDOW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 45 });
 
 /// How long an answer heard in time may take to be worked out. A "yes"
 /// said within the window once lapsed while the model was still on it.
@@ -139,7 +139,12 @@ impl PermissionGate {
                     // The answer, as the model understood what was said.
                     EventType::Confirmation => {
                         let approved = event.payload.get("approved").and_then(|v| v.as_bool()).unwrap_or(false);
-                        self.answered(approved).await
+                        // "Stop" lets the question go without a word about it.
+                        if event.payload["quiet"] == true && !approved {
+                            self.dropped().await
+                        } else {
+                            self.answered(approved).await
+                        }
                     }
                     EventType::OrbTap => self.tapped(&event).await,
                     // The voice finished: the question has been heard.
@@ -171,6 +176,20 @@ impl PermissionGate {
             .and_then(|t| t.as_str())
             .unwrap_or("unknown")
             .to_string();
+
+        // Asked for again while MAVIS waits for the answer: that's the
+        // answer: taken as a new request, it asked the same question again,
+        // in a loop. Not for root or what can't be undone: that needs a yes
+        // said out loud.
+        if matches!(assessment.verdict, Verdict::Confirm) && assessment.score < 8 {
+            let open = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open();
+            let again = self.pending.as_ref().is_some_and(|p| p.what == assessment.what && !p.requires_explicit);
+            if open && again {
+                info!("PermissionGate: the same action asked for again — taken as yes");
+                self.answered(true).await;
+                return;
+            }
+        }
 
         // The audit log is the record of what actually happened, so these
         // strings have to say what actually happened. "held_for_confirmation"
@@ -302,9 +321,19 @@ impl PermissionGate {
         });
     }
 
+    /// The question let go ("stop"): nothing runs, nothing is said.
+    async fn dropped(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            info!("PermissionGate: question dropped by \"stop\"");
+            self.set_awaiting(None, None);
+            self.show("answered");
+            self.record(&pending, "declined", "user said stop").await;
+        }
+    }
+
     /// The answer window runs from when the question was heard, not from
     /// when the action was held: worded and said after other speech, 15 of
-    /// its 20 seconds were gone before the user could answer.
+    /// most of its window was gone before the user could answer.
     fn question_said(&mut self) {
         let Some(pending) = self.pending.as_mut().filter(|p| !p.spoken) else { return };
         pending.spoken = true;
@@ -613,6 +642,39 @@ mod tests {
         r.gate.review(plan_ready("alpha --tidy")).await;
         let (spoken, _, _) = published(&mut r.rx);
         assert!(spoken[0].contains("run alpha --tidy") && !spoken[0].contains("shell command"), "{}", spoken[0]);
+    }
+
+    /// Asking for the same thing again while it's being asked about is the
+    /// yes: asking once more looped.
+    #[tokio::test]
+    async fn the_same_thing_asked_for_again_is_the_yes() {
+        let mut r = rig("again");
+        r.gate.review(plan_ready("alpha --tidy")).await;
+        published(&mut r.rx);
+        r.gate.review(plan_ready("alpha --tidy")).await;
+        let (spoken, approved, _) = published(&mut r.rx);
+        assert_eq!(approved, ["alpha --tidy"]);
+        assert!(spoken.is_empty(), "not asked again");
+        assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "confirmed"]);
+
+        // Root still needs the yes itself.
+        r.gate.review(plan_ready("pkexec pacman -Syu")).await;
+        published(&mut r.rx);
+        r.gate.review(plan_ready("pkexec pacman -Syu")).await;
+        assert!(published(&mut r.rx).1.is_empty(), "asked again, not run");
+    }
+
+    /// "Stop" lets a question go: nothing runs, and nothing is said.
+    #[tokio::test]
+    async fn stop_drops_a_question_quietly() {
+        let mut r = rig("dropped");
+        r.gate.review(plan_ready("alpha --tidy")).await;
+        published(&mut r.rx);
+        r.gate.dropped().await;
+        let (spoken, approved, _) = published(&mut r.rx);
+        assert!(spoken.is_empty() && approved.is_empty());
+        assert!(!r.awaiting.lock().unwrap().is_open());
+        assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "declined"]);
     }
 
     /// A second held plan must not replace the first without a trace.
