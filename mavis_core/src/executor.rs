@@ -158,7 +158,12 @@ impl Executor {
             let output = result.as_ref().ok().cloned().unwrap_or_default();
             let error_msg = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
 
-            if !success {
+            // A search or list that found nothing ends with 1 and prints
+            // nothing: an answer, not a failure (it turned the orb red).
+            let found_nothing = !success && action_type == "shell" && found_nothing(&error_msg);
+            if found_nothing {
+                info!("Executor: action {} found nothing (exit 1)", idx);
+            } else if !success {
                 error!("Executor: action {} failed: {}", idx, error_msg);
             }
 
@@ -179,7 +184,7 @@ impl Executor {
             self.bus.publish(completion_event);
 
             if !success {
-                self.emit_ui_state("error").await;
+                self.emit_ui_state(if found_nothing { "idle" } else { "error" }).await;
                 // Words said for it are cut off; the planner has MAVIS tell
                 // what went wrong.
                 self.tts_queue.interrupt().await;
@@ -509,6 +514,11 @@ const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 /// A root command (an update, an install) gets far longer: the password
 /// box alone can take 30 s, and an update stopped halfway breaks the system.
 const ROOT_SHELL_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+
+/// The error a command that found nothing gives: exit 1, nothing printed.
+fn found_nothing(error: &str) -> bool {
+    error.strip_prefix("exit 1:").is_some_and(|rest| rest.trim().is_empty())
+}
 
 /// Run as root, through the password box or sudo.
 fn as_root(command: &str) -> bool {
@@ -1309,6 +1319,14 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_search_that_found_nothing_is_no_failure() {
+        assert!(found_nothing("exit 1: "));
+        assert!(found_nothing("exit 1:"));
+        assert!(!found_nothing("exit 1: error: target not found"));
+        assert!(!found_nothing("exit 2: "));
+    }
 
     /// An app MAVIS opens isn't in MAVIS's process group, so Ctrl+C in
     /// MAVIS's terminal (sent to that group) doesn't close it.
