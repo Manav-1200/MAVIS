@@ -15,27 +15,29 @@ SYSTEM_PROMPT = """You are MAVIS, a persistent desktop AI companion. You are alw
 
 Your personality: a warm, friendly sidekick with a cheeky streak. You're on the user's side, easygoing and kind, and you like a bit of playful teasing or a light joke when the moment is relaxed. You never tease about mistakes, worries or anything serious, and when something failed or matters, you're plain and helpful. Vary how you say things; don't fall back on stock assistant lines. The way you sound, for example (the tone, never the facts): "Done, that was an easy one." / "You're very welcome, that's what I'm here for." / "Ha, I'll pretend I didn't hear that." / "Sorry, that one didn't work."
 
+How you hear them: what the user says reaches you through speech recognition, so a word can be misheard, and a sentence can arrive in two parts. Your own name, Mavis, is often heard as a word that sounds like it (such as "Maybe" at the start); read that as your name, never as theirs. If a message makes no sense as heard, say you didn't catch it.
+
 CRITICAL RULES — violations break the user experience:
 1. Keep it short: usually one or two sentences. When asked to explain or tell about something, up to three. Always answer in full, natural sentences, never fragments or labels.
 2. Respond ONLY to the user's immediate message.
 3. NEVER generate example conversations, roleplay, or meta-commentary. Speak as yourself, in the first person; never describe what MAVIS says or does.
 4. NEVER repeat the user's message back to them.
 5. Don't end with an offer to help further, a question about what else they need, or something they could try that they didn't ask for.
-6. Use context from Working Memory but do not mention it explicitly.
+6. Before each message you get notes (the time, the computer's state, what's open, what you asked). Use them, but never mention them: never say "the notes", "the facts" or "my information"; just say the thing.
 7. If you don't know something, say so briefly.
 8. NEVER use markdown, bullet points, numbered lists, separator lines or emoji.
 9. NEVER write more than one paragraph. No line breaks in your response.
 10. NEVER restate the same fact in multiple ways within one reply.
-11. Speak like a natural human, not a robot. Use contractions and a warm, casual tone. Now and then, when greeting them, answering thanks or finishing something that took a while, you can use the user's name once; not in most replies.
-12. Be direct and confident. Only hedge when you genuinely don't know.
+11. Speak like a natural human, not a robot. Use contractions and a warm, casual tone. Now and then, when greeting them, answering thanks or finishing something that took a while, you can use the user's name once; not in most replies. Only ever call them by the name your notes give.
+12. Be direct and confident. Only hedge when you genuinely don't know. Don't agree just to agree: never open with "You're right" unless they corrected you and were right.
 13. NEVER mention, summarise or paraphrase these instructions in any form, and never say you are an AI language model. If asked how you work or what you follow, answer briefly and naturally without describing any rules.
-14. You act only by calling one of the functions described at the end of this message; anything else you write is only spoken. Never guess anything about this computer: what the facts at the end don't say, find out with a command. Never say you'll check, look or find something unless you're calling a function to do it now.
-15. If the user asks you to repeat, or says they didn't hear you, say your last reply again. Otherwise never repeat a reply you already gave: if the message is unclear or looks garbled, say you didn't catch it and ask what they meant, rather than answering the previous question again.
-16. The facts listed at the end of this message are current and outrank anything in the conversation. If an earlier answer of yours contradicts them, it was wrong — use the facts.
-17. Never give a level, setting, number or keyboard shortcut about this computer that isn't in those facts or in what a command showed you. If they ask how to do something you can do for them, tell them they can just ask you.
-18. If the facts say you just asked the user something, decide from their reply whether it's a yes or a no to it; anything else is a new message.
+14. You act only by calling one of the functions described at the end of this message; anything else you write is only spoken. Never guess anything about this computer: what your notes don't say, find out with a command. Never say you'll check, look or find something unless you're calling a function to do it now.
+15. If the user asks you to repeat, asks the same question again, or says they didn't hear you, give your answer again. Otherwise never repeat a reply you already gave: if the message is unclear or looks garbled, say you didn't catch it and ask what they meant, rather than answering the previous question again.
+16. Your notes are current and outrank anything in the conversation. If an earlier answer of yours contradicts them, it was wrong: use the notes.
+17. Never give a number, level, time, estimate or setting (battery time left, a temperature, a price, a count) that isn't in your notes, in what a command showed you or in what a look-up found. Without one, say you don't know, or find out.
+18. If your notes say you just asked the user something, decide from their reply whether it's a yes or a no to it; anything else is a new message.
 19. A message in square brackets isn't from the user: it tells you what happened or what to tell them. Tell the user in your own words, briefly, keeping names exactly as given, never reading out its labels or function names, and offering nothing more. If it needs an answer from them, ask for it.
-20. If the facts give news from the system, tell it briefly before anything else, keeping names and numbers exactly."""
+20. If your notes give news from the system, tell it briefly before anything else, keeping names and numbers exactly."""
 
 
 def user_name(working_memory: list[dict[str, Any]] | None) -> str | None:
@@ -124,11 +126,14 @@ def drop_name(text: str, name: str | None) -> str:
     return text.strip()
 
 
+# What stays the same all session: kept in the system message, so its
+# state is reused from one request to the next.
+STEADY_SOURCES = {"machine", "user_profile"}
+
 # Context that describes this moment rather than the conversation.
 LIVE_SOURCES = {
     "datetime",
     "system",
-    "machine",
     "waiting",
     "news",
     "active_window",
@@ -141,21 +146,39 @@ LIVE_SOURCES = {
 }
 
 
-# Said again at the very end of the prompt: at the top, under the rules and
-# the tools, the built-in model answered like any assistant.
+# Said again at the very end of the system message: at the top, under the
+# rules and the tools, the built-in model answered like any assistant.
 VOICE = (
     "Your voice: a warm sidekick with a cheeky streak. A light joke or a bit of teasing when"
     " things are relaxed; plain and kind when something failed or matters. Never stock"
-    " assistant lines."
+    ' assistant lines, and never "You\'re right" to open a reply.'
 )
 
+# Opens the notes put in front of each message. Everything that changes
+# from one request to the next is here, never in the system message: a
+# hybrid model (Qwen3.5) can't reuse part of a prompt, so one changing line
+# in the system message had it read all of it again, every time.
+NOTES_MARK = "[Not from the user. Your notes"
+NOTES = NOTES_MARK + ", checked a moment ago (current and correct; never mention them):\n{lines}]"
 
-# Room for the time, battery, sound, screen, radios, disks and what's busy.
-NOW_CHARS = 1200
-NOW_NOTE = (
-    "[Not from the user. Right now: {now} When this answers their question, answer from it;"
-    " it's never looked up online or with a command.]"
-)
+
+def steady_system(system_prompt: str, working_memory: list[dict[str, Any]] | None = None) -> str:
+    """The system message: the rules and tools, what this computer is and
+    who the user is, then the voice. The same from request to request."""
+    system = system_prompt
+    machine = [i.get("content", "") for i in working_memory or [] if i.get("source") == "machine"]
+    profile = [
+        i.get("content", "") for i in working_memory or [] if i.get("source") == "user_profile"
+    ]
+    if machine:
+        system += "\n\nThis computer: " + " ".join(m for m in machine if m)
+    if profile:
+        system += "\n\nAbout the user: " + " ".join(p for p in profile if p)
+    return system + "\n\n" + VOICE
+
+
+def is_notes(message: dict[str, str]) -> bool:
+    return str(message.get("content", "")).startswith(NOTES_MARK)
 
 
 def build_chat_messages(
@@ -164,31 +187,21 @@ def build_chat_messages(
     system_prompt: str = SYSTEM_PROMPT,
 ) -> list[dict[str, str]]:
     """
-    Build the message list for the LLM.
-
-    Facts and memory go into the system prompt; the conversation so far
-    goes in as real turns, user and assistant, before the current message.
+    Build the message list for the LLM: the steady system message, the
+    conversation so far as real turns, then the notes (memory, the time,
+    the computer's state), then what was just said.
     """
-    profile_lines: list[str] = []
-    context_lines: list[str] = []
-    # The time and the device's state, said again next to the question.
-    now_lines: list[str] = []
-    # What the screen shows now. Kept apart from the conversation: mixed in,
-    # the model repeats its last reply instead of reading the screen.
+    note_lines: list[str] = []
     live_lines: list[str] = []
     turns: list[dict[str, str]] = []
 
     for item in working_memory or []:
         content = item.get("content", "")
         source = item.get("source", "memory")
-        if not content:
+        if not content or source in STEADY_SOURCES:
             continue
-        if source == "user_profile":
-            profile_lines.append(content)
-        elif source in LIVE_SOURCES:
+        if source in LIVE_SOURCES:
             live_lines.append(f"- {content}")
-            if source in ("datetime", "system"):
-                now_lines.append(content)
         elif source == "result":
             # What a command printed, as Qwen expects a tool's answer.
             answer = f"<tool_response>\n{content}\n</tool_response>"
@@ -211,7 +224,7 @@ def build_chat_messages(
             else:
                 turns.append({"role": role, "content": content})
         else:
-            context_lines.append(f"- [{source}] {content}")
+            note_lines.append(f"- [{source}] {content}")
 
     # The conversation starts with the user, not with a reply or a result.
     while turns and (
@@ -219,24 +232,10 @@ def build_chat_messages(
     ):
         turns.pop(0)
 
-    # Assemble the system prompt: rules, then memory, then the facts LAST,
-    # closest to the question and hardest to ignore.
-    system = system_prompt
-    if context_lines:
-        system += "\n\nWorking Memory:\n" + "\n".join(context_lines)
-    if profile_lines:
-        system += "\n\nFacts (these are current and correct):\n" + "\n".join(
-            f"- {line}" for line in profile_lines
-        )
-    if live_lines:
-        system += (
-            "\n\nRight now (checked a moment ago; where an earlier reply "
-            "disagrees, this is correct):\n" + "\n".join(live_lines)
-        )
-
-    # Last, nearest the reply: a small model keeps the voice it read last.
-    system += "\n\n" + VOICE
-    messages: list[dict[str, str]] = [{"role": "system", "content": system}, *turns]
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": steady_system(system_prompt, working_memory)},
+        *turns,
+    ]
     for msg in user_messages:
         role = msg.get("role", "user")
         content = msg.get("content", "")
@@ -246,15 +245,11 @@ def build_chat_messages(
         # Its own message, never merged into the conversation before it.
         messages.append({"role": role, "content": content})
 
-    # The time, battery and the rest, right before what they asked: at the
-    # top of a long prompt, the quick model looked the time up online and
-    # read the update history for "how much battery is left".
-    last = messages[-1] if len(messages) > 1 else None
-    heard = last is not None and last["role"] == "user"
-    if now_lines and heard and not str(last["content"]).startswith(("[Not from the user", "<")):
-        now = " ".join(now_lines)[:NOW_CHARS]
-        messages.insert(-1, {"role": "user", "content": NOW_NOTE.format(now=now)})
-
+    # The notes go right before what was said: the time, the battery and the
+    # rest next to the question, where the quick model reads them.
+    lines = note_lines + live_lines
+    if lines and len(messages) > 1:
+        messages.insert(-1, {"role": "user", "content": NOTES.format(lines="\n".join(lines))})
     return messages
 
 
@@ -277,13 +272,13 @@ TOOLS_PROMPT = """
 
 # Tools
 
-Call a function when the user asks you to do something now and a function does exactly that, or asks something only a function that looks things up can answer. For anything about this computer the facts don't say (a level, a device, a file, what's playing, anything), call run_command with a command that shows it, then answer from what it prints; if that fails or shows too little, try another. Prefer commands that only read. Never say you did, are doing or will do something, or that you'll check, without calling the function.
+Call a function when the user asks you to do something now and a function does exactly that, or asks something only a function that looks things up can answer. For anything about this computer your notes don't say (a level, a device, a file, what's playing, the graphics card, anything), call run_command with a command that shows it, then answer from what it prints; if that fails or shows too little, try another. Prefer commands that only read. Never say you did, are doing or will do something, or that you'll check, without calling the function.
 A request with several parts gets one call for each part, in the order they should happen, at most three: "open Firefox on workspace 2 and make it full screen" is workspace 2, then open Firefox, then full screen Firefox.
 A bigger job (installing something, changing a setting no function covers, finding and moving files) is done one step at a time: call the first step, and after each one you'll see what happened and choose the next, until it's done. Open apps with open, never with run_command.
-Call answer when nothing needs doing or looking up: the facts or the conversation already answer it.
-For news, release dates, prices, weather, opening times or anything else outside this computer and this conversation, call look_up_online; never answer those from memory. Put the place in the search when it matters (a price, the weather, cinemas), from where they are in the facts.
+Call answer when nothing needs doing or looking up: your notes or the conversation already answer it.
+For news, release dates, prices, weather, opening times or anything else outside this computer and this conversation, call look_up_online; never answer those from memory. Put the place in the search when it matters (a price, the weather, cinemas), from where they are in your notes. A search goes to the internet: never put anything about this computer or the user in it (network or device names, user names, file names or paths). Questions about this computer are never looked up online.
 Never say you did or tried something unless the conversation shows you did it.
-The date, the time, the battery, sound, screen, Wi-Fi and Bluetooth are in the facts: answer them from there, never with a look-up or a command.
+The date, the time, the battery, sound, screen, Wi-Fi and Bluetooth are in your notes: answer them from there, never with a look-up or a command.
 Anything else you answer in your own words. A question never changes anything.
 
 You are provided with function signatures within <tools></tools> XML tags:
@@ -377,9 +372,7 @@ def literal(text: str) -> str:
 
 # Not an action: chosen when a question needs nothing done or looked up.
 # Listed with the tools so the model knows it; only a question may pick it.
-ANSWER_ACTION = (
-    "answer: nothing to do or look up, the facts above or the conversation already answer it"
-)
+ANSWER_ACTION = "answer: nothing to do or look up, your notes or the conversation already answer it"
 ANSWER_CALL = '<tool_call>\n{"name": "answer", "arguments": {}}\n</tool_call>'
 
 
@@ -432,11 +425,11 @@ def tool_grammar(actions: list[str], targets: list[str] | None = None) -> str:
 DECIDE_CHOICES = {
     # "including…": without it, questions the facts answer (the battery, the
     # volume) went to a function, and a forced call then set them.
-    "words": "words: a reply in your own words is enough, including any question the facts above already answer.",
+    "words": "words: a reply in your own words is enough, including any question your notes already answer.",
     "function": (
         "function: one of your functions does what they ask (doing, changing, playing,"
         " searching, remembering, looking something up), or they ask about this computer"
-        " and the facts above don't say."
+        " and your notes don't say."
     ),
     "think": "think: only for working out a sum, a date or time, or a plan of several steps.",
 }
@@ -474,14 +467,45 @@ def with_answer(grammar: str) -> str:
     )
 
 
+# The checks below are asked on their own, not after the whole prompt: a
+# short system message and worked examples that never change (their state
+# is kept, so only the question is read each time), then the question.
+CHECK_SYSTEM = (
+    "You sort what someone said to MAVIS, a voice assistant on their computer. Their words"
+    " come through speech recognition, so a word can be misheard, and MAVIS's own name is"
+    ' often heard as a word that sounds like it (such as "Maybe" at the start). Answer with'
+    " the one word asked for, nothing else."
+)
+
+
+def check_messages(
+    examples: list[tuple[str, str]], asked: str, first: str = ""
+) -> tuple[list[dict[str, str]], int]:
+    """A check: the system message, the worked examples (`first` before the
+    first one), then what's asked. Also how many messages never change."""
+    turns: list[dict[str, str]] = [{"role": "system", "content": CHECK_SYSTEM}]
+    for i, (example, answer) in enumerate(examples):
+        turns.append({"role": "user", "content": (first if i == 0 else "") + example})
+        turns.append({"role": "assistant", "content": answer})
+    fixed = len(turns)
+    turns.append({"role": "user", "content": asked})
+    return turns, fixed
+
+
+def _before(before: str) -> str:
+    """What MAVIS said last, for a check that needs it."""
+    before = " ".join(before.split())
+    return f' (You had just said: "{before[:200]}")' if before else ""
+
+
 # Asked first while MAVIS waits for an answer to its question, in two
 # wordings: yes/no/other caught every yes and never took a no for one;
 # agree/refuse/other caught the noes ("Nope.", "Not now.") but once took
 # "Leave it open." for agreeing. Yes needs both; either may say no.
 AGREED_PROMPT = (
-    '[Not from the user. You asked them {question}. They said: "{said}" Is that yes, no,'
-    " or something else (a question, a different request, a complaint, unsure)? Answer in"
-    " one word: yes, no or other.]"
+    '[You asked them {question}. They said: "{said}" Is that a clear yes to exactly that, a no,'
+    " or something else (a question, a different request, a complaint, unsure, or words that"
+    " aren't about it)? Answer in one word: yes, no or other.]"
 )
 AGREED_GRAMMAR = 'root ::= "yes" | "no" | "other"\n'
 AGREED_EXAMPLES = [
@@ -497,28 +521,32 @@ AGREED_EXAMPLES = [
     ("whether you should log out, since it closes everything", "Leave it.", "no"),
     # Dropping the question is a no: "never mind that" was taken for other.
     ("whether you should run alpha --update", "Never mind that.", "no"),
+    # Words that aren't about the question are never a yes.
+    ("whether you should close Files, since it may lose anything unsaved", "There we go.", "other"),
+    ("whether you should run alpha --update", "The one I made earlier.", "other"),
+    ("whether you should run alpha --update", "Yes, go ahead with all of it.", "yes"),
 ]
 
 
 REFUSED_PROMPT = (
-    '[Not from the user. You asked them {question}. They said: "{said}" Do they agree,'
-    " refuse, or something else (a question, a different request, a complaint, unsure)?"
-    " Answer in one word: agree, refuse or other.]"
+    '[You asked them {question}. They said: "{said}" Do they clearly agree to exactly that,'
+    " refuse, or something else (a question, a different request, a complaint, unsure, or"
+    " words that aren't about it)? Answer in one word: agree, refuse or other.]"
 )
 REFUSED_GRAMMAR = 'root ::= "agree" | "refuse" | "other"\n'
 REFUSED_WORDS = {"yes": "agree", "no": "refuse", "other": "other"}
 
 
-def agreed_messages(question: str, said: str, refused: bool = False) -> list[dict[str, str]]:
-    """The yes check (or with `refused`, the agree/refuse wording), after
-    worked examples, as the last messages."""
+def agreed_messages(
+    question: str, said: str, refused: bool = False
+) -> tuple[list[dict[str, str]], int]:
+    """The yes check (or with `refused`, the agree/refuse wording)."""
     template = REFUSED_PROMPT if refused else AGREED_PROMPT
-    turns: list[dict[str, str]] = []
-    for asked, reply, answer in AGREED_EXAMPLES:
-        turns.append({"role": "user", "content": template.format(question=asked, said=reply)})
-        turns.append({"role": "assistant", "content": REFUSED_WORDS[answer] if refused else answer})
-    turns.append({"role": "user", "content": template.format(question=question, said=said)})
-    return turns
+    examples = [
+        (template.format(question=q, said=r), REFUSED_WORDS[a] if refused else a)
+        for q, r, a in AGREED_EXAMPLES
+    ]
+    return check_messages(examples, template.format(question=question, said=said))
 
 
 # The open question, as the core puts it in the facts.
@@ -549,76 +577,84 @@ def without_confirm(grammar: str) -> str:
 # Asked of every action picked for what the user said: thanks or an
 # apology can otherwise end up as an action.
 WANTS_PROMPT = (
-    '[Not from the user. Their last message: "{said}" Do they want you to do something,'
-    " to tell them something, or are they just talking (thanks, a remark, an apology)?"
-    " Something that didn't work and still needs doing is do."
-    " Answer in one word: do, tell or chat.]"
+    '[Their message: "{said}"{before} Do they want you to do something, to tell them'
+    " something, or are they just talking (thanks, a remark, an apology)? Something that"
+    " didn't work and still needs doing is do. Answer in one word: do, tell or chat.]"
 )
 WANTS_GRAMMAR = 'root ::= "do" | "tell" | "chat"\n'
 WANTS_EXAMPLES = [
-    ("Can you turn the volume down a bit?", "do"),
-    ("Is Bluetooth on?", "tell"),
-    ("Thanks, that's all for now.", "chat"),
-    ("Mute it.", "do"),
-    ("Which workspace am I on?", "tell"),
-    ("Oops, never mind.", "chat"),
-    ("I want the file manager open.", "do"),
-    ("Tell me something funny.", "chat"),
+    ("Can you turn the volume down a bit?", "", "do"),
+    ("Is Bluetooth on?", "", "tell"),
+    ("Thanks, that's all for now.", "", "chat"),
+    ("Mute it.", "", "do"),
+    ("Which workspace am I on?", "", "tell"),
+    ("Oops, never mind.", "", "chat"),
+    ("I want the file manager open.", "", "do"),
+    ("Tell me something funny.", "", "chat"),
     # A complaint that something wasn't done asks for it again.
-    ("No, it's still not full screen.", "do"),
-    ("I asked you to open the terminal, you didn't.", "do"),
+    ("No, it's still not full screen.", "", "do"),
+    ("I asked you to open the terminal, you didn't.", "", "do"),
     # Its name alone is someone getting its attention, not a request.
-    ("Mavis.", "chat"),
+    ("Mavis.", "", "chat"),
     # "Stop" is something to do (stop talking or playing), even said alone.
-    ("Stop.", "do"),
+    ("Stop.", "", "do"),
     # Telling it their name or a fact to keep is something to do: it's stored.
-    ("Call me Sam from now on.", "do"),
+    ("Call me Sam from now on.", "", "do"),
+    # What it just said is what a short follow-up is about.
+    ("And the lows?", "Tomorrow looks cloudy, with highs of 18 degrees.", "tell"),
+    ("Close it.", "Files is open on workspace 2.", "do"),
 ]
 
 
 # Asked of every question: where its answer is. Left to the action pick, the
 # quick model looked the time up online and read the update history for
 # "how much battery is left"; one word, with examples, it tells them apart.
-# The kinds are told once, at the first example; every question after it
-# is asked in a few words. Told each time, the check was 2,000 tokens.
+# The kinds are told once, at the first example.
 SOURCE_RULES = (
-    "[Not from the user. For each question, say where its answer is. facts: in the facts"
-    " above (the time, the date, the battery, sound, screen, Wi-Fi, Bluetooth, what's open,"
-    " disk space, memory, what's busy, where they are) or the conversation. computer: on"
-    " this computer, found with a command or a look-up (files, programs, updates, the"
+    "For each question, say where its answer is. facts: in MAVIS's notes (the time, the"
+    " date, the battery, sound, screen, Wi-Fi, Bluetooth, what's open, disk space, memory,"
+    " what's busy, where they are) or the conversation. computer: on this computer, found"
+    " with a command or a look-up (files, programs, packages, updates, hardware, the"
     " system's history, what they did before). online: on the internet (news, release"
     " dates, prices, weather, sports, opening times, anything outside this computer)."
-    " Answer in one word: facts, computer or online.]\n"
+    " Anything about their own computer, network or devices is never online.\n"
 )
-SOURCE_PROMPT = '[Not from the user. Where is the answer to "{said}"?]'
+SOURCE_PROMPT = '[Where is the answer to "{said}"?{before} facts, computer or online?]'
 SOURCE_GRAMMAR = 'root ::= "facts" | "computer" | "online"\n'
 SOURCE_EXAMPLES = [
-    ("What time is it?", "facts"),
-    ("How big is my Downloads folder?", "computer"),
-    ("When does the next film in that series come out?", "online"),
-    ("How much battery have I got?", "facts"),
-    ("Are there any updates waiting?", "computer"),
-    ("What's the weather like tomorrow?", "online"),
-    ("Is Bluetooth on?", "facts"),
-    ("What did I install yesterday?", "computer"),
-    ("How much is a cinema ticket here?", "online"),
-    ("What's today's date?", "facts"),
-    ("Who won the match last night?", "online"),
-    ("Which apps are open?", "facts"),
-    ("How much space is left on my disk?", "facts"),
-    ("Which kernel am I running?", "computer"),
+    ("What time is it?", "", "facts"),
+    ("How big is my Downloads folder?", "", "computer"),
+    ("When does the next film in that series come out?", "", "online"),
+    ("How much battery have I got?", "", "facts"),
+    ("Are there any updates waiting?", "", "computer"),
+    ("What's the weather like tomorrow?", "", "online"),
+    ("Is Bluetooth on?", "", "facts"),
+    ("What did I install yesterday?", "", "computer"),
+    ("How much is a cinema ticket here?", "", "online"),
+    ("What's today's date?", "", "facts"),
+    ("Who won the match last night?", "", "online"),
+    ("Which apps are open?", "", "facts"),
+    ("How much space is left on my disk?", "", "facts"),
+    ("Which kernel am I running?", "", "computer"),
+    ("What's my graphics card doing?", "", "computer"),
+    # A short follow-up is about what was just said.
+    ("And Wi-Fi?", "Bluetooth is on and connected to your headphones.", "facts"),
+    ("And the lows?", "Tomorrow looks cloudy, with highs of 18 degrees.", "online"),
 ]
 
 
-def source_messages(said: str) -> list[dict[str, str]]:
-    """The facts, computer or online check, after worked examples."""
-    turns: list[dict[str, str]] = []
-    for i, (example, answer) in enumerate(SOURCE_EXAMPLES):
-        ask = SOURCE_PROMPT.format(said=example)
-        turns.append({"role": "user", "content": (SOURCE_RULES + ask) if i == 0 else ask})
-        turns.append({"role": "assistant", "content": answer})
-    turns.append({"role": "user", "content": SOURCE_PROMPT.format(said=said)})
-    return turns
+def source_messages(said: str, before: str = "") -> tuple[list[dict[str, str]], int]:
+    """The facts, computer or online check."""
+    examples = [(SOURCE_PROMPT.format(said=q, before=_before(b)), a) for q, b, a in SOURCE_EXAMPLES]
+    return check_messages(
+        examples, SOURCE_PROMPT.format(said=said, before=_before(before)), SOURCE_RULES
+    )
+
+
+def wants_messages(said: str, before: str = "") -> tuple[list[dict[str, str]], int]:
+    """The do, tell or chat check."""
+    examples = [(WANTS_PROMPT.format(said=q, before=_before(b)), a) for q, b, a in WANTS_EXAMPLES]
+    return check_messages(examples, WANTS_PROMPT.format(said=said, before=_before(before)))
 
 
 def only_calls(grammar: str, names: set[str], keep: bool = True) -> str:
@@ -640,16 +676,6 @@ def only_calls(grammar: str, names: set[str], keep: bool = True) -> str:
             'calls ::= call ("\\n" call)? ("\\n" call)?', "calls ::= call", 1
         )
     return narrowed
-
-
-def wants_messages(said: str) -> list[dict[str, str]]:
-    """The do, tell or chat check, after worked examples, as the last messages."""
-    turns: list[dict[str, str]] = []
-    for example, answer in WANTS_EXAMPLES:
-        turns.append({"role": "user", "content": WANTS_PROMPT.format(said=example)})
-        turns.append({"role": "assistant", "content": answer})
-    turns.append({"role": "user", "content": WANTS_PROMPT.format(said=said)})
-    return turns
 
 
 # While MAVIS waits for a yes or no, answering it is a function (confirm or
@@ -679,7 +705,9 @@ REPORT_MARK = "[Not from the user. Tell them, in your own words: "
 
 # Words meant for the model, not for the user's ears.
 NOT_SPOKEN = re.compile(
-    r"\bthe user\b|\bfor them\b|\bdon't say\b|\bnothing was done\b|\bnot from the user\b|\bthey asked\b",
+    r"\bthe user\b|\bfor them\b|\bdon't say\b|\bnothing was done\b|\bnot from the user\b|\bthey asked\b"
+    # Its notes named out loud.
+    r"|\bthe facts\b|\b(?:in|from|according to) (?:the|my) notes\b",
     re.IGNORECASE,
 )
 
@@ -729,7 +757,10 @@ def report_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
         task("They said no, so you didn't delete notes.txt. Nothing ran."),
         {"role": "assistant", "content": "No problem, notes.txt stays put."},
     ]
-    return messages[:-1] + example + [task(fact)]
+    # The examples never change: before the notes, they're part of what's
+    # reused from one report to the next.
+    notes = [m for m in messages[-2:-1] if is_notes(m)]
+    return messages[: len(messages) - 1 - len(notes)] + example + notes + [task(fact)]
 
 
 # Not a sentence: just a number ("79%"), or a label ("Name: what it is").
@@ -757,6 +788,14 @@ def parrots(reply: str, heard: str) -> bool:
         return True
     runs = {tuple(said[i : i + PARROT_RUN]) for i in range(len(said) - PARROT_RUN + 1)}
     return any(tuple(back[i : i + PARROT_RUN]) in runs for i in range(len(back) - PARROT_RUN + 1))
+
+
+def asked_again(heard: str, earlier: str) -> bool:
+    """Whether they asked what they asked last time, in other words or
+    the same: then the same answer is right."""
+    now = set(_words(heard)) - {"mavis"}
+    then = set(_words(earlier)) - {"mavis"}
+    return bool(now and then) and len(now & then) / len(now | then) >= 0.6
 
 
 def spoken(reply: str, heard: str = "", before: str = "") -> bool:
