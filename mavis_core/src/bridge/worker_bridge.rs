@@ -10,15 +10,17 @@ use log::{error, info, warn};
 use tokio::sync::broadcast;
 use tokio::time::interval;
 
-use crate::bridge::worker_lifecycle::WorkerLifecycle;
+use crate::bridge::worker_lifecycle::{exchange, WorkerLifecycle};
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
 
 const HEALTH_INTERVAL: Duration = Duration::from_secs(30);
 const UNHEALTHY_RESTART: u32 = 3;
+/// The Python module the worker runs as.
+pub const WORKER_MODULE: &str = "mavis.worker";
 
 pub struct WorkerBridge {
-    lifecycle: WorkerLifecycle,
+    lifecycle: Arc<tokio::sync::Mutex<WorkerLifecycle>>,
 }
 
 impl WorkerBridge {
@@ -27,15 +29,15 @@ impl WorkerBridge {
             .unwrap_or_else(|_| "python3".to_string());
         info!("WorkerBridge using Python interpreter: {}", python_path);
         Self {
-            lifecycle: WorkerLifecycle::new(&python_path, "mavis.worker"),
+            lifecycle: Arc::new(tokio::sync::Mutex::new(WorkerLifecycle::new(&python_path, WORKER_MODULE))),
         }
     }
 
-    pub async fn run(mut self, bus: Arc<EventBus>) -> Result<()> {
+    pub async fn run(self, bus: Arc<EventBus>) -> Result<()> {
         info!("WorkerBridge starting");
 
         // Eagerly spawn the worker so the socket is ready before any requests
-        if let Err(e) = self.lifecycle.ensure_running().await {
+        if let Err(e) = self.lifecycle.lock().await.ensure_running().await {
             error!("Failed to spawn worker at startup: {}", e);
             // Continue anyway — health check will retry
         }
@@ -52,24 +54,31 @@ impl WorkerBridge {
                     match bus_result {
                         Ok(event) => {
                             match &event.event_type {
+                                // Each on its own: a reply being worked out held up
+                                // everything after it, "stop" included.
                                 EventType::WorkerRequest => {
-                                    if let Err(e) = self.handle_event(&event, &bus).await {
-                                        error!("Worker request failed: {}", e);
-                                        let resp = Event {
-                                            id: uuid::Uuid::new_v4(),
-                                            timestamp: chrono::Utc::now(),
-                                            source: "worker_bridge".to_string(),
-                                            event_type: EventType::WorkerResponse,
-                                            payload: serde_json::json!({
-                                                "request_id": event.id.to_string(),
-                                                "request_type": event.payload["request_type"].clone(),
-                                                "intent_id": event.payload["intent_id"].clone(),
-                                                "error": e.to_string(),
-                                                "type": "error"
-                                            }),
-                                        };
-                                        let _ = bus.publish(resp);
-                                    }
+                                    let lifecycle = Arc::clone(&self.lifecycle);
+                                    let bus = Arc::clone(&bus);
+                                    let event = event.clone();
+                                    tokio::spawn(async move {
+                                        if let Err(e) = handle_event(&lifecycle, &event, &bus).await {
+                                            error!("Worker request failed: {}", e);
+                                            let resp = Event {
+                                                id: uuid::Uuid::new_v4(),
+                                                timestamp: chrono::Utc::now(),
+                                                source: "worker_bridge".to_string(),
+                                                event_type: EventType::WorkerResponse,
+                                                payload: serde_json::json!({
+                                                    "request_id": event.id.to_string(),
+                                                    "request_type": event.payload["request_type"].clone(),
+                                                    "intent_id": event.payload["intent_id"].clone(),
+                                                    "error": e.to_string(),
+                                                    "type": "error"
+                                                }),
+                                            };
+                                            let _ = bus.publish(resp);
+                                        }
+                                    });
                                 }
                                 _ => {}
                             }
@@ -84,13 +93,14 @@ impl WorkerBridge {
                     }
                 }
                 _ = health_tick.tick() => {
-                    if self.lifecycle.is_running() {
-                        if !self.lifecycle.health_check().await {
+                    let mut lifecycle = self.lifecycle.lock().await;
+                    if lifecycle.is_running() {
+                        if !lifecycle.health_check().await {
                             unhealthy += 1;
                             warn!("Worker didn't answer its health check ({} in a row)", unhealthy);
                             if unhealthy >= UNHEALTHY_RESTART {
                                 warn!("Worker stuck; restarting it");
-                                self.lifecycle.record_crash();
+                                lifecycle.record_crash();
                                 unhealthy = 0;
                             }
                         } else {
@@ -100,7 +110,7 @@ impl WorkerBridge {
                         }
                     } else {
                         // Try to respawn if not running
-                        if let Err(e) = self.lifecycle.ensure_running().await {
+                        if let Err(e) = lifecycle.ensure_running().await {
                             warn!("Worker respawn failed: {}", e);
                         }
                     }
@@ -109,35 +119,49 @@ impl WorkerBridge {
         }
 
         info!("WorkerBridge shutting down");
-        self.lifecycle.shutdown().await;
+        self.lifecycle.lock().await.shutdown().await;
         Ok(())
     }
+}
 
-    async fn handle_event(&mut self, event: &Event, bus: &Arc<EventBus>) -> Result<()> {
-        let request_json = serde_json::json!({
-            "type": "WorkerRequest",
-            "payload": event.payload
-        })
-        .to_string();
+/// Send one request, and publish its answer. The lifecycle is locked only
+/// to make sure the worker runs, or to count it gone, never while waiting.
+async fn handle_event(lifecycle: &tokio::sync::Mutex<WorkerLifecycle>, event: &Event, bus: &Arc<EventBus>) -> Result<()> {
+    let request_json = serde_json::json!({
+        "type": "WorkerRequest",
+        "payload": event.payload
+    })
+    .to_string();
 
-        let response_str = self.lifecycle.send_request(&request_json).await?;
-
-        let mut resp_event: Event = serde_json::from_str(&response_str).unwrap_or_else(|_| Event {
-            id: uuid::Uuid::new_v4(),
-            timestamp: chrono::Utc::now(),
-            source: "worker_bridge".to_string(),
-            event_type: EventType::WorkerResponse,
-            payload: serde_json::json!({
-                "request_id": event.id.to_string(),
-                "raw": response_str,
-            }),
-        });
-
-        // Which request this answers, so the planner can drop a stale one.
-        if let (Some(id), true) = (event.payload.get("intent_id"), resp_event.payload.is_object()) {
-            resp_event.payload["intent_id"] = id.clone();
+    let mut attempt = 1;
+    let response_str = loop {
+        lifecycle.lock().await.ensure_running().await?;
+        match exchange(&request_json).await {
+            Ok(resp) => break resp,
+            Err(e) => {
+                if !lifecycle.lock().await.lost(&e, attempt).await {
+                    return Err(e.into());
+                }
+                attempt += 1;
+            }
         }
-        let _ = bus.publish(resp_event);
-        Ok(())
+    };
+
+    let mut resp_event: Event = serde_json::from_str(&response_str).unwrap_or_else(|_| Event {
+        id: uuid::Uuid::new_v4(),
+        timestamp: chrono::Utc::now(),
+        source: "worker_bridge".to_string(),
+        event_type: EventType::WorkerResponse,
+        payload: serde_json::json!({
+            "request_id": event.id.to_string(),
+            "raw": response_str,
+        }),
+    });
+
+    // Which request this answers, so the planner can drop a stale one.
+    if let (Some(id), true) = (event.payload.get("intent_id"), resp_event.payload.is_object()) {
+        resp_event.payload["intent_id"] = id.clone();
     }
+    let _ = bus.publish(resp_event);
+    Ok(())
 }
