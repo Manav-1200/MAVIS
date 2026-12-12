@@ -54,8 +54,10 @@ device = "auto"
 # What hears you, chosen with `python -m mavis.choose` (the choices are in
 # config/models.toml). "parakeet": Parakeet TDT 0.6B, on the processor.
 # Its files are in parakeet_path; without them, Whisper below hears.
+# Each computer's choice is kept in ~/.config/mavis/config/chosen.toml,
+# which overrides these lines; empty here, so nobody inherits another's.
 engine = "parakeet"
-parakeet_path = "~/.local/share/mavis/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+parakeet_path = ""
 # Whisper, with engine = "whisper" or without Parakeet's files.
 # "small.en" is English-only (downloaded once, about 460 MB).
 model = "small.en"
@@ -83,14 +85,15 @@ provider = "local"
 
 # The language models are chosen with `python -m mavis.choose`: one for
 # everything, or a quick one plus a work one. The choices are in
-# config/models.toml; any GGUF file's path works here too.
+# config/models.toml. The choice is saved for this computer only, in
+# ~/.config/mavis/config/chosen.toml; the paths below stay empty.
 
 [builtin]
 # The quick, built-in model: everyday things (actions, questions about the
 # computer, chat, the yes check), loaded whenever the work model isn't:
 # only one of them is on the graphics card at a time. Empty: one model,
 # and the work model below does everything.
-path = "~/.local/share/mavis/models/Qwen3.5-2B-Q8_0.gguf"
+path = ""
 # -1: on the graphics card if there is one; otherwise it runs on the processor.
 n_gpu_layers = -1
 # The instructions and the actions take about 3,500 tokens; 8192 leaves
@@ -100,7 +103,7 @@ n_ctx = 8192
 [model]
 # The work model: what the built-in model hands over (thinking, commands,
 # look-ups, files, plans), loaded only then. With one model, everything.
-path = "~/.local/share/mavis/models/Qwen3.5-4B-Q6_K.gguf"
+path = ""
 # How much conversation the model can see at once, in tokens. 8192 keeps
 # it on a 6 GB card.
 n_ctx = 8192
