@@ -310,7 +310,7 @@ Everything above communicates over the in-process event bus (`tokio::sync::broad
 - [x] TTS naturalness (prosody settings)
 - [x] Idle unload verified with both models
 - [x] Fan noise robust filtering — the VAD follows the room's noise floor, and Silero decides what is speech before Whisper hears it *(2026-09-22, §6.4; DECISIONS §15)*
-- [x] Hotkey binding for push-to-talk — `toggle_listen.sh`; the README gives the binding for niri, sway and Hyprland *(2026-10-08)*
+- [x] Hotkey binding for push-to-talk — `scripts/toggle_listen.sh`; the README gives the binding for niri, sway and Hyprland *(2026-10-08)*
 
 ---
 
