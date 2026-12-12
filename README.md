@@ -129,7 +129,7 @@ It asks:
 - **Which ones,** from `config/models.toml`. Add a model there and it's offered too; any GGUF file's path can also go straight into `config/config.toml`.
 - **What hears you:** Parakeet (English, or 25 European languages) or Whisper.
 
-It downloads what's missing into `~/.local/share/mavis/models` and writes the choice into `config/config.toml`. An installer can pass everything at once, for example `python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes`.
+It downloads what's missing into `~/.local/share/mavis/models` and saves the choice for this computer only, in `~/.config/mavis/config/chosen.toml`, which overrides the empty model lines in `config/config.toml`. Nobody who clones the repository inherits someone else's choice. An installer can pass everything at once, for example `python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes`.
 
 With two models:
 - **The built-in model** (`[builtin]`): everyday things such as actions, questions about the computer, chat, and the yes check. Loaded whenever the work model isn't; on the graphics card if there is one, otherwise the processor.
