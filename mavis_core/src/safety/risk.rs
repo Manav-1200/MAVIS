@@ -242,6 +242,10 @@ fn segment_only_reads(segment: &str) -> bool {
         "niri" => args.first().is_some_and(|a| a == "msg") && !args.iter().any(|a| a == "action"),
         "nmcli" => !args.iter().any(|a| NMCLI_CHANGES.contains(&a.as_str())),
         "hyprctl" | "swaymsg" => !args.iter().any(|a| ["dispatch", "keyword", "exec", "reload", "kill"].contains(&a.as_str())),
+        // Every query (-Q…) only reads, and so do searches and package
+        // information (-Ss, -Si…) and the file list (-F) while nothing is
+        // synced. A list of a few queries left most of them asking first.
+        "pacman" | "paru" | "yay" => package_query(verb(program, args)),
         _ if READ_ONLY_PROGRAMS.contains(&program) => true,
         _ => READ_ONLY_SUBCOMMANDS.iter().any(|(name, reads)| *name == program && reads.contains(&verb(program, args))),
     }
@@ -257,11 +261,54 @@ fn every_segment(command: &str, each: impl Fn(&str) -> bool) -> bool {
     if touches_private(&quiet) {
         return false;
     }
-    quiet
-        .split(['|', ';', '&'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .all(each)
+    split_outside_quotes(&quiet).iter().map(|s| s.trim()).filter(|s| !s.is_empty()).all(each)
+}
+
+/// A pacman-style operation that only reads: -Q with any options; -S or
+/// -F only to search or show (s, i, l, g, q), never to sync or install.
+fn package_query(operation: &str) -> bool {
+    let Some(letters) = operation.strip_prefix('-').filter(|o| !o.starts_with('-')) else {
+        return false;
+    };
+    match letters.chars().next() {
+        Some('Q') => true,
+        Some('S') => letters.len() > 1 && letters[1..].chars().all(|c| matches!(c, 's' | 'i' | 'l' | 'g' | 'q')),
+        Some('F') => !letters.contains('y'),
+        _ => false,
+    }
+}
+
+/// The parts of a command line between |, ; and &, leaving those inside
+/// quotes alone: a pattern like `grep -E 'a|b'` was split at its "|", the
+/// rest taken for a program, and a command that only reads asked first.
+fn split_outside_quotes(command: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in command.chars() {
+        let part = parts.last_mut().expect("never empty");
+        match (quote, c) {
+            _ if escaped => {
+                escaped = false;
+                part.push(c);
+            }
+            (None, '\\') | (Some('"'), '\\') => {
+                escaped = true;
+                part.push(c);
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                part.push(c);
+            }
+            (Some(q), _) if c == q => {
+                quote = None;
+                part.push(c);
+            }
+            (None, '|' | ';' | '&') => parts.push(String::new()),
+            _ => part.push(c),
+        }
+    }
+    parts
 }
 
 /// Whether a whole command only reads.
@@ -580,6 +627,30 @@ mod tests {
         ] {
             assert_ne!(shell(changes).verdict, Verdict::Allow, "{}", changes);
         }
+    }
+
+    /// Every package query only reads, and a pattern in quotes is one
+    /// argument, not a pipeline: both asked first before.
+    #[test]
+    fn package_queries_and_quoted_patterns_only_read() {
+        for reads in [
+            "pacman -Qtd",
+            "pacman -Qtdt",
+            "pacman -Qkk",
+            "pacman -Qq | grep -iE 'alpha|beta|gamma'",
+            "pacman -Qq | grep -iE \"delta|epsilon\"",
+            "yay -Qm",
+            "pacman -Ss alpha",
+            "pacman -F libalpha.so",
+        ] {
+            let a = shell(reads);
+            assert_eq!((a.score, &a.verdict), (1, &Verdict::Allow), "{}", reads);
+        }
+        for changes in ["pacman -S alpha", "pacman -Sy", "pacman -Fy", "pacman -Rns alpha", "yay -Syu", "pacman -U x.pkg"] {
+            assert_ne!(shell(changes).verdict, Verdict::Allow, "{}", changes);
+        }
+        assert_eq!(split_outside_quotes("a 'b|c' | d"), ["a 'b|c' ", " d"]);
+        assert_eq!(split_outside_quotes(r#"a "x;y" && b"#), [r#"a "x;y" "#, "", " b"]);
     }
 
     /// Reading a secret, private history or the clipboard asks first, even
