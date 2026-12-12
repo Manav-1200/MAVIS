@@ -15,6 +15,9 @@ const READ_FOR: Duration = Duration::from_millis(500);
 pub struct State {
     /// Percent, and "charging", "discharging", "full" or "not charging".
     pub battery: Option<(u8, String)>,
+    /// Minutes until empty while discharging, or until full while
+    /// charging, at the power drawn right now.
+    pub battery_minutes: Option<u32>,
     /// Percent, and whether muted.
     pub volume: Option<(u8, bool)>,
     pub brightness: Option<u8>,
@@ -36,7 +39,17 @@ pub async fn read() -> State {
     let (volume, wifi, wifi_name, bluetooth, paired, media) =
         tokio::join!(volume(), wifi(), wifi_name(), bluetooth(), paired_devices(), media);
     let paired = paired.into_iter().map(|(_, name)| name).collect();
-    State { battery: battery(), volume, brightness: brightness(), wifi, wifi_name, bluetooth, paired, media }
+    State {
+        battery: battery(),
+        battery_minutes: battery_minutes(),
+        volume,
+        brightness: brightness(),
+        wifi,
+        wifi_name,
+        bluetooth,
+        paired,
+        media,
+    }
 }
 
 /// One fact line for the model, or None when nothing could be read.
@@ -44,7 +57,14 @@ pub fn describe(state: &State) -> Option<String> {
     let on = |b: bool| if b { "on" } else { "off" };
     let mut parts = Vec::new();
     if let Some((pct, status)) = &state.battery {
-        parts.push(format!("Battery: {}%, {}.", pct, status));
+        // Time left is given only when measured: asked how long it would
+        // last, the model made up "a few more hours".
+        let time = match (state.battery_minutes, status.as_str()) {
+            (Some(m), "discharging") => format!(", about {} left at the current use", hours(m)),
+            (Some(m), "charging") => format!(", about {} until full", hours(m)),
+            _ => String::new(),
+        };
+        parts.push(format!("Battery: {}%, {}{}.", pct, status, time));
     }
     if let Some((pct, muted)) = state.volume {
         parts.push(format!("Speaker volume: {}%, {}.", pct, if muted { "muted" } else { "not muted" }));
@@ -113,6 +133,49 @@ fn battery() -> Option<(u8, String)> {
         return Some((pct, read("status").unwrap_or_default().to_lowercase()));
     }
     None
+}
+
+/// Minutes left (to empty, or to full while charging), from the energy or
+/// charge now and the rate it's going at.
+fn battery_minutes() -> Option<u32> {
+    for entry in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let read = |f: &str| std::fs::read_to_string(entry.path().join(f)).ok().and_then(|s| s.trim().parse::<f64>().ok());
+        let kind = std::fs::read_to_string(entry.path().join("type")).unwrap_or_default();
+        if kind.trim() != "Battery" {
+            continue;
+        }
+        let status = std::fs::read_to_string(entry.path().join("status")).unwrap_or_default().trim().to_lowercase();
+        let (now, full, rate) = match (read("energy_now"), read("energy_full"), read("power_now")) {
+            (Some(n), Some(f), Some(r)) => (n, f, r),
+            _ => (read("charge_now")?, read("charge_full")?, read("current_now")?),
+        };
+        return minutes_left(&status, now, full, rate);
+    }
+    None
+}
+
+fn minutes_left(status: &str, now: f64, full: f64, rate: f64) -> Option<u32> {
+    if rate <= 0.0 {
+        return None;
+    }
+    let hours = match status {
+        "discharging" => now / rate,
+        "charging" => (full - now).max(0.0) / rate,
+        _ => return None,
+    };
+    // Past two days the reading is noise, not a forecast.
+    (hours < 48.0).then(|| (hours * 60.0).round() as u32)
+}
+
+/// "2 hours 10 minutes", "45 minutes".
+fn hours(minutes: u32) -> String {
+    let (h, m) = (minutes / 60, minutes % 60);
+    let plural = |n: u32, word: &str| format!("{} {}{}", n, word, if n == 1 { "" } else { "s" });
+    match (h, m) {
+        (0, m) => plural(m, "minute"),
+        (h, 0) => plural(h, "hour"),
+        (h, m) => format!("{} {}", plural(h, "hour"), plural(m, "minute")),
+    }
 }
 
 fn brightness() -> Option<u8> {
@@ -282,11 +345,24 @@ fn parse_devices(out: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn battery_time_is_given_only_when_measured() {
+        assert_eq!(minutes_left("discharging", 30.0, 60.0, 12.0), Some(150));
+        assert_eq!(minutes_left("charging", 30.0, 60.0, 15.0), Some(120));
+        assert_eq!(minutes_left("full", 60.0, 60.0, 0.0), None);
+        assert_eq!(minutes_left("discharging", 30.0, 60.0, 0.0), None);
+        let on = State { battery: Some((75, "discharging".into())), battery_minutes: Some(130), ..Default::default() };
+        assert_eq!(describe(&on).unwrap(), "Battery: 75%, discharging, about 2 hours 10 minutes left at the current use.");
+        let unknown = State { battery: Some((75, "discharging".into())), ..Default::default() };
+        assert_eq!(describe(&unknown).unwrap(), "Battery: 75%, discharging.");
+    }
     use super::*;
 
     fn state() -> State {
         State {
             battery: Some((64, "discharging".into())),
+            battery_minutes: None,
             volume: Some((40, false)),
             brightness: Some(70),
             wifi: Some((true, true)),
