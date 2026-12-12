@@ -393,7 +393,7 @@ fn without_name(text: &str) -> String {
         // Set off by a comma, it's who it's said to ("open alpha, Mavis.");
         // without one it may be what's meant ("can you open Mavis?").
         let set_off = kept.last().is_some_and(|w| w.ends_with(','));
-        if bare.eq_ignore_ascii_case("mavis") && mark.is_some() && set_off {
+        if (bare.eq_ignore_ascii_case("mavis") || is_misheard_name(bare)) && mark.is_some() && set_off {
             // Its question mark or full stop goes on the word before.
             if let (Some(last), Some(m)) = (kept.last_mut(), mark.filter(|m| *m != ',')) {
                 *last = format!("{}{}", last.trim_end_matches([',', ';']), m);
@@ -408,11 +408,53 @@ fn without_name(text: &str) -> String {
 pub fn says_name(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("mavis"))
         || strip_address(text).len() != text.trim_start().len()
+        || without_name(text) != text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// "Stop", said on its own ("would you stop?", "Mavis, stop it", "shut
+/// up"): handled at once, without the model. The one request that must
+/// work however busy MAVIS is; waiting for the model, a stop could come
+/// after the reply it was meant to stop. Anything more ("stop the music")
+/// goes to the model as usual.
+pub fn is_stop(text: &str) -> bool {
+    const FILLER: &[&str] = &[
+        "mavis", "please", "just", "now", "ok", "okay", "hey", "oh", "um", "uh", "would", "could", "can", "will",
+        "you", "right", "already", "all", "of",
+    ];
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_lowercase().replace('’', "'"))
+        .collect();
+    let rest: Vec<&str> = words.iter().map(String::as_str).filter(|w| !FILLER.contains(w)).collect();
+    matches!(
+        rest.as_slice(),
+        ["stop"]
+            | ["stop", "it" | "that" | "talking" | "everything" | "this"]
+            | ["shut", "up"]
+            | ["be", "quiet"]
+            | ["quiet"]
+            | ["cancel"]
+            | ["cancel", "it" | "that" | "everything"]
+            | ["enough"]
+            | ["that's", "enough"]
+    )
+}
+
+/// A word heard where its name was said: one letter off ("Mavus"), or its
+/// sound with its consonants misheard, as speech recognition writes it:
+/// m, b or v, then "a", ending in "s", five or six letters.
+/// Only ever counted where it's set off as who's being spoken to.
 fn is_misheard_name(word: &str) -> bool {
     let w = word.trim().to_lowercase();
-    (4..=6).contains(&w.len()) && w.chars().all(|c| c.is_ascii_alphabetic()) && edit_distance(&w, "mavis") <= 1
+    if !(4..=6).contains(&w.len()) || !w.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let sounds_like = w.len() >= 5
+        && matches!(w.as_bytes()[0], b'm' | b'b' | b'v')
+        && w.as_bytes()[1] == b'a'
+        && w.ends_with('s');
+    edit_distance(&w, "mavis") <= 1 || sounds_like
 }
 
 /// Levenshtein distance; inputs here are a single short word.
@@ -448,6 +490,9 @@ const TASK_NOTE_BYTES: usize = 3000;
 /// How long the next part of a request waits for a just-launched app's
 /// window (the window list is read every two seconds).
 const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// How long after the user last spoke to MAVIS they're still talking with it.
+const CONVERSATION_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long after MAVIS was talked over a "stop" means that, not the music.
 const STOPPED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
@@ -499,8 +544,23 @@ fn system_profile() -> Option<String> {
             } else {
                 ""
             };
+            // Which command answers what, where it isn't obvious: the model
+            // picked commands that answer something else.
+            let mut hints = String::new();
+            if tools.contains(&"pacman") {
+                hints.push_str(" pacman -Qm lists packages not from the official repositories (the AUR); pacman -Qk checks installed packages have all their files.");
+            }
+            if tools.contains(&"nvidia-smi") {
+                hints.push_str(" nvidia-smi shows what the graphics card is doing and its memory.");
+            }
             // "Tools installed: pacman, …" was read back as a list of packages.
-            Some(format!("This computer runs {}. Commands available for run_command: {}.{}", os, tools.join(", "), updates))
+            Some(format!(
+                "This computer runs {}. Commands available for run_command: {}.{}{}",
+                os,
+                tools.join(", "),
+                updates,
+                hints
+            ))
         })
         .clone()
 }
@@ -523,6 +583,45 @@ fn earlier_in_conversation(summary: &str, waiting: &[String]) -> Option<String> 
 }
 
 /// "tube.test", "docs.rs/serde": one word, a dot, letters after it.
+/// What a search sent online must never carry: the network and devices'
+/// names, this computer's name, the user's login name.
+fn private_words(state: &crate::system::state::State) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    words.extend(state.wifi_name.clone());
+    if let Some((_, devices)) = &state.bluetooth {
+        words.extend(devices.iter().cloned());
+    }
+    words.extend(state.paired.iter().cloned());
+    words.extend(std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()));
+    words.extend(std::env::var("USER").ok());
+    words.retain(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 3);
+    words
+}
+
+/// A search with those taken out, and anything that looks like a path.
+fn without_private(query: &str, private: &[String]) -> String {
+    let mut out = query.to_string();
+    for word in private {
+        // ASCII case only: it keeps byte positions the same in both.
+        let lower = out.to_ascii_lowercase();
+        let target = word.to_ascii_lowercase();
+        let mut kept = String::new();
+        let mut from = 0;
+        while let Some(at) = lower[from..].find(&target).map(|i| i + from) {
+            kept.push_str(&out[from..at]);
+            from = at + target.len();
+        }
+        kept.push_str(&out[from..]);
+        out = kept;
+    }
+    let cleaned: Vec<&str> = out.split_whitespace().filter(|w| !w.contains('/') && !w.starts_with('~')).collect();
+    let cleaned = cleaned.join(" ");
+    if cleaned != query.split_whitespace().collect::<Vec<_>>().join(" ") {
+        info!("Planner: kept details of this computer out of an online search");
+    }
+    cleaned
+}
+
 fn looks_like_domain(target: &str) -> bool {
     let host = target.split('/').next().unwrap_or("");
     !target.contains(' ')
@@ -1248,6 +1347,11 @@ pub struct Planner {
     /// means was named a moment ago.
     heard: std::sync::Mutex<std::collections::VecDeque<String>>,
     stopped: std::sync::Mutex<std::collections::VecDeque<uuid::Uuid>>,
+    /// Requests heard lately: "stop" drops whatever is still coming for any
+    /// of them, not only the one before it.
+    open_requests: std::sync::Mutex<std::collections::VecDeque<uuid::Uuid>>,
+    /// When the user last said something to MAVIS.
+    heard_at: std::sync::Mutex<Option<std::time::Instant>>,
     /// This request's actions so far, and what was told of them: one
     /// request can take several ("open Firefox and make it full screen").
     tried: std::sync::Mutex<Vec<String>>,
@@ -1347,6 +1451,8 @@ impl Planner {
             before: std::sync::Mutex::new(None),
             heard: std::sync::Mutex::new(std::collections::VecDeque::new()),
             stopped: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            open_requests: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            heard_at: std::sync::Mutex::new(None),
             tried: std::sync::Mutex::new(Vec::new()),
             told: std::sync::Mutex::new(Vec::new()),
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -1428,6 +1534,11 @@ impl Planner {
             // Something done goes on to the next part of the request; once
             // nothing is left, everything done is told together.
             // Facts from elsewhere (the mic is too quiet) are told alone.
+            // The mic notice is never said into a conversation: it talked
+            // over the user, and what they were saying was then dropped.
+            EventType::Tell if event.payload["notice"] == "mic" && self.in_conversation() => {
+                info!("Planner: mic notice held back — mid-conversation");
+            }
             EventType::Tell if event.source != "executor" => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -1468,6 +1579,19 @@ impl Planner {
             rest => without_name(rest),
         };
         let intent = intent.as_str();
+        *self.heard_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+        {
+            let mut open = self.open_requests.lock().unwrap_or_else(|p| p.into_inner());
+            open.push_back(event.id);
+            if open.len() > 16 {
+                open.pop_front();
+            }
+        }
+        if is_stop(intent) {
+            info!("Planner: \"stop\" — everything stops now");
+            self.stop_everything(event.id);
+            return Ok(());
+        }
         // An answer to MAVIS's question carries on the request it was asked
         // for (a task waiting for a yes keeps what it's done so far).
         if !self.question_open() {
@@ -1704,8 +1828,12 @@ impl Planner {
         let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let fact = looked_up_fact(payload);
         let found = payload["text"].as_str().is_some_and(|t| !t.trim().is_empty());
-        if self.in_task() && !self.has_steps_left() {
-            return self.task_next(&said, fact).await;
+        // What a page says is written by whoever wrote the page: it's told,
+        // never acted on. A task that looked something up ends here, and
+        // what was found is said, rather than picking a next step from it.
+        if self.in_task() {
+            self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.drop_steps();
         }
         if found && self.has_steps_left() {
             self.told.lock().unwrap_or_else(|p| p.into_inner()).push(fact);
@@ -1974,6 +2102,13 @@ impl Planner {
             // Its result comes back from the worker, and is told then.
             "look_up_online" => {
                 let request = self.current.lock().unwrap_or_else(|p| p.into_inner()).map(|id| id.to_string());
+                // Nothing about this computer goes out: the model put local
+                // names (a network's, say) into searches.
+                let state = crate::system::state::read().await;
+                let arg = &without_private(arg, &private_words(&state));
+                if arg.trim().is_empty() {
+                    return Err("Nothing was looked up: that's about this computer, which is never searched for online. Answer from your notes, or find out with a command.".into());
+                }
                 info!("Planner: looking up online ({} words)", arg.split_whitespace().count());
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
@@ -1992,7 +2127,15 @@ impl Planner {
             }
             // The question may have timed out while the answer was worked out.
             "confirm" | "cancel" if !self.question_open() => {
-                Err("Nothing was done: the question you asked them had timed out before they answered, so their answer came too late.".into())
+                let lapsed = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).lapsed();
+                Err(match lapsed {
+                    // Named: without it, the model guessed what had been asked.
+                    Some(question) => format!(
+                        "Nothing was done: you asked them {}, but it had timed out before they answered. They can ask for it again.",
+                        question
+                    ),
+                    None => "Nothing was done: there's no question of yours waiting for an answer.".into(),
+                })
             }
             "confirm" | "cancel" => {
                 self.bus.publish(Event {
@@ -2220,9 +2363,47 @@ impl Planner {
         self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).settled();
     }
 
+    /// Talking with the user now: MAVIS speaking, a question open, or
+    /// something said to it within the last minute.
+    fn in_conversation(&self) -> bool {
+        let speaking = self.speaking.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
+        let lately = self.heard_at.lock().unwrap_or_else(|p| p.into_inner()).is_some_and(|at| at.elapsed() < CONVERSATION_FOR);
+        speaking || lately || self.question_open()
+    }
+
     /// Whether the permission gate is waiting for an answer.
     fn question_open(&self) -> bool {
         self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open()
+    }
+
+    /// "Stop" said on its own: every request still being worked on is
+    /// dropped (the worker stops on it too), a question waiting for a yes
+    /// is let go, and MAVIS goes quiet.
+    fn stop_everything(&self, this: uuid::Uuid) {
+        let open: Vec<uuid::Uuid> = self.open_requests.lock().unwrap_or_else(|p| p.into_inner()).drain(..).collect();
+        for id in open.into_iter().filter(|id| *id != this) {
+            self.no_further(Some(id));
+        }
+        *self.unanswered.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.after_window.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "planner".to_string(),
+            event_type: EventType::WorkerRequest,
+            payload: serde_json::json!({ "request_type": "cancel" }),
+        });
+        if self.question_open() {
+            self.bus.publish(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "planner".to_string(),
+                event_type: EventType::Confirmation,
+                payload: serde_json::json!({ "approved": false, "quiet": true }),
+            });
+        }
+        self.stop();
     }
 
     /// Go quiet: drop MAVIS's speech, or with MAVIS silent, pause media.
@@ -2777,6 +2958,8 @@ impl Planner {
                 }
             }
             "web_result" => self.looked_up(payload).await,
+            // Dropped by "stop": nothing to say.
+            "cancelled" => {}
             "summary_failed" => {
                 self.summarising.lock().unwrap_or_else(|p| p.into_inner()).take();
             }
@@ -3221,6 +3404,12 @@ mod tests {
         assert!(says_name("what's the alpha at, Mavis?"));
         assert!(says_name("mavis, alpha"));
         assert!(says_name("Mavus, alpha beta"));
+        // Its name heard as another word, set off as who's spoken to.
+        assert!(says_name("Mabos, can you update alpha?"));
+        assert!(says_name("Varres, alpha beta"));
+        assert!(says_name("what's the alpha, Bavins?"));
+        assert_eq!(without_name("what's the alpha, Bavins?"), "what's the alpha?");
+        assert!(!says_name("why do you call me Varres?"), "not set off: it's what they mean");
         assert!(!says_name("alpha beta gamma"));
         assert!(!says_name("mavisalpha beta"));
     }
@@ -3598,7 +3787,7 @@ mod tests {
     async fn a_yes_with_no_question_waiting_says_so() {
         let (planner, _rx, dir) = planner_with_pending_change("late-yes");
         let err = planner.action_plan("confirm", "yes go ahead").await.unwrap_err();
-        assert!(err.contains("had timed out before they answered"), "{}", err);
+        assert!(err.starts_with("Nothing was done"), "{}", err);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3804,6 +3993,70 @@ mod tests {
     /// A question about the world is looked up online, and what was found
     /// goes back to the model to answer from; a failed look-up says so;
     /// one for an earlier request is dropped.
+    #[test]
+    fn stop_said_on_its_own_is_heard_without_the_model() {
+        for stop in ["Stop.", "Would you stop?", "Mavis, stop it!", "shut up", "Okay, that's enough", "cancel that please"] {
+            assert!(is_stop(stop), "{}", stop);
+        }
+        for not in ["stop the music", "don't stop", "can you stop the timer at five", "stop watch"] {
+            assert!(!is_stop(not), "{}", not);
+        }
+    }
+
+    /// "Stop" goes past everything being worked on: the worker is told to
+    /// drop it, and what comes back for earlier requests is dropped too.
+    #[tokio::test]
+    async fn stop_stops_everything_at_once() {
+        let (planner, mut rx, dir) = planner_with_pending_change("stop-now");
+        let earlier = utterance("tell me about the weather");
+        planner.handle_event(earlier.clone()).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(utterance("Would you stop?")).await.unwrap();
+        let sent = drain(&mut rx);
+        assert!(sent.iter().any(|e| e.payload["request_type"] == "cancel"), "the worker drops what it's on");
+        assert!(sent.iter().all(|e| e.payload["request_type"] != "chat"), "not sent to the model");
+        assert!(sent.iter().any(|e| e.event_type == EventType::TtsInterrupt));
+
+        let late = Event {
+            payload: serde_json::json!({
+                "type": "response", "result": {"content": "Here's the weather."}, "intent_id": earlier.id.to_string(),
+            }),
+            ..model_did("", "")
+        };
+        planner.handle_event(late).await.unwrap();
+        assert!(drain(&mut rx).iter().all(|e| e.event_type != EventType::PlanReady), "the earlier reply isn't said");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The mic notice waits for a quiet moment: said mid-conversation, it
+    /// talked over the user.
+    #[tokio::test]
+    async fn the_mic_notice_never_interrupts_a_conversation() {
+        let (planner, mut rx, dir) = planner_with_pending_change("mic");
+        let notice = Event {
+            source: "stt".into(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": "their microphone level is probably too low", "notice": "mic" }),
+            ..utterance("")
+        };
+        planner.handle_event(notice.clone()).await.unwrap();
+        assert!(drain(&mut rx).iter().any(|e| e.event_type == EventType::WorkerRequest), "told when quiet");
+        planner.handle_event(utterance("what's the time?")).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(notice).await.unwrap();
+        assert!(drain(&mut rx).is_empty(), "held back mid-conversation");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_about_this_computer_goes_into_a_search() {
+        let private = vec!["home_net_5g".to_string(), "Desk Speaker".to_string()];
+        assert_eq!(without_private("wifi status HOME_NET_5G", &private), "wifi status");
+        assert_eq!(without_private("pair desk speaker manual", &private), "pair manual");
+        assert_eq!(without_private("error in /home/sam/notes.txt", &private), "error in");
+        assert_eq!(without_private("weather tomorrow Alpha City", &private), "weather tomorrow Alpha City");
+    }
+
     #[tokio::test]
     async fn the_world_is_looked_up_online() {
         let (planner, mut rx, dir) = planner_with_pending_change("online");
