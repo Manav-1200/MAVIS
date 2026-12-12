@@ -197,21 +197,21 @@ Set `listen_mode` under `[voice]` in `config/config.toml`:
 
 `MAVIS_LISTEN_MODE=push` or `always` overrides the file for one run.
 
-For the hotkey, bind a key to `toggle_listen.sh` in your compositor:
+For the hotkey, bind a key to `scripts/toggle_listen.sh` in your compositor:
 
 ```
-niri      Mod+Space { spawn "bash" "/path/to/MAVIS/toggle_listen.sh"; }
-sway      bindsym $mod+space exec bash /path/to/MAVIS/toggle_listen.sh
-Hyprland  bind = SUPER, SPACE, exec, bash /path/to/MAVIS/toggle_listen.sh
+niri      Mod+Space { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
+sway      bindsym $mod+space exec bash /path/to/MAVIS/scripts/toggle_listen.sh
+Hyprland  bind = SUPER, SPACE, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
 ```
 
 **The Copilot key** works well for this, since Linux has no other use for it. It isn't a key of its own: the laptop sends Super+Shift+F23. Many keyboard layouts also rename F23 to `XF86TouchpadOff`. Press it in `wev` (or `xev` on X11) to see which name yours uses, then bind that:
 
 ```
-niri      Mod+Shift+F23 { spawn "bash" "/path/to/MAVIS/toggle_listen.sh"; }
-          Mod+Shift+XF86TouchpadOff { spawn "bash" "/path/to/MAVIS/toggle_listen.sh"; }
-sway      bindsym Mod4+Shift+F23 exec bash /path/to/MAVIS/toggle_listen.sh
-Hyprland  bind = SUPER SHIFT, F23, exec, bash /path/to/MAVIS/toggle_listen.sh
+niri      Mod+Shift+F23 { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
+          Mod+Shift+XF86TouchpadOff { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
+sway      bindsym Mod4+Shift+F23 exec bash /path/to/MAVIS/scripts/toggle_listen.sh
+Hyprland  bind = SUPER SHIFT, F23, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
 ```
 
 Many laptops send the Copilot key's press and release together however long it's held, which is why push to talk is a press to start rather than a hold.
@@ -220,12 +220,12 @@ Many laptops send the Copilot key's press and release together however long it's
 
 - **"Stop"** (or "Mavis, stop it", "shut up", "that's enough") works at once, however busy MAVIS is: it stops talking, drops whatever it was working on, and lets a question it asked go. It's the one thing heard without the model, so it's never stuck behind a reply.
 - **Ctrl+C** in its terminal ends it within a second or two; a second Ctrl+C ends it at once.
-- **`stop_mavis.sh`** ends MAVIS and its worker immediately, even when it isn't responding. Bind it to a key:
+- **`scripts/stop_mavis.sh`** ends MAVIS and its worker immediately, even when it isn't responding. Bind it to a key:
 
 ```
-niri      Mod+Shift+Escape { spawn "bash" "/path/to/MAVIS/stop_mavis.sh"; }
-sway      bindsym $mod+Shift+Escape exec bash /path/to/MAVIS/stop_mavis.sh
-Hyprland  bind = SUPER SHIFT, ESCAPE, exec, bash /path/to/MAVIS/stop_mavis.sh
+niri      Mod+Shift+Escape { spawn "bash" "/path/to/MAVIS/scripts/stop_mavis.sh"; }
+sway      bindsym $mod+Shift+Escape exec bash /path/to/MAVIS/scripts/stop_mavis.sh
+Hyprland  bind = SUPER SHIFT, ESCAPE, exec, bash /path/to/MAVIS/scripts/stop_mavis.sh
 ```
 
 Apps MAVIS opened keep running either way.
