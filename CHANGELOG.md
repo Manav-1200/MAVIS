@@ -307,6 +307,7 @@ The yes/no word lists were replaced by the model.
 - Errors read out as jargon: they're said plainly now, and logged in full.
 - The worker's logs never appearing, and the full prompt filling the log (now only with `MAVIS_PROMPT_DEBUG=1`).
 - The speech model setting in `config/config.toml` being ignored.
+- The worker claiming to run on Python 3.10, which can't read its settings (they need `tomllib`, from 3.11). It now asks for 3.11 or later, which Ubuntu 24.04, Mint 22 and Debian 12 all have.
 
 ### Removed
 - **Every phrase list for understanding requests:** command tables, yes/no words, time phrases, request filters and hallucination lists.
@@ -323,6 +324,8 @@ The yes/no word lists were replaced by the model.
   - tasks worked through step by step;
   - online look-ups (DuckDuckGo and the location services couldn't be reached where they were built).
 - **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
+- **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, step 7).
+- **Built and run only on Arch so far;** Ubuntu, Mint, Debian, Fedora and openSUSE are planned (PHASES, step 8).
 - **Windows and macOS** app discovery and Sentinel sources are untested. The Fedora (RPM) parser is unverified.
 - **On the user's machine, every build recompiles all dependencies;** the cause hasn't been found yet.
 - **The personality isn't configurable yet.**
