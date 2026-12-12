@@ -3,8 +3,9 @@
 
 Asks how many language models to use (one for everything, or a quick one
 plus a work one), which ones, and what hears; downloads what's missing and
-writes the choice into config.toml. The models on offer are in
-config/models.toml, so none are written into the code.
+saves the choice for this computer only, in ~/.config/mavis/config/
+chosen.toml. The models on offer are in config/models.toml, so none are
+written into the code.
 
 For an installer, everything can be given at once:
     python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes
@@ -13,7 +14,6 @@ For an installer, everything can be given at once:
 
 import argparse
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import tomllib
 
-from mavis.core.config import REPO_CONFIG, AppConfig
+from mavis.core.config import CHOSEN, REPO_CONFIG
 
 CATALOGUE = REPO_CONFIG.parent / "models.toml"
 # A download that sends nothing for this long is retried from where it was.
@@ -215,29 +215,11 @@ def fetch_speech(s: dict, folder: Path) -> Path:
 
 
 def short(path: Path) -> str:
-    """With ~ for the home folder, so config.toml holds no one's username."""
+    """With ~ for the home folder: the file stays right if the username changes."""
     try:
         return "~/" + str(path.relative_to(Path.home()))
     except ValueError:
         return str(path)
-
-
-def set_value(text: str, section: str, key: str, value: str) -> str:
-    """`key = "value"` in [section], keeping every comment around it."""
-    line = f'{key} = "{value}"'
-    header = re.search(rf"^\[{re.escape(section)}\][ \t]*$", text, re.MULTILINE)
-    if header is None:
-        return text.rstrip("\n") + f"\n\n[{section}]\n{line}\n"
-    start = header.end()
-    after = re.search(r"^\[", text[start:], re.MULTILINE)
-    end = start + after.start() if after else len(text)
-    body = text[start:end]
-    found = re.search(rf"^{re.escape(key)}[ \t]*=.*$", body, re.MULTILINE)
-    if found:
-        body = body[: found.start()] + line + body[found.end() :]
-    else:
-        body = "\n" + line + body
-    return text[:start] + body + text[end:]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -329,19 +311,24 @@ def main(argv: list[str] | None = None) -> int:
     if heard["engine"] == "parakeet" and not args.no_download:
         fetch_speech(heard, folder)
 
-    config = AppConfig().path
-    if not config.exists():
-        config = REPO_CONFIG
-    text = config.read_text()
-    # One model: the quick slot stays empty, and the work model does it all.
-    text = set_value(text, "builtin", "path", paths.get("builtin", ""))
-    text = set_value(text, "model", "path", paths["model"])
-    text = set_value(text, "stt", "engine", heard["engine"])
+    # This computer's choice goes beside config.toml, never into it: the
+    # repository's copy is everyone's.
+    chosen = {
+        "builtin": {"path": paths.get("builtin", "")},  # empty: one model
+        "model": {"path": paths["model"]},
+        "stt": {"engine": heard["engine"]},
+    }
     if heard["engine"] == "parakeet":
-        text = set_value(text, "stt", "parakeet_path", short(folder / heard["folder"]))
+        chosen["stt"]["parakeet_path"] = short(folder / heard["folder"])
     else:
-        text = set_value(text, "stt", "model", heard["model"])
-    config.write_text(text)
+        chosen["stt"]["model"] = heard["model"]
+    lines = ["# This computer's models, written by `python -m mavis.choose`."]
+    for section, values in chosen.items():
+        lines.append(f"\n[{section}]")
+        lines += [f'{key} = "{value}"' for key, value in values.items()]
+    CHOSEN.parent.mkdir(parents=True, exist_ok=True)
+    CHOSEN.write_text("\n".join(lines) + "\n")
+    config = CHOSEN
 
     names = [models[i]["name"] for i in (quick_id, work_id) if i]
     print(f"\nMAVIS will use {' and '.join(names)}, and {heard['name']} to hear.")
