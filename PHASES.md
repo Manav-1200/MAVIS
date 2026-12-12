@@ -985,7 +985,7 @@ Rules for voice and face:
 - Liveness is checked from natural movement; if unsure, MAVIS asks for a blink. If the owner still can't be confirmed, the system password (`pkexec`) is the fallback.
 - Machines without a camera use voice alone.
 
-Models by machine (chosen by the install script, changeable in `config/config.toml`):
+Models by machine (chosen with `python -m mavis.choose`, saved per computer in `~/.config/mavis/config/chosen.toml`):
 
 | Machine | Language model | Speech recognition |
 |---|---|---|
@@ -1261,4 +1261,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-11*
+*Last updated: 2026-12-12*
