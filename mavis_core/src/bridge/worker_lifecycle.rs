@@ -155,71 +155,39 @@ impl WorkerLifecycle {
         Ok(())
     }
 
+    /// Send one request and wait for its answer, here and now. The bridge
+    /// sends each request on its own instead (`exchange`), so one slow
+    /// answer never holds up the rest.
     pub async fn send_request(&mut self, request: &str) -> Result<String> {
         for attempt in 1..=2 {
             self.ensure_running().await?;
-
-            let stream = match UnixStream::connect(SOCKET_PATH).await {
-                Ok(s) => s,
+            match exchange(request).await {
+                Ok(resp) => return Ok(resp),
                 Err(e) => {
-                    warn!("Worker socket connection failed (attempt {}): {}", attempt, e);
-                    self.record_crash();
-                    if attempt == 2 {
-                        return Err(anyhow::anyhow!("Failed to connect to worker socket: {}", e));
-                    }
-                    continue;
-                }
-            };
-
-            let (mut reader, mut writer) = stream.into_split();
-
-            // Length-prefixed write
-            let req_bytes = request.as_bytes();
-            writer
-                .write_all(&(req_bytes.len() as u32).to_le_bytes())
-                .await?;
-            writer.write_all(req_bytes).await?;
-            writer.flush().await?;
-
-            // Length-prefixed read
-            let read_fut = async {
-                let mut len_bytes = [0u8; 4];
-                reader.read_exact(&mut len_bytes).await?;
-                let resp_len = u32::from_le_bytes(len_bytes) as usize;
-                let mut buf = vec![0u8; resp_len];
-                reader.read_exact(&mut buf).await?;
-                Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).to_string())
-            };
-
-            // A lost answer is a crash only if the worker is gone. One that
-            // failed a single request, or is slow, is left running: this
-            // used to drop its handle, which killed it and reloaded every
-            // model, and the request was sent again on top.
-            match timeout(REQUEST_TIMEOUT, read_fut).await {
-                Ok(Ok(resp)) => return Ok(resp),
-                Ok(Err(e)) => {
-                    error!("IO error reading worker response (attempt {}): {}", attempt, e);
-                    if !self.worker_gone().await {
+                    if !self.lost(&e, attempt).await {
                         return Err(e.into());
-                    }
-                    self.record_crash();
-                    if attempt == 2 {
-                        return Err(e.into());
-                    }
-                }
-                Err(_) => {
-                    error!("Worker request timed out (attempt {})", attempt);
-                    if !self.worker_gone().await {
-                        anyhow::bail!("Worker request timed out");
-                    }
-                    self.record_crash();
-                    if attempt == 2 {
-                        anyhow::bail!("Worker request timed out");
                     }
                 }
             }
         }
         anyhow::bail!("Worker request failed after retries")
+    }
+
+    /// After a failed exchange: whether the worker is gone (then it's
+    /// counted as a crash, and the request may be sent once more). One that
+    /// failed a single request, or is slow, is left running: dropping its
+    /// handle killed it and reloaded every model.
+    pub async fn lost(&mut self, e: &Exchange, attempt: u32) -> bool {
+        match e {
+            Exchange::Connect(err) => warn!("Worker socket connection failed (attempt {}): {}", attempt, err),
+            Exchange::Io(err) => error!("IO error reading worker response (attempt {}): {}", attempt, err),
+            Exchange::TimedOut => error!("Worker request timed out (attempt {})", attempt),
+        }
+        let gone = matches!(e, Exchange::Connect(_)) || self.worker_gone().await;
+        if gone {
+            self.record_crash();
+        }
+        gone && attempt < 2
     }
 
     pub async fn health_check(&mut self) -> bool {
@@ -275,5 +243,91 @@ impl WorkerLifecycle {
         } else if self.external {
             info!("Leaving externally-managed worker running");
         }
+    }
+}
+
+/// Why an exchange with the worker failed.
+#[derive(Debug)]
+pub enum Exchange {
+    Connect(std::io::Error),
+    Io(std::io::Error),
+    TimedOut,
+}
+
+impl std::fmt::Display for Exchange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Exchange::Connect(e) => write!(f, "couldn't reach the worker: {}", e),
+            Exchange::Io(e) => write!(f, "worker connection failed: {}", e),
+            Exchange::TimedOut => write!(f, "the worker didn't answer in time"),
+        }
+    }
+}
+
+impl std::error::Error for Exchange {}
+
+/// One request and its answer over the worker's socket: length-prefixed
+/// JSON both ways. Each on its own connection, so several can be under way.
+pub async fn exchange(request: &str) -> std::result::Result<String, Exchange> {
+    let stream = UnixStream::connect(SOCKET_PATH).await.map_err(Exchange::Connect)?;
+    let (mut reader, mut writer) = stream.into_split();
+    let sent = async {
+        let bytes = request.as_bytes();
+        writer.write_all(&(bytes.len() as u32).to_le_bytes()).await?;
+        writer.write_all(bytes).await?;
+        writer.flush().await
+    };
+    sent.await.map_err(Exchange::Io)?;
+    let read = async {
+        let mut len_bytes = [0u8; 4];
+        reader.read_exact(&mut len_bytes).await?;
+        let mut buf = vec![0u8; u32::from_le_bytes(len_bytes) as usize];
+        reader.read_exact(&mut buf).await?;
+        Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).to_string())
+    };
+    match timeout(REQUEST_TIMEOUT, read).await {
+        Ok(Ok(resp)) => Ok(resp),
+        Ok(Err(e)) => Err(Exchange::Io(e)),
+        Err(_) => Err(Exchange::TimedOut),
+    }
+}
+
+/// End MAVIS's own worker at once, wherever it is: on the way out, a worker
+/// busy with a reply kept the shutdown waiting. Only a child of this
+/// process running the worker module; apps MAVIS opened are left alone.
+pub fn kill_own_worker(module: &str) {
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else { return };
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid)).unwrap_or_default();
+        // The parent is the second field after the name, which ends at ")".
+        let parent = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)).and_then(|p| p.parse::<u32>().ok());
+        if parent != Some(me) {
+            continue;
+        }
+        let cmdline = std::fs::read(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
+        if is_worker(&cmdline, module) {
+            info!("Ending the worker (pid {})", pid);
+            let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        }
+    }
+}
+
+/// A command line (NUL-separated) that runs `python -m <module>`.
+fn is_worker(cmdline: &[u8], module: &str) -> bool {
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    args.windows(2).any(|w| w[0] == b"-m" && w[1] == module.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_worker_module_is_the_worker() {
+        assert!(is_worker(b"python3\0-m\0mavis.worker\0", "mavis.worker"));
+        assert!(!is_worker(b"alpha\0-m\0mavis.worker.x\0", "mavis.worker"));
+        assert!(!is_worker(b"python3\0mavis.worker\0", "mavis.worker"));
     }
 }
