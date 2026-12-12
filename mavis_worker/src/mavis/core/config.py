@@ -7,10 +7,9 @@ Loads, validates, and provides access to the MAVIS configuration.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 from mavis.core.constants import DEFAULT_CONFIG_FILE
 from mavis.core.paths import CONFIG_DIR
@@ -106,6 +105,8 @@ class AppConfig:
                 "work_idle_timeout": 90,
             },
             "stt": {"engine": "whisper", "model": "small.en", "device": "auto"},
+            "voice_out": {"device": "cpu"},
+            "card": {"mode": "free", "budget_mb": 0, "reserve_mb": 1024, "release_after": 60},
         }
 
     def _validate(self) -> None:
