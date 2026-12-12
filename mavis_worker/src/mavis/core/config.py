@@ -20,6 +20,11 @@ from mavis.core.paths import CONFIG_DIR
 REPO_CONFIG = Path(__file__).resolve().parents[4] / "config" / DEFAULT_CONFIG_FILE
 
 
+# This computer's models, written by `python -m mavis.choose`. Kept out of
+# the repository, so one person's choice isn't everyone's default.
+CHOSEN = CONFIG_DIR / "chosen.toml"
+
+
 def _default_path() -> Path:
     user = CONFIG_DIR / DEFAULT_CONFIG_FILE
     if user.exists() or not REPO_CONFIG.exists():
@@ -54,6 +59,11 @@ class AppConfig:
         try:
             with self._config_path.open("rb") as file:
                 self._data = tomllib.load(file)
+            if CHOSEN.exists():
+                with CHOSEN.open("rb") as file:
+                    for section, values in tomllib.load(file).items():
+                        if isinstance(values, dict):
+                            self._data.setdefault(section, {}).update(values)
         except Exception as exc:
             raise ConfigurationError(f"Failed to load configuration: {exc}") from exc
 
