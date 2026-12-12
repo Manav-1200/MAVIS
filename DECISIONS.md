@@ -47,7 +47,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **The planner decides, the executor acts.** The planner never runs anything; the executor never decides anything.
 - **Unix socket with length-prefixed JSON** between core and worker. Local only by construction, several connections at once, no extra dependencies. The socket is owner-only.
 - **Each request to the worker goes on its own connection, side by side.** The core used to send one and wait for its answer before the next, so a "stop" or a look-up queued behind a reply being worked out. The worker orders the model's own work, and a summary gives way to a reply.
-- **Leaving never waits.** On Ctrl+C the worker ends first (a model mid-reply or unloading kept MAVIS up), everything is out within three seconds, and a second Ctrl+C leaves at once. `stop_mavis.sh` ends it from outside, for a key binding.
+- **Leaving never waits.** On Ctrl+C the worker ends first (a model mid-reply or unloading kept MAVIS up), everything is out within three seconds, and a second Ctrl+C leaves at once. `scripts/stop_mavis.sh` ends it from outside, for a key binding.
 - **Every subsystem is supervised.** A panic in a spawned task used to silently end that subsystem while the orb kept animating. Now it's logged and the subsystem rebuilt, up to five times.
 - **Strings are cut at character boundaries** (`util::truncate_bytes`). Byte slicing panicked on curly apostrophes and accents in transcripts.
 
