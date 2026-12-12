@@ -46,6 +46,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **An event bus**, not a pipeline. Every subsystem publishes and subscribes (`tokio::sync::broadcast`). That's what let the permission gate be added between planner and executor without touching either. A linear pipeline was considered in Phase 7 and rejected.
 - **The planner decides, the executor acts.** The planner never runs anything; the executor never decides anything.
 - **Unix socket with length-prefixed JSON** between core and worker. Local only by construction, several connections at once, no extra dependencies. The socket is owner-only.
+- **Each request to the worker goes on its own connection, side by side.** The core used to send one and wait for its answer before the next, so a "stop" or a look-up queued behind a reply being worked out. The worker orders the model's own work, and a summary gives way to a reply.
+- **Leaving never waits.** On Ctrl+C the worker ends first (a model mid-reply or unloading kept MAVIS up), everything is out within three seconds, and a second Ctrl+C leaves at once. `stop_mavis.sh` ends it from outside, for a key binding.
 - **Every subsystem is supervised.** A panic in a spawned task used to silently end that subsystem while the orb kept animating. Now it's logged and the subsystem rebuilt, up to five times.
 - **Strings are cut at character boundaries** (`util::truncate_bytes`). Byte slicing panicked on curly apostrophes and accents in transcripts.
 
@@ -82,19 +84,25 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - The time and the device's state are also said again right before the question, apart from what the computer is (its system and tools), which crowded them out.
 - **A question can pick "answer"** instead of an action, so a question is never forced into changing something.
 - **No claims without actions.** A reply that says it did or tried something, when nothing ran, is worded again.
+- **"Stop" is the one request heard without the model.** Said on its own ("stop", "would you stop?", "shut up"), code recognises it and stops everything: speech, requests being worked on (the worker drops them), a waiting question. Everything else still goes through the model. Through the model, a stop waited for it and came after the reply it was meant to stop; a stop that may not work is a safety problem, which is why this one exception is made.
 
 ---
 
 ## 4. Models
 
 - **Two models.**
-  - **The built-in model, Qwen3-1.7B,** is always loaded. It handles what the user wants, named actions, replies, the yes check and summaries.
-  - **The work model, Qwen3-4B,** is loaded only for what the built-in model hands over: thinking, commands, look-ups and plans. It's unloaded 90 seconds after its last job.
-  - Only one is on the graphics card at a time. Without the 1.7B file, the 4B does everything.
+  - **The built-in model** (Qwen3.5-2B on the owner's machine) handles what the user wants, named actions, replies, the yes check and summaries.
+  - **The work model** (Qwen3.5-4B) is loaded only for what the built-in model hands over: thinking, commands, look-ups and plans. It's unloaded 90 seconds after its last job.
+  - Only one is loaded at a time. With one model chosen, it does everything.
 - **Why these: Qwen3.5-2B and Qwen3.5-4B** (December 2026), replacing Qwen3-1.7B and Qwen3-4B. Most bugs over a month of runs were the 1.7B choosing wrong among some 45 actions; each was fixed with more help around it, and the next run found another. Qwen3.5-4B came top in a public test of 13 local models on tool calling (97.5%, against 85% for Qwen3-8B), including declining when no action fits. Earlier, in fixed checks, Qwen3-4B had beaten Qwen2.5-3B (8 of 10 against 5); Qwen3-0.6B made up answers.
 - **The user chooses the models, and how many.** One model for everything is simpler and right for a small card or none; two (a quick one and a work one) make everyday requests faster where the card can hold a bigger work model. `python -m mavis.choose` suggests by the card's memory, downloads, and saves the choice in `~/.config/mavis/config/chosen.toml`, outside the repository, so one machine's choice never becomes everyone's default; an installer can call it with the answers. The offer is data (`config/models.toml`), so models change without code changes, and the prompt format comes from the GGUF file's recorded architecture.
 - **Calls stay in the JSON format** (`{"name": …, "arguments": …}` in `<tool_call>`), not Qwen3.5's own XML one. The grammar holds the model to it either way, and the core, the history and the checks all read JSON.
-- **Saved states for Qwen3.5.** It's a hybrid model: most layers keep a running state instead of a per-token memory, so llama.cpp can't cut back to a shared start and would read each prompt whole. A request asks the model two or three times, each time with the same instructions and conversation first. The state is saved after the instructions and after the conversation, and put back before each prompt (`inference/states.py`). `MAVIS_KEEP_STATES=0` turns it off.
+- **Saved states for Qwen3.5.** It's a hybrid model: most layers keep a running state instead of a per-token memory, so llama.cpp can't cut back to a shared start and would read each prompt whole. So prompts are built to start the same way, and the state where they stop being the same is saved and put back (`inference/states.py`; `MAVIS_KEEP_STATES=0` turns it off):
+  - **The system message never changes during a session:** the rules, the tools (every action offered so far, confirm and cancel included), what the computer is and who the user is. Everything that changes (the time, the computer's state, what's open, memory, an open question) goes in a note right before what was said. With the facts inside the system message, nothing was ever reused and each request read about 2,500 tokens again.
+  - **The one-word checks are prompts of their own:** a short system message and worked examples (read once per session), then the question, with MAVIS's last reply for follow-ups. They no longer read the whole prompt.
+  - **The states outlive unloading,** so a model put back on the card doesn't read its instructions again.
+- **The graphics card is shared, not taken** (`[card]`). The model file stays in memory (the system keeps a file it read), so putting the model on the card takes about a second, and it's done while someone is talking to MAVIS. It goes on only with room to spare (1 GB is kept free), within a budget the user can set, in part if it doesn't all fit, and it leaves a minute after the conversation, or at once when another program needs the room. Keeping it there all session took the card from games and from the desktop itself, which froze when about 30 MB were left. `"always"` and `"never"` remain for those who want them.
+- **The voice runs on the processor.** Kokoro is small enough to be quick there, and on the card it was what ran out of memory first.
 - **The route a request takes:**
   1. A one-word check of what they want: do, tell or chat. For a question, a second one: where its answer is (facts, computer or online).
   2. Chat, and a question the facts answer, are answered at once.
@@ -119,6 +127,9 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - During a call (another program recording the microphone), only the name counts.
   - Speech not meant for MAVIS isn't answered, kept or logged.
   - A model check of "was that said to me?" was tried and dropped: it needed the 4B loaded all day.
+  - Without the name, speech heard unclearly isn't answered: it's more likely someone else's, or so misheard that answering acts on words never said.
+  - A word that sounds like its name, set off as who's spoken to, counts as the name: Parakeet writes it as other words. The model is also told it hears through speech recognition.
+  - A sentence split by a pause is put back together before it's understood, not answered in halves.
 - **A hotkey switches listening off and on**; the user binds it in their compositor.
 - **Hearing is Parakeet TDT 0.6B, on the processor** (December 2026), through sherpa-onnx. In public tests it's more accurate than Whisper large-v3; it reads the audio in one pass, so it can't write sentences over silence; and it takes about 0.3 s on the processor, so the graphics card is left to the language models. Its word boosting made no difference in checks, so app names aren't passed to it. Whisper `small.en` stays as the fallback, on the card beside the quick model when there's room.
 - **The voice is Kokoro,** spoken sentence by sentence so the first sentence starts sooner.
@@ -146,6 +157,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - `sudo` runs as `pkexec`. Commands only root can run (installing, removing or updating software, system services) get `pkexec` up front, so they aren't run, fail and get asked about again.
   - **The one yes also answers the package manager** (`--noconfirm`, `-y`): nobody can type at its own prompt.
   - **A root command may run 45 minutes;** others stop at 30 seconds. An update stopped halfway can break the system. Other actions don't wait behind it.
+- **Asking for the same thing again while MAVIS waits for an answer is the yes,** except for root and what can't be undone, which need a yes said out loud. Taking it as a new request asked the same question again, in a loop. The answer window is 45 seconds from when the question was said.
 - **The model hears the question and judges the answer.** The gate no longer reads speech or keeps word lists. A one-word check catches a plain yes. A tap on the orb answers an ordinary question, never a high-risk one.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
@@ -185,11 +197,13 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 ## 10. The internet
 
-- **Looked up only when a request needs it,** silently in the background, with no browser. The worker searches DuckDuckGo's plain HTML page, reads the top two results, and the quick model answers from them in words, with no actions to pick. Handing results to the work model took 10–18 seconds. With actions on offer, the quick model once opened a video search instead of answering. If the pages don't say, MAVIS says so. Inside a task, a look-up is just another step.
+- **Looked up only when a request needs it,** silently in the background, with no browser. The worker searches DuckDuckGo's plain HTML page, reads the top two results, and the quick model answers from them in words, with no actions to pick. Handing results to the work model took 10–18 seconds. With actions on offer, the quick model once opened a video search instead of answering. If the pages don't say, MAVIS says so.
 - **Never answered from memory.** News, dates, prices, weather and anything outside the computer are looked up. A failed look-up is said, never guessed.
 - **Where the user is comes from their connection** (ipapi.co, with ipinfo.io as a fallback). It's fetched during a look-up, kept on disk and refreshed after six hours. Prices and places then fit their city and currency. Before that, the system's time zone gives a first idea.
 - **Opening a search for the user to read** is a separate action, and uses the browser.
 - **The standard library only;** the logs keep the number of words searched, not the words.
+- **Nothing about this computer goes into a search.** Code takes out the Wi-Fi network's name, Bluetooth devices, the computer's and the user's names and file paths before a search leaves; the model is told the same, and a question about the computer is sorted as never online. A search once carried the network's name.
+- **What a page says is told, never acted on.** Pages are written by anyone; a task that looks something up ends with telling what was found, instead of picking its next step from it.
 
 ---
 
