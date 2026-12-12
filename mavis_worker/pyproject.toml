@@ -3,7 +3,8 @@
 name = "mavis-worker"
 version = "0.3.0"
 description = "MAVIS AI inference worker"
-requires-python = ">=3.10"
+# 3.11: the settings are read with tomllib.
+requires-python = ">=3.11"
 dependencies = [
     # 0.3.38 is the first that runs Qwen3.5.
     "llama-cpp-python>=0.3.38",
