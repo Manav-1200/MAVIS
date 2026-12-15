@@ -778,6 +778,8 @@ Planner --PlanReady--> PermissionGate --PlanApproved--> Executor
 - [ ] **LLM validation** — **replaced by static scoring, deliberately.** A missed judgement here runs a destructive command. An LLM pass may later *raise* a score as a second opinion; it must never lower one. *Reconsidered 2026-10-08 and kept out: the same command must always get the same answer, and nothing voice-reachable needs a second opinion until Phase 9's skills.*
 - [x] **Rollback** — before `rm`, `rmdir`, `mv`, `shred` or `truncate` runs, the files it names are copied to `.mavis-backup/` in the memory directory. "Undo that" restores them within five minutes; copies are deleted after that. No copy when the command uses globs, variables, pipes or `sudo`, or would exceed 200 MB — the command runs but can't be undone. *(2026-10-07)*
 - [x] **Confirmation for destructive actions** — from risk 3.
+- [x] **Hard limits** *(2026-12-15, after the 13 December incident)* — no deleting by command (`rm`, `rmdir`, `unlink`, `shred`, `find -delete`); a `trash` action moves things to the Trash, with undo. Commands change only the home folder and `/tmp`, with paths and links resolved and drives mounted inside home excluded; package managers, `systemctl` and `timeshift` are exempt. Root never deletes or overwrites. No root after a failed task step. Questions from risk 6 are written by code and shown as a notification. Non-root commands run in a bubblewrap sandbox. The scores above are superseded: destructive is now 8, root + destructive is refused. See [DECISIONS §7](DECISIONS.md#7-safety-and-permissions).
+- [ ] **Snapshot before root commands** — left for the backup feature: snapshots need a retention rule, and root can no longer delete or overwrite.
 
 ### 8.3 Confirmation Flow
 
@@ -1219,7 +1221,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 ### B. Definition of Done for Each Phase
 
-- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-12: 391 + 394 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
+- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-15: 399 + 402 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
 - [ ] Python code passes `ruff` pre-commit
 - [ ] Feature documented in `PHASES.md`, with the reasons in `DECISIONS.md`
 - [ ] E2E test script exists and passes
@@ -1265,4 +1267,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-15*
