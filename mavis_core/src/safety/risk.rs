@@ -68,7 +68,7 @@ fn is_pipe_to_shell(collapsed: &str) -> bool {
 /// routine.
 const DESTRUCTIVE_TOKENS: &[&str] = &[
     "rm ", "rmdir", "mv ", "cp ", "tee ", "sed -i", "dd ", "chmod ", "chown ", "truncate", "shred", "kill ", "pkill", "killall",
-    "git reset --hard", "git clean", "git push --force", "drop table", "delete from",
+    "reset --hard", "git clean", "clean -f", "push --force", "push -f", "--force-with-lease", "drop table", "delete from",
 ];
 
 const ELEVATED_TOKENS: &[&str] = &["sudo ", "doas ", "pkexec ", "su -"];
@@ -320,7 +320,6 @@ const READ_ONLY_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("dpkg", &["-l", "-L", "-s", "--list"]),
     ("dnf", &["list", "info", "search"]),
     ("flatpak", &["list", "info", "search"]),
-    ("git", &["status", "log", "diff", "show", "branch", "remote"]),
     ("xdg-mime", &["query"]),
     ("mmsg", &["get"]),
     ("brightnessctl", &["", "get", "info", "max", "-l", "-m"]),
@@ -364,6 +363,131 @@ fn verb<'a>(program: &str, args: &'a [String]) -> &'a str {
         args.first().map(String::as_str).unwrap_or("")
     } else {
         args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("")
+    }
+}
+
+/// Programs that reach the internet. Commands get no network at all unless
+/// they run one of these, and then they're asked about in code's words.
+const INTERNET_PROGRAMS: &[&str] = &[
+    "curl", "wget", "aria2c", "ssh", "scp", "sftp", "rsync", "ftp", "telnet", "nc", "ncat", "netcat", "socat",
+    "ping", "dig", "nslookup", "host", "traceroute", "mtr", "whois", "rclone", "gh", "yt-dlp", "pip", "pip3",
+    "npm", "npx", "pnpm", "yarn", "cargo", "uv", "docker", "podman", "git",
+];
+
+/// Programs that need the network namespace but send nothing of the user's:
+/// interface views, and package tools that only talk to their mirrors.
+const NETWORK_ONLY_TO_SHOW: &[&str] = &[
+    "ip", "ss", "iw", "ifconfig", "netstat", "checkupdates", "pacman", "paru", "yay", "flatpak", "apt", "dnf",
+];
+
+/// git verbs that go over the network.
+const GIT_ONLINE: &[&str] = &["push", "pull", "fetch", "clone", "ls-remote", "submodule"];
+
+/// Code run inside a command: what it does can't be read from the words.
+fn runs_inline_code(command: &str) -> bool {
+    command.contains("$(") || command.contains('`') || {
+        let words = shell_words(command);
+        words.iter().any(|w| ["xargs", "eval", "exec"].contains(&w.as_str()))
+            || words.windows(2).any(|w| {
+                let program = w[0].rsplit('/').next().unwrap_or(&w[0]);
+                INLINE_CODE_FLAGS.contains(&w[1].as_str())
+                    && ["sh", "bash", "zsh", "fish", "dash", "python", "python3", "perl", "ruby", "node"].contains(&program)
+            })
+    }
+}
+
+/// The program of one part of a command and its verb, past `-C <folder>`.
+fn program_verb(segment: &str) -> Option<(String, String)> {
+    let (program, args) = program_and_args(segment)?;
+    let mut rest = args.iter().map(String::as_str);
+    let verb = loop {
+        match rest.next() {
+            Some("-C") => {
+                rest.next();
+            }
+            Some(flag) if flag.starts_with('-') => {}
+            other => break other.unwrap_or("").to_string(),
+        }
+    };
+    Some((program, verb))
+}
+
+/// Whether a command needs the network to run: in the sandbox, nothing
+/// else gets it.
+pub fn uses_network(command: &str) -> bool {
+    let named = |w: &str| {
+        let name = w.rsplit('/').next().unwrap_or(w);
+        INTERNET_PROGRAMS.contains(&name) || NETWORK_ONLY_TO_SHOW.contains(&name)
+    };
+    if runs_inline_code(command) {
+        return command.split(|c: char| c.is_whitespace() || ";|&()`$<>{}'\"".contains(c)).any(named);
+    }
+    split_outside_quotes(command).iter().filter_map(|s| program_verb(s)).any(|(program, verb)| match program.as_str() {
+        "git" => GIT_ONLINE.contains(&verb.as_str()),
+        p => named(p),
+    })
+}
+
+/// What a command would do online, for the question; None when it stays
+/// on this computer or only talks to the package mirrors.
+fn goes_online(command: &str) -> Option<&'static str> {
+    if !uses_network(command) {
+        return None;
+    }
+    let sends = |program: &str, verb: &str, words: &[String]| {
+        let has = |f: &[&str]| words.iter().any(|w| f.iter().any(|f| w == f || w.starts_with(&format!("{}=", f))));
+        match program {
+            "git" => verb == "push",
+            "curl" => has(&["-T", "--upload-file", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "--json", "-X", "--request"]),
+            "wget" => has(&["--post-data", "--post-file", "--method", "--body-data", "--body-file"]),
+            "scp" | "sftp" | "rsync" | "rclone" | "nc" | "ncat" | "netcat" | "socat" | "ftp" | "telnet" | "ssh" | "gh" | "docker" | "podman" => true,
+            "npm" | "pnpm" | "yarn" | "cargo" | "uv" => verb == "publish",
+            _ => false,
+        }
+    };
+    if runs_inline_code(command) {
+        return Some("runs code that uses the internet, so what it sends can't be checked");
+    }
+    let mut online = false;
+    for segment in split_outside_quotes(command) {
+        let Some((program, verb)) = program_verb(&segment) else { continue };
+        if NETWORK_ONLY_TO_SHOW.contains(&program.as_str()) {
+            continue;
+        }
+        if program == "git" && !GIT_ONLINE.contains(&verb.as_str()) {
+            continue;
+        }
+        if INTERNET_PROGRAMS.contains(&program.as_str()) {
+            online = true;
+            if sends(&program, &verb, &shell_words(&segment)) {
+                return Some("sends data over the internet");
+            }
+        }
+    }
+    online.then_some("uses the internet")
+}
+
+/// Whether a git command only reads. `-C <folder>` picks the repository;
+/// `branch` and `remote` read only with listing flags (`branch -D` deletes).
+fn git_reads(args: &[String]) -> bool {
+    let mut rest = args.iter().map(String::as_str);
+    let verb = loop {
+        match rest.next() {
+            Some("-C") => {
+                rest.next();
+            }
+            Some(flag) if flag.starts_with('-') && flag != "-c" => {}
+            other => break other.unwrap_or(""),
+        }
+    };
+    let rest: Vec<&str> = rest.collect();
+    match verb {
+        "status" | "log" | "diff" | "show" | "blame" | "shortlog" | "rev-parse" | "ls-files" | "describe" => {
+            !rest.iter().any(|a| a.starts_with("--output"))
+        }
+        "branch" => rest.iter().all(|a| ["-a", "-r", "-v", "-vv", "-l", "--list", "--show-current", "--all"].contains(a)),
+        "remote" => rest.iter().all(|a| *a == "-v") || rest.first().is_some_and(|a| ["show", "get-url"].contains(a)),
+        _ => false,
     }
 }
 
@@ -434,6 +558,7 @@ fn segment_only_reads(segment: &str) -> bool {
         // information (-Ss, -Si…) and the file list (-F) while nothing is
         // synced. A list of a few queries left most of them asking first.
         "pacman" | "paru" | "yay" => package_query(verb(program, args)),
+        "git" => git_reads(args),
         _ if READ_ONLY_PROGRAMS.contains(&program) => true,
         _ => READ_ONLY_SUBCOMMANDS.iter().any(|(name, reads)| *name == program && reads.contains(&verb(program, args))),
     }
@@ -729,8 +854,12 @@ fn assess_shell(command: &str) -> Assessment {
     }
 
     let elevated = ELEVATED_TOKENS.iter().any(|t| collapsed.contains(t));
+    // Tokens match whole words: "dd " is not the end of "git add ".
+    let spaced = format!(" {} ", collapsed.replace(|c: char| ";|&()`".contains(c), " "));
+    let spaced = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let spaced = format!(" {} ", spaced);
     // Writing into a file with ">" overwrites it, the same as cp.
-    let destructive = DESTRUCTIVE_TOKENS.iter().any(|t| collapsed.contains(t)) || writes_to_file(command);
+    let destructive = DESTRUCTIVE_TOKENS.iter().any(|t| spaced.contains(&format!(" {}", t))) || writes_to_file(command);
 
     // Commands change things only in the home folder. Not on another drive
     // mounted into it, not under /run or /mnt (Timeshift mounts the whole
@@ -748,6 +877,13 @@ fn assess_shell(command: &str) -> Assessment {
     // Root and overwriting or ending things together: never from a model.
     if elevated && destructive {
         return deny("it needs root and changes or deletes data; that's for them to do themselves", what);
+    }
+
+    // Anything going online is asked in code's words, naming the command:
+    // nothing is uploaded on the model's say-so.
+    if let Some(online) = goes_online(command) {
+        let score = if elevated || destructive { 8 } else { 6 };
+        return Assessment { score, verdict: Verdict::Confirm, reason: online.into(), what };
     }
 
     // Looking something up changes nothing.
@@ -907,6 +1043,48 @@ mod tests {
         }
     }
 
+    /// git that only looks, in any repository, runs without asking;
+    /// deleting a branch or changing a remote doesn't.
+    #[test]
+    fn git_that_only_looks_doesnt_ask() {
+        for reads in ["git status", "git -C ~/Projects/alpha status", "git -C ~/Projects/alpha log --oneline -5", "git branch -a", "git remote -v", "git remote get-url origin"] {
+            assert_eq!(shell(reads).verdict, Verdict::Allow, "{}", reads);
+        }
+        for changes in ["git branch -D alpha", "git remote remove origin", "git remote add beta https://x.test/b.git", "git -C ~/Projects/alpha push", "git -c core.pager=x log"] {
+            assert_ne!(shell(changes).verdict, Verdict::Allow, "{}", changes);
+        }
+    }
+
+    /// Nothing goes online on the model's word: sending is asked in code's
+    /// words, and only commands that need the internet get it.
+    #[test]
+    fn going_online_is_always_asked_exactly() {
+        for (command, reason) in [
+            ("git -C ~/Projects/alpha push", "sends data over the internet"),
+            ("cd ~/Projects/alpha && git add -A && git commit -m 'alpha' && git push", "sends data over the internet"),
+            ("curl -F file=@notes.txt https://x.test/up", "sends data over the internet"),
+            ("curl -d @notes.txt https://x.test", "sends data over the internet"),
+            ("scp notes.txt beta:", "sends data over the internet"),
+            ("curl -s https://x.test/alpha", "uses the internet"),
+            ("ping -c 1 x.test", "uses the internet"),
+            ("git -C ~/Projects/alpha pull", "uses the internet"),
+            ("sh -c 'curl https://x.test'", "runs code that uses the internet, so what it sends can't be checked"),
+            ("cat notes.txt | xargs curl", "runs code that uses the internet, so what it sends can't be checked"),
+        ] {
+            let a = shell(command);
+            assert_eq!((a.score >= 6, &a.verdict, a.reason.as_str()), (true, &Verdict::Confirm, reason), "{}", command);
+        }
+        assert_eq!(shell("git -C ~/Projects/alpha push --force").score, 8);
+
+        // Local commands get no network; package tools and interface views do,
+        // without a question of their own.
+        assert!(!uses_network("git commit -m 'alpha'") && !uses_network("python3 alpha.py") && !uses_network("ls ~/Downloads"));
+        assert!(uses_network("ip -brief addr") && uses_network("checkupdates") && uses_network("git push"));
+        assert!(uses_network("echo $(curl -s x.test)"));
+        assert_eq!(shell("ip -brief addr").verdict, Verdict::Allow);
+        assert_eq!(shell("pacman -Qu").verdict, Verdict::Allow);
+    }
+
     #[test]
     fn shell_scores_follow_the_bands() {
         assert_eq!(shell("ls").score, 1, "only reads");
@@ -918,6 +1096,12 @@ mod tests {
         assert_eq!(shell("echo alpha > notes.txt").score, 8);
         assert_eq!(shell("sed -i 's/a/b/' notes.txt").score, 8);
         assert_eq!(shell("cp notes.txt old.txt").score, 8);
+        // Whole words only: "git add -A" doesn't contain "dd".
+        assert_eq!(shell("cd ~/Projects/alpha && git add -A && git commit -m 'alpha'").score, 4);
+        // Force pushes and hard resets rewrite history, wherever the flag sits.
+        assert_eq!(shell("git -C ~/Projects/alpha push --force").score, 8);
+        assert_eq!(shell("git push -f origin main").score, 8);
+        assert_eq!(shell("git -C ~/Projects/alpha reset --hard HEAD~1").score, 8);
     }
 
     /// Looking things up runs without asking; anything that changes
