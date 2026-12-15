@@ -706,6 +706,14 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
         // Speech, notifications and telling an outcome change nothing.
         "say" | "notify" | "tell" => allow(0, "no side effects"),
 
+        // Saying back the plan for a job: nothing runs, but they agree to it.
+        "plan" => Assessment {
+            score: 5,
+            verdict: Verdict::Confirm,
+            reason: "is what MAVIS understood".into(),
+            what: format!("go ahead with this plan: {}", action.get("text").and_then(|v| v.as_str()).unwrap_or("")),
+        },
+
         "system" => assess_system(action),
 
         // Switching workspace or going full screen: undone the same way.
@@ -753,12 +761,15 @@ fn assess_trash(path: &str, home: &std::path::Path, mounts: &[std::path::PathBuf
     if let Some(why) = super::trash::refused(&target, home, mounts) {
         return deny(&format!("{}, so it isn't moved", why), what);
     }
-    Assessment {
-        score: 6,
-        verdict: Verdict::Confirm,
-        reason: format!("{}, and can be put back from the Trash", super::trash::describe(&target)),
-        what,
-    }
+    let holds = super::trash::describe(&target);
+    // What it is decides how it's asked: never, with a clear yes, or plainly.
+    let (score, reason) = match super::files::classify(&target, home) {
+        super::files::Kind::Protected(why) => return deny(&format!("{}; that's for them to remove themselves", why), what),
+        super::files::Kind::Important(why) => (8, format!("{}, and {}; it can be put back from the Trash", holds, why)),
+        super::files::Kind::Removable(why) => (6, format!("{}; it's {}, and can be put back from the Trash", holds, why)),
+        super::files::Kind::Ordinary => (6, format!("{}, and can be put back from the Trash", holds)),
+    };
+    Assessment { score, verdict: Verdict::Confirm, reason, what }
 }
 
 /// Volume, brightness, media, radios, locking: reversible. Ending the
@@ -961,9 +972,12 @@ mod tests {
         let mounts = vec![std::path::PathBuf::from("/")];
 
         let a = assess_trash("~/old", &home, &mounts);
-        assert_eq!((a.score, &a.verdict), (6, &Verdict::Confirm));
+        assert_eq!(a.verdict, Verdict::Confirm);
         assert_eq!(a.what, "move ~/old to the Trash");
-        assert_eq!(a.reason, "holds 2 files, 9 bytes, and can be put back from the Trash");
+        assert_eq!(a.reason, "holds 2 files, 9 bytes, and it was changed in the last week; it can be put back from the Trash");
+        assert_eq!(a.score, 8, "important: a clear yes");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        assert!(matches!(assess_trash("~/.ssh", &home, &mounts).verdict, Verdict::Deny(_)), "keys are never trashed");
         for refused in ["/run/timeshift/1/backup/@", "~", "/etc/hosts", "~/missing"] {
             assert!(matches!(assess_trash(refused, &home, &mounts).verdict, Verdict::Deny(_)), "{}", refused);
         }
