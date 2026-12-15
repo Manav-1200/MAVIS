@@ -151,17 +151,25 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 ## 7. Safety and permissions
 
-- **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan. A missed judgement here runs a destructive command, so it can't be left to the model.
+- **Hard limits, set in code after the 13 December 2026 incident.** Asked to replace a Timeshift snapshot, the work model ran `rm -rf` on `/run/timeshift/…/backup/@`. Timeshift had the whole drive mounted there, so that path was the running system, and the user's home folder was wiped. The question it asked next ("wipe that old backup to make room?") described a command that would have deleted the rest. A rule the model can talk its way around isn't a limit, so these don't depend on it:
+  - **Nothing is deleted with a command.** `rm`, `rmdir`, `unlink`, `shred` and `find -delete` are refused wherever they appear. Deleting is the `trash` action: it moves one thing in the home folder to the desktop's Trash, where it can be put back, and "undo" puts it back.
+  - **Commands change things only in the home folder** (and `/tmp`). Paths are resolved first, links included, and a drive mounted inside the home folder doesn't count as home. A path built from a variable other than `$HOME` is refused. Package managers, `systemctl` and `timeshift` are exempt, because they're how the system is meant to be changed.
+  - **Root never comes with deleting or overwriting.** Root is for the system's own tools, asked for out loud.
+  - **After a step fails, a task never goes on as root by itself.** Trying it as root is the user's to ask for.
+  - **Commands without root run in a sandbox** (bubblewrap): the whole system is read-only, except the home folder, `/tmp` and the session's runtime folder. Without bubblewrap, commands still run and a warning says so; the rules above still hold.
+  - **Snapshots are handled only with `timeshift` itself,** never through its folders under `/run`.
+- **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan.
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
-  - **Otherwise MAVIS asks once,** saying in plain words what would run. One yes runs it, even for root, because the owner shouldn't have to answer twice. Root and irreversible actions need a spoken yes; a tap isn't enough.
-  - `sudo` runs as `pkexec`. Commands only root can run (installing, removing or updating software, system services) get `pkexec` up front, so they aren't run, fail and get asked about again.
-  - **The one yes also answers the package manager** (`--noconfirm`, `-y`): nobody can type at its own prompt.
-  - **A root command may run 45 minutes;** others stop at 30 seconds. An update stopped halfway can break the system. Other actions don't wait behind it.
-- **Asking for the same thing again while MAVIS waits for an answer is the yes,** except for root and what can't be undone, which need a yes said out loud. Taking it as a new request asked the same question again, in a loop. The answer window is 45 seconds from when the question was said.
-- **The model hears the question and judges the answer.** The gate no longer reads speech or keeps word lists. A one-word check catches a plain yes. A tap on the orb answers an ordinary question, never a high-risk one.
+  - **3–5 ask in the model's words.** **6 and above are asked in code's words**, naming exactly what would run ("Shall I run this: …?"), or what would go to the Trash and how much it holds, and the same is shown as a notification. The model's own wording hid what a command did.
+  - **8 and above need a yes said out loud**, never a tap: overwriting, moving, ending processes and anything as root.
+  - `sudo` runs as `pkexec`. Commands only root can run (installing, removing or updating software, system services) get `pkexec` up front. The one yes also answers the package manager (`--noconfirm`, `-y`).
+  - **A root command may run 45 minutes;** others stop at 30 seconds. An update stopped halfway can break the system.
+- **Asking for the same thing again while MAVIS waits is the yes only for the plainest things** (score 4 or less). Taking it as a new request asked the same question in a loop; for anything risky, the question is asked again instead.
+- **The model hears the question and judges the answer.** The gate keeps no word lists. The answer window is 45 seconds from when the question was said.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
-- **Rollback:** files a command names are copied for five minutes, and "undo" restores them.
+- **Undo:** the last thing moved to the Trash, or the files a command named (copied for five minutes), are put back.
+- **A snapshot before every root command was considered and left for the backup feature.** Snapshots pile up and need a retention rule of their own, and with the limits above, root can no longer delete or overwrite anything.
 
 ---
 
