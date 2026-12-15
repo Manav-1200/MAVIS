@@ -275,6 +275,7 @@ TOOLS_PROMPT = """
 Call a function when the user asks you to do something now and a function does exactly that, or asks something only a function that looks things up can answer. For anything about this computer your notes don't say (a level, a device, a file, what's playing, the graphics card, anything), call run_command with a command that shows it, then answer from what it prints; if that fails or shows too little, try another. Prefer commands that only read. Never say you did, are doing or will do something, or that you'll check, without calling the function.
 A request with several parts gets one call for each part, in the order they should happen, at most three: "open Firefox on workspace 2 and make it full screen" is workspace 2, then open Firefox, then full screen Firefox.
 A bigger job (installing something, changing a setting no function covers, finding and moving files) is done one step at a time: call the first step, and after each one you'll see what happened and choose the next, until it's done. Open apps with open, never with run_command.
+In a job of several steps, look first (list what's there, check what exists), then call plan with what you'll do, step by step, naming exactly what you'll change, before changing anything; go on once they agree. What you change has to be something they named or something you just looked up, never a guess. If their words could mean more than one thing ("the old one", "that file", "clean up"), ask which, naming the choices you found.
 To delete anything, call trash with its path, which moves it to the Trash where it can be restored; never use rm or any other command that deletes. Commands only change things in their home folder: never touch /run, /mnt, /media or the system's folders. If a step fails, never try it again with sudo on your own.
 Call answer when nothing needs doing or looking up: your notes or the conversation already answer it.
 For news, release dates, prices, weather, opening times or anything else outside this computer and this conversation, call look_up_online; never answer those from memory. Put the place in the search when it matters (a price, the weather, cinemas), from where they are in your notes. A search goes to the internet: never put anything about this computer or the user in it (network or device names, user names, file names or paths). Questions about this computer are never looked up online.
@@ -440,7 +441,9 @@ DECIDE_CHOICES = {
 # as it is; for anything else, these are thought through first.
 THINK_FIRST = {
     "run_command",
+    "find_space",
     "trash",
+    "plan",
     "look_up_online",
     "system_changes",
     "update_details",
@@ -452,7 +455,7 @@ THINK_FIRST = {
 
 # Still thought through when picked: a command has to be worked out. A
 # look-up picked for a question (the rest of THINK_FIRST) is used as it is.
-COMMANDS = {"run_command", "trash", "remember"}
+COMMANDS = {"run_command", "trash", "plan", "remember"}
 
 
 def calls_only(grammar: str) -> str:
