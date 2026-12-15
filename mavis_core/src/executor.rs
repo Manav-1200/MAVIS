@@ -17,6 +17,45 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
 
+/// Whether bubblewrap runs here; checked once. Without it commands still
+/// run, with the safety check as the only guard, and a warning says so.
+fn sandbox_ready() -> bool {
+    static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *READY.get_or_init(|| {
+        let ready = std::process::Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "true"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ready {
+            info!("Executor: commands run in a sandbox (bubblewrap)");
+        } else {
+            warn!("Executor: bubblewrap isn't available, so commands run without a sandbox; install it with: sudo pacman -S bubblewrap");
+        }
+        ready
+    })
+}
+
+/// bwrap's arguments: the whole system read-only, then the home folder,
+/// /tmp and the runtime folder writable again. Drives mounted inside the
+/// home folder stay read-only.
+fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf]) -> Vec<String> {
+    let path = |p: &Path| p.to_string_lossy().to_string();
+    let mut args: Vec<String> = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--bind", "/tmp", "/tmp"]
+        .map(String::from)
+        .to_vec();
+    args.extend(["--bind".into(), path(home), path(home)]);
+    for inside in mounts.iter().filter(|m| m.starts_with(home) && m.as_path() != home) {
+        args.extend(["--ro-bind".into(), path(inside), path(inside)]);
+    }
+    if let Some(runtime) = runtime {
+        args.extend(["--bind".into(), path(runtime), path(runtime)]);
+    }
+    args.extend(["--die-with-parent".into(), "--chdir".into(), path(home), "--".into()]);
+    args
+}
+
 /// A command for an app MAVIS opens: its own process group, no terminal
 /// input or output, so it stays open when MAVIS (or its terminal) stops.
 /// In MAVIS's group, Ctrl+C in that terminal closed the apps it opened too.
@@ -35,6 +74,8 @@ pub struct Executor {
     bus: Arc<EventBus>,
     tts_queue: TtsQueue,
     rollback: Rollback,
+    /// What went to the Trash, newest last, for undo.
+    trashed: Arc<std::sync::Mutex<Vec<(crate::safety::trash::Trashed, std::time::Instant)>>>,
     /// The desktop, for closing windows.
     platform: Option<Arc<Box<dyn crate::platform::PlatformProvider>>>,
     /// Plans that do something run one at a time, off the event loop.
@@ -49,7 +90,7 @@ impl Executor {
         let rollback = Rollback::new(backup_root);
         // Copies left by an earlier run are past their window by now.
         rollback.prune();
-        Self { bus, tts_queue, rollback, platform: None, acting: Arc::default() }
+        Self { bus, tts_queue, rollback, trashed: Arc::default(), platform: None, acting: Arc::default() }
     }
 
     /// Share what MAVIS says, for the echo check in the STT task.
@@ -216,6 +257,10 @@ impl Executor {
                     .ok_or_else(|| anyhow::anyhow!("shell action missing 'command'"))?;
                 self.run_shell(cmd).await
             }
+            "trash" => {
+                let path = action.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+                self.run_trash(path).await
+            }
             "app" => {
                 let target = action
                     .get("target")
@@ -350,9 +395,23 @@ impl Executor {
         self.save_for_undo(command).await;
         // From their home folder, where "a file called …" usually is.
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
-        let run = Command::new("sh")
-            .arg("-c")
-            .arg(command)
+        // Not as root: inside a sandbox where only the home folder, /tmp and
+        // the session's runtime folder can be written to.
+        let mut run = match (as_root(command), sandbox_ready()) {
+            (false, true) => {
+                let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+                let mut cmd = Command::new("bwrap");
+                cmd.args(sandbox_args(&home, runtime.as_deref(), &crate::safety::risk::mount_points()));
+                cmd.args(["sh", "-c", command]);
+                cmd
+            }
+            _ => {
+                let mut cmd = Command::new("sh");
+                cmd.arg("-c").arg(command);
+                cmd
+            }
+        };
+        let run = run
             .current_dir(home)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -397,8 +456,38 @@ impl Executor {
         }
     }
 
-    /// Put back what the last destructive command changed, and say so.
+    /// Move something to the Trash. Checked again here: nothing reaches
+    /// the disk outside the home folder, whatever was approved.
+    async fn run_trash(&self, path: &str) -> Result<String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("HOME isn't set"))?;
+        let target = crate::safety::trash::target(path, &home).map_err(|e| anyhow::anyhow!(e))?;
+        let item = tokio::task::spawn_blocking(move || {
+            crate::safety::trash::move_to_trash(&target, &home, &crate::safety::risk::mount_points())
+        })
+        .await??;
+        info!("Executor: moved {} to the Trash", item.from.display());
+        let name = item.from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mut trashed = self.trashed.lock().unwrap_or_else(|p| p.into_inner());
+        trashed.retain(|(_, at)| at.elapsed() < UNDO_WINDOW);
+        trashed.push((item, std::time::Instant::now()));
+        Ok(format!("moved {} to the Trash", name))
+    }
+
+    /// Put back what was last moved to the Trash, or else what the last
+    /// destructive command changed, and say so.
     async fn run_undo(&self) -> Result<String> {
+        let last = {
+            let mut trashed = self.trashed.lock().unwrap_or_else(|p| p.into_inner());
+            trashed.retain(|(_, at)| at.elapsed() < UNDO_WINDOW);
+            trashed.pop()
+        };
+        if let Some((item, _)) = last {
+            let name = item.from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            return match tokio::task::spawn_blocking(move || crate::safety::trash::restore(&item)).await? {
+                Ok(()) => Ok(format!("put {} back from the Trash", name)),
+                Err(e) => Err(anyhow::anyhow!("the undo failed: {}", e)),
+            };
+        }
         let rollback = self.rollback.clone();
         let restored = tokio::task::spawn_blocking(move || rollback.undo()).await?;
         // What happened, for the planner to have MAVIS tell.
@@ -1326,6 +1415,45 @@ mod tests {
         assert!(found_nothing("exit 1:"));
         assert!(!found_nothing("exit 1: error: target not found"));
         assert!(!found_nothing("exit 2: "));
+    }
+
+    #[test]
+    fn the_sandbox_writes_only_to_the_home_folder() {
+        let home = Path::new("/home/alpha");
+        let mounts = [PathBuf::from("/"), PathBuf::from("/home/alpha/usb"), PathBuf::from("/mnt/data")];
+        let args = sandbox_args(home, Some(Path::new("/run/user/1000")), &mounts).join(" ");
+        assert_eq!(
+            args,
+            "--ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp --bind /home/alpha /home/alpha \
+             --ro-bind /home/alpha/usb /home/alpha/usb --bind /run/user/1000 /run/user/1000 \
+             --die-with-parent --chdir /home/alpha --"
+        );
+    }
+
+    /// Where bubblewrap runs, a command can't write outside the folder
+    /// it was given, even where the user could.
+    #[test]
+    fn a_sandboxed_command_cant_write_outside_home() {
+        if !sandbox_ready() {
+            return;
+        }
+        let base = std::env::current_dir().unwrap().join(format!("target/sandbox-check-{}", std::process::id()));
+        let (home, outside) = (base.join("home"), base.join("outside"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let run = |command: &str| {
+            std::process::Command::new("bwrap")
+                .args(sandbox_args(&home, None, &[PathBuf::from("/")]))
+                .args(["sh", "-c", command])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(run(&format!("touch '{}'", home.join("alpha").display())));
+        assert!(!run(&format!("touch '{}'", outside.join("beta").display())));
+        assert!(home.join("alpha").exists() && !outside.join("beta").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// An app MAVIS opens isn't in MAVIS's process group, so Ctrl+C in
