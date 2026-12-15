@@ -17,13 +17,13 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
 
-/// Whether bubblewrap runs here; checked once. Without it commands still
+/// Whether bubblewrap runs here, network cut included; checked once. Without it commands still
 /// run, with the safety check as the only guard, and a warning says so.
 fn sandbox_ready() -> bool {
     static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *READY.get_or_init(|| {
         let ready = std::process::Command::new("bwrap")
-            .args(["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "true"])
+            .args(["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--unshare-net", "true"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -39,8 +39,8 @@ fn sandbox_ready() -> bool {
 
 /// bwrap's arguments: the whole system read-only, then the home folder,
 /// /tmp and the runtime folder writable again. Drives mounted inside the
-/// home folder stay read-only.
-fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf]) -> Vec<String> {
+/// home folder stay read-only. Without `online`, no network at all.
+fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf], online: bool) -> Vec<String> {
     let path = |p: &Path| p.to_string_lossy().to_string();
     let mut args: Vec<String> = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--bind", "/tmp", "/tmp"]
         .map(String::from)
@@ -51,6 +51,9 @@ fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf]) -> Vec<
     }
     if let Some(runtime) = runtime {
         args.extend(["--bind".into(), path(runtime), path(runtime)]);
+    }
+    if !online {
+        args.push("--unshare-net".into());
     }
     args.extend(["--die-with-parent".into(), "--chdir".into(), path(home), "--".into()]);
     args
@@ -401,7 +404,8 @@ impl Executor {
             (false, true) => {
                 let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
                 let mut cmd = Command::new("bwrap");
-                cmd.args(sandbox_args(&home, runtime.as_deref(), &crate::safety::risk::mount_points()));
+                let online = crate::safety::risk::uses_network(command);
+                cmd.args(sandbox_args(&home, runtime.as_deref(), &crate::safety::risk::mount_points(), online));
                 cmd.args(["sh", "-c", command]);
                 cmd
             }
@@ -1421,13 +1425,15 @@ mod tests {
     fn the_sandbox_writes_only_to_the_home_folder() {
         let home = Path::new("/home/alpha");
         let mounts = [PathBuf::from("/"), PathBuf::from("/home/alpha/usb"), PathBuf::from("/mnt/data")];
-        let args = sandbox_args(home, Some(Path::new("/run/user/1000")), &mounts).join(" ");
+        let args = sandbox_args(home, Some(Path::new("/run/user/1000")), &mounts, true).join(" ");
         assert_eq!(
             args,
             "--ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp --bind /home/alpha /home/alpha \
              --ro-bind /home/alpha/usb /home/alpha/usb --bind /run/user/1000 /run/user/1000 \
              --die-with-parent --chdir /home/alpha --"
         );
+        let offline = sandbox_args(home, None, &mounts, false);
+        assert!(offline.contains(&"--unshare-net".to_string()));
     }
 
     /// Where bubblewrap runs, a command can't write outside the folder
@@ -1443,7 +1449,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         let run = |command: &str| {
             std::process::Command::new("bwrap")
-                .args(sandbox_args(&home, None, &[PathBuf::from("/")]))
+                .args(sandbox_args(&home, None, &[PathBuf::from("/")], false))
                 .args(["sh", "-c", command])
                 .stderr(std::process::Stdio::null())
                 .status()
@@ -1453,6 +1459,8 @@ mod tests {
         assert!(run(&format!("touch '{}'", home.join("alpha").display())));
         assert!(!run(&format!("touch '{}'", outside.join("beta").display())));
         assert!(home.join("alpha").exists() && !outside.join("beta").exists());
+        // Offline: only the loopback device is there.
+        assert!(run("[ \"$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ')\" = lo ]"));
         let _ = std::fs::remove_dir_all(&base);
     }
 
