@@ -532,7 +532,7 @@ fn system_profile() -> Option<String> {
             let installed = |tool: &str| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file());
             let tools: Vec<&str> = [
                 "wpctl", "pactl", "brightnessctl", "busctl", "nmcli", "bluetoothctl", "pacman", "apt", "dnf",
-                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi", "checkupdates", "paru", "yay",
+                "flatpak", "systemctl", "upower", "sensors", "nvidia-smi", "checkupdates", "paru", "yay", "timeshift",
             ]
             .into_iter()
             .filter(|tool| installed(tool))
@@ -549,6 +549,10 @@ fn system_profile() -> Option<String> {
             let mut hints = String::new();
             if tools.contains(&"pacman") {
                 hints.push_str(" pacman -Qm lists packages not from the official repositories (the AUR); pacman -Qk checks installed packages have all their files.");
+            }
+            // Its folders under /run are the whole drive, the running system included.
+            if tools.contains(&"timeshift") {
+                hints.push_str(" Snapshots are handled only with timeshift itself: sudo timeshift --list, sudo timeshift --delete --snapshot NAME; never touch its folders under /run.");
             }
             if tools.contains(&"nvidia-smi") {
                 hints.push_str(" nvidia-smi shows what the graphics card is doing and its memory.");
@@ -720,6 +724,9 @@ type WaitingStep = (String, (String, String), std::time::Instant);
 /// A command that only root can run gets the desktop's password prompt
 /// (`pkexec`) up front: run without it, "update my system" failed, and was
 /// asked about a second time with `sudo`.
+/// Why a root command isn't run after a step of the same request failed.
+const AFTER_FAILURE: &str = "Nothing ran: a step of this already failed, and you never try again as root on your own. Tell them what failed; trying it as root is theirs to ask for.";
+
 fn with_root(command: &str) -> String {
     let command = command.trim();
     // "sudo …" is asked the same way; it skipped the answer-for-them below.
@@ -931,6 +938,7 @@ const ACTIONS: &[Action] = &[
     act("user_history", "<number>", "look up what the user did over that many days, to answer a question about their past", None, false),
     act("remember", "<fact>", "keep a lasting fact the user told you about themselves", None, false),
     act("user_name", "<name>", "the user tells you their name or what to call them", None, false),
+    act("trash", "<path>", "move a file or folder in their home folder to the Trash, where it can be restored: the only way to delete anything", None, false),
     act("run_command", "<command>", "run a shell command on this computer: to find out anything the facts don't say (then answer from what it prints), or to do something no other function does", None, false),
 ];
 
@@ -1362,6 +1370,9 @@ pub struct Planner {
     /// A task: a request that needs commands. After each step, the work
     /// model sees what happened and picks the next step, or answers.
     task: std::sync::atomic::AtomicBool,
+    /// A command of this request failed: nothing more of it runs as root
+    /// unless they ask again themselves.
+    failed: std::sync::atomic::AtomicBool,
     /// The app the step just done launched, and the step waiting for its
     /// window ("…and make it full screen" needs the window to exist).
     launched: std::sync::Mutex<Option<String>>,
@@ -1457,6 +1468,7 @@ impl Planner {
             told: std::sync::Mutex::new(Vec::new()),
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
             task: std::sync::atomic::AtomicBool::new(false),
+            failed: std::sync::atomic::AtomicBool::new(false),
             launched: std::sync::Mutex::new(None),
             after_window: std::sync::Mutex::new(None),
             last_said: std::sync::Mutex::new(String::new()),
@@ -1539,6 +1551,23 @@ impl Planner {
             EventType::Tell if event.payload["notice"] == "mic" && self.in_conversation() => {
                 info!("Planner: mic notice held back — mid-conversation");
             }
+            // A risky question is said in the gate's own words, and what would
+            // run is shown too: the model's wording once hid what a command did.
+            EventType::Tell if event.source == "permission_gate" && event.payload["say"].is_string() => {
+                let say = event.payload["say"].as_str().unwrap_or_default();
+                let show = event.payload["show"].as_str().unwrap_or(say);
+                self.bus.publish(Event {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Utc::now(),
+                    source: "planner".to_string(),
+                    event_type: EventType::PlanReady,
+                    payload: serde_json::json!({ "plan": [
+                        {"type": "notify", "title": "MAVIS is asking", "message": show},
+                        {"type": "say", "text": say},
+                    ] }),
+                });
+                self.settled();
+            }
             EventType::Tell if event.source != "executor" => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -1606,6 +1635,7 @@ impl Planner {
             self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
             self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
             self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
             self.drop_steps();
         }
         {
@@ -1900,7 +1930,7 @@ impl Planner {
         }
         info!("Planner: task step {} done — the work model picks the next", step);
         let note = format!(
-            "[Not from the user. They asked: \"{}\". What has happened so far: {} If any of it is still to do, call the next step now; try another way if a step failed. If it's all done, or it can't be done, tell them in your own words what you did and how it went.]",
+            "[Not from the user. They asked: \"{}\". What has happened so far: {} If any of it is still to do, call the next step now; try another way if a step failed, but never with root (sudo) and never by deleting anything. If it's all done, or it can't be done, tell them in your own words what you did and how it went.]",
             said, all
         );
         let working_memory = self.build_working_memory("", uuid::Uuid::new_v4(), None).await;
@@ -2121,6 +2151,7 @@ impl Planner {
             }
             // Its result is told when it's known.
             "undo" => Ok(serde_json::json!([{"type": "undo"}])),
+            "trash" => Ok(serde_json::json!([{"type": "trash", "path": arg.trim()}])),
             "stop" => {
                 self.stop();
                 Ok(serde_json::Value::Null)
@@ -2177,6 +2208,11 @@ impl Planner {
             // Its output is told once it has run.
             "run_command" => {
                 let command = with_root(arg);
+                // After a failed step, the model went on to sudo by itself.
+                let root = command.starts_with("pkexec ") || command.starts_with("sudo ");
+                if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(AFTER_FAILURE.to_string());
+                }
                 Ok(serde_json::json!([{"type": "shell", "command": command, "description": command}]))
             }
             "user_name" => {
@@ -2252,6 +2288,9 @@ impl Planner {
                 // A root command that failed may have been a password box
                 // they closed: it isn't tried again another way.
                 let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
+                if !ok && !found_nothing {
+                    self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 if self.in_task() && !self.has_steps_left() && (ok || !as_root) {
                     self.task_next(&said, fact).await;
                     return;
@@ -2922,6 +2961,7 @@ impl Planner {
                     }
                     self.task.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
+                    self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
                     *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = text.to_string();
@@ -4135,14 +4175,46 @@ mod tests {
         let note = next(&mut rx).payload["messages"][0]["content"].as_str().unwrap().to_string();
         assert!(note.contains("target not found") && note.contains("Name : alphawm"), "all of it so far: {}", note);
 
-        // A root command that failed (a closed password box) ends the task.
-        planner.handle_event(model_did("run_command pkexec pacman -S alphawm", said)).await.unwrap();
+        // After a failed step it never goes on to root by itself.
+        planner.handle_event(model_did("run_command sudo pacman -S alphawm", said)).await.unwrap();
+        let after = drain(&mut rx);
+        assert!(!after.iter().any(|e| e.event_type == EventType::PlanReady), "nothing runs");
+        let note = after.iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap().payload["messages"][0]["content"].to_string();
+        assert!(note.contains("never try again as root"), "{}", note);
+
+        // Asked for by them, it runs; a root command that failed (a
+        // closed password box) then ends the task.
+        let said = "install alphawm with sudo";
+        planner.handle_event(utterance(said)).await.unwrap();
         drain(&mut rx);
+        planner.handle_event(model_did("run_command pkexec pacman -S alphawm", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1, "theirs to ask for");
         planner.handle_event(command_ran("pkexec pacman -S alphawm", false, "exit 126: dismissed")).await.unwrap();
         let asked = next(&mut rx);
         assert!(asked.payload.get("task").is_none(), "told, not carried on");
         assert_eq!(asked.payload["actions"], serde_json::json!([]));
         assert!(!planner.in_task());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A risky question is said in the gate's words, never the model's,
+    /// and what would run is shown as well.
+    #[tokio::test]
+    async fn a_risky_question_is_said_word_for_word() {
+        let (planner, mut rx, dir) = planner_with_pending_change("exact");
+        let question = Event {
+            source: "permission_gate".into(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": "Ask the user…", "say": "Shall I run this: mv a b? It modifies or deletes data.", "show": "mv a b" }),
+            ..model_did("", "")
+        };
+        planner.handle_event(question).await.unwrap();
+        let out = drain(&mut rx);
+        assert!(!out.iter().any(|e| e.event_type == EventType::WorkerRequest), "not put to the model");
+        let plan = out.iter().find(|e| e.event_type == EventType::PlanReady).unwrap().payload["plan"].clone();
+        assert_eq!(plan[0]["type"], "notify");
+        assert_eq!(plan[0]["message"], "mv a b");
+        assert_eq!(plan[1]["text"], "Shall I run this: mv a b? It modifies or deletes data.");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4172,12 +4244,12 @@ mod tests {
             Arc::new(Mutex::new(audit)),
             planner.awaiting.clone(),
         );
-        let said = "remove the old logs";
+        let said = "rename the old logs";
         planner.handle_event(utterance(said)).await.unwrap();
         planner.handle_event(model_did("run_command ls ~/logs", said)).await.unwrap();
         planner.handle_event(command_ran("ls ~/logs", true, "old.log")).await.unwrap();
         drain(&mut rx);
-        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "rm ~/logs/old.log" }])).await;
+        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "mv ~/logs/old.log ~/logs/older.log" }])).await;
         planner.handle_event(utterance("yes")).await.unwrap();
         assert!(planner.in_task(), "still the same task");
         assert_eq!(*planner.last_said.lock().unwrap(), said);
@@ -4444,14 +4516,14 @@ mod tests {
             Arc::new(Mutex::new(audit)),
             planner.awaiting.clone(),
         );
-        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "rm notes.txt" }])).await;
+        gate.ask_for_test(serde_json::json!([{ "type": "shell", "command": "mv notes.txt old.txt" }])).await;
 
         planner.handle_event(utterance("yeah go on")).await.unwrap();
         let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
         let actions = asked.payload["actions"].to_string();
         assert!(actions.contains("confirm") && actions.contains("cancel"), "{}", actions);
         let waiting = facts(&asked, "waiting");
-        assert!(waiting.len() == 1 && waiting[0].contains("run rm notes.txt"), "{:?}", waiting);
+        assert!(waiting.len() == 1 && waiting[0].contains("run mv notes.txt old.txt"), "{:?}", waiting);
 
         planner.handle_event(model_did("confirm", "yeah go on")).await.unwrap();
         let answer = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::Confirmation).unwrap();
