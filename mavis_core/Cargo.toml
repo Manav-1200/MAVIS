@@ -25,6 +25,9 @@ notify = "6"
 cpal = "0.15"
 base64 = "0.22"
 
+# Text in the question bubble beside the orb, drawn with the system's font.
+fontdue = "0.9"
+
 [profile.release]
 opt-level = 3
 # No link-time optimisation: it made every rebuild's last step about 40%
