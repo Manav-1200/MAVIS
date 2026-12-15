@@ -77,15 +77,47 @@ pub fn measure(path: &Path) -> (u64, u64, bool) {
     (files, bytes, false)
 }
 
-/// "3 files, 1.2 MB", for the question.
-pub fn describe(path: &Path) -> String {
-    let (files, bytes, capped) = measure(path);
-    let size = match bytes {
+fn size(bytes: u64) -> String {
+    match bytes {
         b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
         b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
         b if b >= 1 << 10 => format!("{} KB", b >> 10),
         b => format!("{} bytes", b),
+    }
+}
+
+/// What would go, for the bubble: the item itself, or what a folder holds
+/// at its top level, each with its size, folders first, at most `limit`.
+pub fn listing(path: &Path, home: &Path, limit: usize) -> Vec<(String, String)> {
+    let shown = |p: &Path| match p.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => p.display().to_string(),
     };
+    let entry = |p: &Path| {
+        let (_, bytes, capped) = measure(p);
+        let slash = if p.symlink_metadata().is_ok_and(|m| m.is_dir()) { "/" } else { "" };
+        (format!("{}{}", shown(p), slash), format!("{}{}", if capped { "over " } else { "" }, size(bytes)))
+    };
+    if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return vec![entry(path)];
+    }
+    let mut children: Vec<PathBuf> = std::fs::read_dir(path).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    children.sort_by_key(|p| (!p.symlink_metadata().is_ok_and(|m| m.is_dir()), p.file_name().map(|n| n.to_ascii_lowercase())));
+    let more = children.len().saturating_sub(limit);
+    let mut items: Vec<_> = children.iter().take(limit).map(|p| entry(p)).collect();
+    if children.is_empty() {
+        items.push((format!("{}/", shown(path)), "empty".into()));
+    }
+    if more > 0 {
+        items.push((format!("and {} more", more), String::new()));
+    }
+    items
+}
+
+/// "3 files, 1.2 MB", for the question.
+pub fn describe(path: &Path) -> String {
+    let (files, bytes, capped) = measure(path);
+    let size = size(bytes);
     match (files, capped) {
         (_, true) => format!("holds over {} files ({} counted so far)", COUNT_CAP, size),
         (1, _) if path.symlink_metadata().is_ok_and(|m| !m.is_dir()) => format!("is {}", size),
@@ -209,6 +241,21 @@ mod tests {
         restore(&item).unwrap();
         assert_eq!(std::fs::read_to_string(project.join("src/main.rs")).unwrap(), "fn main() {}");
         assert!(!item.info.exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_bubble_lists_what_a_folder_holds() {
+        let home = home("listing");
+        std::fs::create_dir_all(home.join("old/logs")).unwrap();
+        std::fs::write(home.join("old/logs/a.log"), "alpha").unwrap();
+        std::fs::write(home.join("old/b.txt"), "beta").unwrap();
+        assert_eq!(
+            listing(&home.join("old"), &home, 10),
+            [("~/old/logs/".to_string(), "5 bytes".to_string()), ("~/old/b.txt".to_string(), "4 bytes".to_string())]
+        );
+        assert_eq!(listing(&home.join("old"), &home, 1)[1].0, "and 1 more");
+        assert_eq!(listing(&home.join("old/b.txt"), &home, 10), [("~/old/b.txt".to_string(), "4 bytes".to_string())]);
         let _ = std::fs::remove_dir_all(&home);
     }
 
