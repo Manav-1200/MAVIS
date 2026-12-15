@@ -272,10 +272,13 @@ For anything none of those actions covers, and anything about your computer it w
 Every command goes through the permission gate first:
 - **Commands that only read** (`ls`, `df`, `cat`, `pacman -Q`, `systemctl status` and the like, with no `>` redirect, no `$(…)` and nothing that writes) run without asking.
 - **Settings that are easily undone and only touch your session** run without asking too: volume and mute, brightness, Bluetooth on or off and connecting devices, Wi-Fi on or off and joining networks you've already set up, play, pause and skip, and moving between workspaces. Closing windows, quitting and launching programs through the window manager still ask.
-- **Anything else** is said in plain words and waits for your yes.
-- **`sudo`** becomes `pkexec`, so the system asks for your password, and MAVIS first needs "yes, administrator".
-- **Irreversible commands** (wiping a disk, deleting from `/`, piping a download into a shell) are refused.
+- **Anything else** is asked about first. Overwriting, moving, ending processes and anything as root need a yes said out loud, and the question names the exact command.
+- **`sudo`** becomes `pkexec`, so the system asks for your password.
+- **Nothing is deleted with a command.** `rm` and the like are refused; MAVIS moves things to the Trash instead, tells you how much would go, and "undo" brings it back.
+- **Commands only change your home folder** (and `/tmp`). Anything under `/run`, `/mnt`, `/media`, the system's folders, or a drive mounted inside your home folder is refused, except through the package manager, `systemctl` or `timeshift`. Root never deletes or overwrites anything.
 - **Private places ask first, even to read:** keys and passwords (`~/.ssh`, `~/.gnupg`, password stores, keyrings), shell and browser history, browser profiles, the clipboard, and any variable other than `$HOME`, `$USER` or `$XDG_…`. What a command prints could be spoken aloud.
+
+**Install bubblewrap** (`sudo pacman -S bubblewrap`, `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`). Commands without root then run in a sandbox where only your home folder, `/tmp` and your session's runtime folder can be written to. Without it, MAVIS logs a warning and the rules above are the only guard. AUR helpers like `yay` can't ask for your password inside the sandbox; ask MAVIS to install with `pacman`, or run them yourself.
 
 Commands run from your home folder. A command still running after 30 seconds is stopped. Its output stays on your machine and goes only to the local model.
 
@@ -307,11 +310,12 @@ Every plan is scored for risk before anything runs:
 | Risk | What happens |
 |------|--------------|
 | 0–2 | Runs silently — speaking, notifications, volume, launching an app |
-| 3–7 | Asks first, saying what it would do, and waits up to 20 seconds from when it finished asking for your answer, or a tap on the orb. An answer you gave in time still counts while MAVIS works it out; a late one is told the question timed out |
-| 8+ | Asked twice, the second time saying it can't be undone. Only a spoken answer counts; a tap is not enough |
-| Irreversible | Refused, whatever you say |
+| 3–5 | Asks first in its own words, and waits 45 seconds from when it finished asking for your answer, or a tap on the orb |
+| 6–7 | Asks in fixed words, naming exactly what would run or how much would go to the Trash, and shows the same as a notification |
+| 8–9 | The same, and only a spoken answer counts; a tap is not enough |
+| 10 | Refused, whatever you say: deleting with a command, changing things outside your home folder, root that deletes or overwrites |
 
-Answer however you like: the model decides whether you said yes, no, or something else, with the question in front of it. Before a destructive command runs, the files it names are copied — say "undo that" within five minutes to get them back. Every decision is written to `memory/audit.db`, which MAVIS can add to but never edit.
+Answer however you like: the model decides whether you said yes, no, or something else, with the question in front of it. Say "undo that" within five minutes to get back what went to the Trash, or the files a command changed. Every decision is written to `memory/audit.db`, which MAVIS can add to but never edit.
 
 ### Memory
 
@@ -410,6 +414,7 @@ MAVIS_VAD_DEBUG=1 cargo run               # logs levels every ~3 s
 - Linux (Wayland or X11), Windows, or macOS
 - NVIDIA GPU with 6GB+ VRAM recommended (RTX 4050 tested)
 - Python 3.10+
+- bubblewrap, recommended on Linux: commands run in a sandbox (see [Anything else: commands](#anything-else-commands))
 - **Rust 1.85+**. [rustup](https://rustup.rs) is the simplest route everywhere. Default distribution packages are often too old: Debian 12 ships 1.63, and Ubuntu 24.04's default `rustc` is 1.75 — though Ubuntu also offers versioned packages (`sudo apt install rustc-1.85 cargo-1.85`).
 - Build dependencies — a C compiler, `pkg-config` and the ALSA headers:
   - Debian/Ubuntu: `sudo apt install build-essential pkg-config libasound2-dev`
