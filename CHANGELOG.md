@@ -202,15 +202,21 @@ What changed in MAVIS, and why, in plain words.
 ### Safety and permissions
 
 **Now:**
+- **Nothing is deleted with a command.** `rm`, `rmdir`, `unlink`, `shred` and `find -delete` are refused. Deleting is the new `trash` action: one thing in the home folder goes to the Trash, the question says how many files and how much it holds, and "undo" puts it back.
+- **Commands only change the home folder** (and `/tmp`). Paths are resolved, links included; a drive mounted inside the home folder, `/run`, `/mnt`, `/media` and the system's folders are refused. The package managers, `systemctl` and `timeshift` are exempt.
+- **Root never comes with deleting or overwriting**, and after a failed step a task never goes on as root by itself.
+- **Commands without root run in a sandbox** (bubblewrap) where only the home folder, `/tmp` and the session's runtime folder can be written to. Without bubblewrap, a warning says so at the first command.
+- **Risky questions are asked in code's words** (score 6 and above): the exact command, or what would go to the Trash, said aloud and shown as a notification.
+- **Timeshift is handled only with its own commands**; the model is told never to touch its folders under `/run`.
 - **Every plan is scored by fixed rules and recorded** before anything runs:
   - Commands that only read, and easily undone settings (volume, brightness, Bluetooth, Wi-Fi, media, workspaces), run without asking.
-  - Anything else asks once, saying in plain words what would run; one yes runs it. Root and irreversible actions need a spoken yes, not a tap.
+  - Anything else asks once; one yes runs it. Overwriting, moving, ending processes and root need a spoken yes, not a tap.
   - Installing, removing or updating software and changing system services get the password prompt (`pkexec`) up front.
   - `sudo` goes through `pkexec`.
 - **Private places ask first,** even to read: keys, passwords, keyrings, history, browser profiles and secret-looking variables. The clipboard is never read.
 - **The model judges yes and no;** the gate keeps no word lists. A plain yes goes straight ahead, and a tap on the orb answers ordinary questions.
 - **The answer window starts once the question has been said, and lasts 45 seconds.** A late answer is told which question timed out.
-- **Asking for the same thing again while MAVIS waits is the yes,** except for root or what can't be undone, which still needs a yes said out loud.
+- **Asking for the same thing again while MAVIS waits is the yes** only for the plainest things; anything risky is asked again.
 - **"Stop" lets a waiting question go,** quietly.
 - **Every package query only reads** (`pacman -Q…`, searches, package information), and a pattern in quotes is one argument, so `grep -E 'a|b'` isn't taken for a pipeline.
 - **The audit log is append-only.** "Undo" restores the files a command named, within five minutes.
@@ -223,6 +229,9 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
+- A failed step in a task leading the model on to `sudo`.
+- `rm` needing only an ordinary yes, and the same request asked again counting as that yes.
 - "Update my system" asked about three times: it ran without root, failed, and was asked about again with `sudo`, then a second time for that. Root-only commands now get the password prompt up front, and one yes is enough.
 - Updates and installs stopped after 30 seconds, which could leave the system half updated, and the package manager waiting for a "y" nobody could type. Root commands now get 45 minutes, the one yes is passed on as the answer (`--noconfirm`, `-y`), `sudo …` commands get the same, and other actions no longer wait behind an update.
 - Questions that said nothing ("Should I run pacman -Syu? It might do something."): MAVIS now says in plain words what would run.
