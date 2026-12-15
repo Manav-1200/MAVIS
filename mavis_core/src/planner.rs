@@ -989,6 +989,30 @@ fn grounded(target: &str, said: &str, apps: &[AppEntry]) -> bool {
         .all(|w| said_words.contains(w) || allowed.contains(w) || (w.len() >= 3 && compact.contains(w)))
 }
 
+/// Whether a path is one the user asked about: a word of its name is one
+/// they said ("the old logs" covers 2026-01.log), or they asked for
+/// everything in its folder ("everything in Downloads" covers ~/Downloads/x.zip).
+fn asked_for(path: &str, said: &str) -> bool {
+    let said = normalize(&said.to_lowercase());
+    let said_words: Vec<&str> = said.split_whitespace().collect();
+    let compact: String = said_words.concat();
+    let words = |part: &str| -> Vec<String> {
+        part.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 3).map(str::to_string).collect()
+    };
+    let matches = |w: &str| {
+        said_words.iter().any(|s| {
+            *s == w || s.strip_suffix('s') == Some(w) || s.strip_suffix("es") == Some(w) || w.strip_suffix('s') == Some(*s)
+        }) || (w.len() >= 4 && compact.contains(w))
+    };
+    let path = std::path::Path::new(path.trim_end_matches('/'));
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let folder = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    // The folder counts only for "everything in …": "the alpha project"
+    // doesn't cover the rest of ~/Projects.
+    let whole = said_words.iter().any(|w| ["everything", "all", "every", "anything", "contents"].contains(w));
+    words(&name).iter().any(|w| matches(w)) || (whole && words(&folder).iter().any(|w| matches(w)))
+}
+
 /// Open an app (by name, or by kind when only one fits) or a website.
 /// "Open Brave" sometimes comes back as the website brave.com: when the
 /// user didn't say the website and an installed app has its name, the app.
@@ -1999,6 +2023,15 @@ impl Planner {
         if action.names_target && !just_opened && !grounded(arg, &lately, &self.apps) {
             info!("Planner: model chose \"{}\", naming something never said — ignored", line);
             return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", arg));
+        }
+        // Only what they asked about goes to the Trash: the file, or the
+        // folder it's in, has to be something they named.
+        if name == "trash" && !asked_for(arg, &lately) {
+            info!("Planner: model chose \"{}\", which they never asked about — refused", line);
+            return Err(format!(
+                "Nothing was moved: they never named {} or the folder it's in. Tell them what you'd move and why, and let them say.",
+                arg
+            ));
         }
         if let Some(op) = action.op {
             // Setting what already is changes nothing; say so instead.
@@ -4255,6 +4288,21 @@ mod tests {
         assert_eq!(*planner.last_said.lock().unwrap(), said);
         assert!(planner.told.lock().unwrap().iter().any(|t| t.contains("old.log")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Trash takes only what they asked about: the model choosing
+    /// something else, as it did with Timeshift's view of the drive, is
+    /// refused before anything is asked.
+    #[test]
+    fn only_what_they_asked_about_goes_to_the_trash() {
+        assert!(asked_for("~/logs/2026-01.log", "clear out my old logs"));
+        assert!(asked_for("~/Downloads/alpha.zip", "delete everything in my downloads"));
+        assert!(asked_for("~/Downloads/report-final.pdf", "get rid of the pdfs"));
+        assert!(asked_for("~/Projects/beta", "delete the beta project"));
+        assert!(!asked_for("/run/timeshift/1/backup/@", "delete the old time shift and create a new one"));
+        assert!(!asked_for("~/Documents/thesis.docx", "delete the old time shift and create a new one"));
+        assert!(!asked_for("~/.config", "clean up my downloads"));
+        assert!(!asked_for("~/Projects/beta", "delete the alpha project"));
     }
 
     /// A long task's history keeps its latest steps.
