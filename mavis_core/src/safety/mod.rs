@@ -6,6 +6,7 @@
 // listens for. Nothing reaches the executor without passing through here.
 
 pub mod audit;
+pub mod files;
 pub mod risk;
 pub mod rollback;
 pub mod trash;
@@ -15,6 +16,7 @@ use crate::models::event::{Event, EventType};
 use audit::AuditLog;
 use log::{info, warn};
 use risk::{assess_plan, Verdict};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -31,6 +33,10 @@ struct Pending {
     what: String,
     /// MAVIS has finished saying the question.
     spoken: bool,
+    /// Shown in the bubble: only a click there is the yes.
+    needs_click: bool,
+    /// The bubble's yes button, to name it.
+    yes: String,
 }
 
 /// How long a held action stays answerable, from when the question was
@@ -106,11 +112,19 @@ pub struct PermissionGate {
     audit: Arc<Mutex<AuditLog>>,
     pending: Option<Pending>,
     awaiting: SharedAwaiting,
+    /// Whether the bubble beside the orb can show a question.
+    bubble: Arc<AtomicBool>,
 }
 
 impl PermissionGate {
     pub fn new(bus: Arc<EventBus>, audit: Arc<Mutex<AuditLog>>, awaiting: SharedAwaiting) -> Self {
-        Self { bus, audit, pending: None, awaiting }
+        Self { bus, audit, pending: None, awaiting, bubble: Arc::default() }
+    }
+
+    /// Risky questions go to the bubble while `ready` is set.
+    pub fn with_bubble(mut self, ready: Arc<AtomicBool>) -> Self {
+        self.bubble = ready;
+        self
     }
 
     pub async fn run(&mut self) {
@@ -144,7 +158,7 @@ impl PermissionGate {
                         if event.payload["quiet"] == true && !approved {
                             self.dropped().await
                         } else {
-                            self.answered(approved).await
+                            self.answer(approved, event.payload["via"] == "bubble").await
                         }
                     }
                     EventType::OrbTap => self.tapped(&event).await,
@@ -171,6 +185,7 @@ impl PermissionGate {
 
         let assessment = assess_plan(&plan);
         let detail = summarise(&plan);
+        let said = event.payload["said"].as_str().unwrap_or_default().to_string();
         let action_type = risk::actions(&plan)
             .first()
             .and_then(|a| a.get("type"))
@@ -253,6 +268,8 @@ impl PermissionGate {
                     format!("whether you should {}, since it {}", assessment.what, assessment.reason)
                 };
                 let asked_at = Instant::now();
+                let ask = ask_for(&assessment, &plan, &said);
+                let needs_click = assessment.score >= 6 && self.bubble.load(Ordering::Relaxed);
                 self.pending = Some(Pending {
                     plan,
                     detail,
@@ -261,6 +278,8 @@ impl PermissionGate {
                     asked_at,
                     what: assessment.what.clone(),
                     spoken: false,
+                    needs_click,
+                    yes: ask.yes.clone(),
                 });
                 self.set_awaiting(Some(asked_at), Some(&question));
                 self.show("asking");
@@ -272,9 +291,23 @@ impl PermissionGate {
                 // session is asked in code's words, naming exactly what would
                 // run: the model asked "wipe the old backup?" about a command
                 // that would have wiped the drive.
-                if assessment.score >= 6 {
+                // With the bubble up, what would go is shown there, and the
+                // yes is a click: an unclear voice once got a yes to a
+                // description that wasn't what the command did.
+                let said_back = self.pending.as_ref().and_then(|p| plan_text(&p.plan));
+                if let Some(text) = said_back {
+                    // The plan for a job, said back word for word.
+                    let text = format!("{}.", text.trim_end_matches(['.', ' ']));
+                    let say = format!("Here's what I'll do: {} Shall I go ahead?", text);
+                    let ready = self.bubble.load(Ordering::Relaxed);
+                    self.tell_exact(fact, say, text, ready.then(|| ask.to_json()));
+                } else if assessment.score >= 6 {
                     let show = self.pending.as_ref().map(|p| p.detail.clone()).unwrap_or_default();
-                    self.tell_exact(fact, exact_question(&assessment), show);
+                    let mut say = exact_question(&assessment);
+                    if needs_click {
+                        say = format!("{} It's all in the bubble: click {} if it's right.", say, ask.yes);
+                    }
+                    self.tell_exact(fact, say, show, needs_click.then(|| ask.to_json()));
                 } else {
                     self.tell(fact);
                 }
@@ -305,10 +338,22 @@ impl PermissionGate {
     }
 
     /// The user answered the open question; the model judged yes or no.
-    /// One yes is enough, even for root: the owner is asked once.
     async fn answered(&mut self, approved: bool) {
+        self.answer(approved, false).await
+    }
+
+    /// One yes is enough, even for root: the owner is asked once. A question
+    /// in the bubble takes its yes only as a click there; a no counts however
+    /// it's given.
+    async fn answer(&mut self, approved: bool, clicked: bool) {
         if !self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open() {
             self.expire().await;
+            return;
+        }
+        if let Some(pending) = self.pending.as_ref().filter(|p| approved && p.needs_click && !clicked) {
+            info!("PermissionGate: a spoken yes to a question in the bubble — waiting for the click");
+            let say = format!("Have a look in the bubble first, and click {} if it's right. Or say no.", pending.yes);
+            self.tell_exact("Nothing ran yet: they have to click in the bubble.".into(), say, String::new(), None);
             return;
         }
         let Some(pending) = self.pending.take() else { return };
@@ -326,12 +371,17 @@ impl PermissionGate {
         self.set_awaiting(None, None);
         self.show("answered");
         self.record(&pending, "confirmed", "user approved").await;
+        // An agreed plan goes back to the job as the go-ahead.
+        let plan = match plan_text(&pending.plan) {
+            Some(text) => serde_json::json!([{ "type": "tell", "fact": format!("{}{}", crate::planner::AGREED, text) }]),
+            None => pending.plan,
+        };
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "permission_gate".to_string(),
             event_type: EventType::PlanApproved,
-            payload: serde_json::json!({ "plan": pending.plan }),
+            payload: serde_json::json!({ "plan": plan }),
         });
     }
 
@@ -380,6 +430,10 @@ impl PermissionGate {
     /// click must not run that.
     async fn tapped(&mut self, _tap: &Event) {
         match &self.pending {
+            Some(p) if p.needs_click => {
+                let say = format!("Click {} in the bubble, if it's right.", p.yes);
+                self.tell_exact("Nothing ran yet: they have to click in the bubble.".into(), say, String::new(), None)
+            }
             Some(p) if p.requires_explicit => self.tell("A tap isn't enough for this one. Ask them to answer out loud.".to_string()),
             Some(_) => {
                 info!("PermissionGate: answered by a tap on the orb");
@@ -419,13 +473,18 @@ impl PermissionGate {
     /// Questions and refusals are told by the model, in its own words.
     /// A question to be said exactly as written (`say`), with what would run
     /// shown in a notification (`show`).
-    fn tell_exact(&self, fact: String, say: String, show: String) {
+    /// `ask` opens the bubble beside the orb.
+    fn tell_exact(&self, fact: String, say: String, show: String, ask: Option<serde_json::Value>) {
+        let mut payload = serde_json::json!({ "fact": fact, "say": say, "show": show });
+        if let Some(ask) = ask {
+            payload["ask"] = ask;
+        }
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "permission_gate".to_string(),
             event_type: EventType::Tell,
-            payload: serde_json::json!({ "fact": fact, "say": say, "show": show }),
+            payload,
         });
     }
 
@@ -450,6 +509,59 @@ pub fn exact_question(a: &risk::Assessment) -> String {
         },
         None => format!("Shall I {}? It {}.", a.what, a.reason),
     }
+}
+
+/// The bubble for a risky plan, built from its riskiest step: the files
+/// that would go with their sizes, or the command itself.
+pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> crate::ui::bubble::Question {
+    let step = risk::actions(plan).into_iter().max_by_key(|s| risk::assess(s).score).unwrap_or_default();
+    let mut note = a.reason.clone();
+    if let Some(first) = note.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    note.push('.');
+    let (title, items, yes, no) = match step["type"].as_str() {
+        Some("plan") => {
+            note = "Nothing has changed yet.".into();
+            let text = step["text"].as_str().unwrap_or_default().to_string();
+            ("Here's the plan", vec![(text, String::new())], "Go ahead", "Stop")
+        }
+        Some("trash") => {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+            let path = step["path"].as_str().unwrap_or_default();
+            let items = match trash::target(path, &home) {
+                Ok(target) => trash::listing(&target, &home, 200),
+                Err(_) => vec![(path.to_string(), String::new())],
+            };
+            ("Move to the Trash?", items, "Move to Trash", "Keep")
+        }
+        Some("shell") => {
+            let command = step["command"].as_str().unwrap_or_default();
+            let root = ["pkexec ", "sudo "].iter().any(|p| command.starts_with(p));
+            let title = match a.reason.as_str() {
+                _ if root => "Run this as root?",
+                r if r.starts_with("sends data") => "Send this online?",
+                r if r.contains("internet") => "Go online for this?",
+                _ => "Run this?",
+            };
+            let yes = if title == "Send this online?" { "Send" } else { "Run" };
+            (title, vec![(command.to_string(), String::new())], yes, "Cancel")
+        }
+        _ => ("Go ahead?", vec![(a.what.clone(), String::new())], "Go ahead", "Cancel"),
+    };
+    crate::ui::bubble::Question {
+        title: title.into(),
+        said: said.to_string(),
+        items,
+        note,
+        yes: yes.into(),
+        no: no.into(),
+    }
+}
+
+/// The plan said back, if this is one.
+fn plan_text(plan: &serde_json::Value) -> Option<String> {
+    risk::actions(plan).iter().find(|a| a["type"] == "plan").and_then(|a| a["text"].as_str()).map(String::from)
 }
 
 /// One-line description of a plan, for the audit log.
@@ -718,6 +830,67 @@ mod tests {
         let (spoken, approved, _) = published(&mut r.rx);
         assert!(approved.is_empty(), "not run");
         assert_eq!(spoken, ["Shall I run this: mv notes.txt old.txt? It modifies or deletes data."]);
+    }
+
+    /// With the bubble up, a risky question is shown there with what they
+    /// said, and only a click runs it: a spoken yes once agreed to a
+    /// description nobody could check. A no counts however it's given.
+    #[tokio::test]
+    async fn a_question_in_the_bubble_runs_only_on_a_click() {
+        let mut r = rig("bubble");
+        r.gate.bubble = Arc::new(AtomicBool::new(true));
+        let plan = serde_json::json!({ "plan": [{ "type": "shell", "command": "mv notes.txt old.txt" }], "said": "rename my notes" });
+        r.gate.review(event(EventType::PlanReady, plan)).await;
+        let asked = std::iter::from_fn(|| r.rx.try_recv().ok()).find(|e| e.event_type == EventType::Tell).unwrap();
+        let ask = crate::ui::bubble::Question::from_json(&asked.payload["ask"]).unwrap();
+        assert_eq!((ask.title.as_str(), ask.said.as_str(), ask.yes.as_str()), ("Run this?", "rename my notes", "Run"));
+        assert_eq!(ask.items, [("mv notes.txt old.txt".to_string(), String::new())]);
+        assert!(asked.payload["say"].as_str().unwrap().contains("click Run"));
+
+        r.gate.answered(true).await;
+        let (spoken, approved, _) = published(&mut r.rx);
+        assert!(approved.is_empty(), "a spoken yes isn't the click");
+        assert!(spoken[0].contains("click Run"), "{:?}", spoken);
+        r.gate.tapped(&event(EventType::OrbTap, serde_json::json!({}))).await;
+        assert!(published(&mut r.rx).1.is_empty(), "nor is a tap on the orb");
+
+        r.gate.answer(true, true).await;
+        assert_eq!(published(&mut r.rx).1, ["mv notes.txt old.txt"]);
+
+        r.gate.review(plan_ready("mv a.txt b.txt")).await;
+        published(&mut r.rx);
+        r.gate.answered(false).await;
+        assert!(!r.awaiting.lock().unwrap().is_open(), "a spoken no closes it");
+    }
+
+    /// The bubble names what kind of risk it is, and lists what would go.
+    #[test]
+    fn the_bubble_says_what_kind_of_question_it_is() {
+        let titled = |command: &str| {
+            let plan = serde_json::json!([{ "type": "shell", "command": command }]);
+            let q = ask_for(&assess_plan(&plan), &plan, "");
+            (q.title, q.yes)
+        };
+        assert_eq!(titled("pkexec pacman -Syu"), ("Run this as root?".to_string(), "Run".to_string()));
+        assert_eq!(titled("git push"), ("Send this online?".to_string(), "Send".to_string()));
+        assert_eq!(titled("curl -s https://x.test"), ("Go online for this?".to_string(), "Run".to_string()));
+        assert_eq!(titled("mv a b"), ("Run this?".to_string(), "Run".to_string()));
+    }
+
+    /// A job's plan is said back word for word; a yes (said or clicked)
+    /// sends the go-ahead back to the job, and nothing runs from it itself.
+    #[tokio::test]
+    async fn a_plan_is_said_back_and_agreed_to() {
+        let mut r = rig("plan");
+        let text = "delete the snapshot 2026-01-02_03-04-05 with timeshift, then make a new one";
+        r.gate.review(event(EventType::PlanReady, serde_json::json!({ "plan": [{ "type": "plan", "text": text }] }))).await;
+        let (spoken, approved, _) = published(&mut r.rx);
+        assert_eq!(spoken, [format!("Here's what I'll do: {}. Shall I go ahead?", text)]);
+        assert!(approved.is_empty());
+        r.gate.answered(true).await;
+        let go = std::iter::from_fn(|| r.rx.try_recv().ok()).find(|e| e.event_type == EventType::PlanApproved).unwrap();
+        assert_eq!(go.payload["plan"][0]["type"], "tell");
+        assert_eq!(go.payload["plan"][0]["fact"], format!("{}{}", crate::planner::AGREED, text));
     }
 
     /// "Stop" lets a question go: nothing runs, and nothing is said.
