@@ -67,11 +67,199 @@ fn is_pipe_to_shell(collapsed: &str) -> bool {
 /// Commands that modify state and warrant confirmation even when they look
 /// routine.
 const DESTRUCTIVE_TOKENS: &[&str] = &[
-    "rm ", "rmdir", "mv ", "truncate", "shred", "kill ", "pkill", "killall",
+    "rm ", "rmdir", "mv ", "cp ", "tee ", "sed -i", "dd ", "chmod ", "chown ", "truncate", "shred", "kill ", "pkill", "killall",
     "git reset --hard", "git clean", "git push --force", "drop table", "delete from",
 ];
 
 const ELEVATED_TOKENS: &[&str] = &["sudo ", "doas ", "pkexec ", "su -"];
+
+/// Programs that delete files. The model never runs them, however it's
+/// asked: deleting goes through the trash action, which can be undone. An
+/// `rm -rf` through Timeshift's view of the whole drive deleted a home folder.
+const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "srm", "wipe"];
+
+/// Whether a command deletes, anywhere in it: in a pipeline, after `xargs`,
+/// inside `sh -c '…'` or `$(…)`, or as `find -delete`.
+fn deletes(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || ";|&()`$<>{}".contains(c))
+        .map(|t| t.trim_matches(|c| c == '\'' || c == '"'))
+        .any(|t| t == "-delete" || DELETERS.contains(&t.rsplit('/').next().unwrap_or(t)))
+}
+
+/// Tools that change the system through their own rules, whatever paths
+/// they're given (a package file, a snapshot's name). Root, so asked out loud.
+const SYSTEM_TOOLS: &[&str] = &[
+    "pacman", "paru", "yay", "apt", "apt-get", "dnf", "yum", "zypper", "flatpak", "snap", "systemctl", "timeshift",
+    "snapper",
+];
+
+/// A command that is one system tool, run as root or not.
+fn system_tool(command: &str) -> bool {
+    let parts = split_outside_quotes(command);
+    let [only] = parts.as_slice() else { return false };
+    // A redirect or a command inside it writes somewhere of its own choosing.
+    if only.contains('`') || only.contains("$(") || writes_to_file(only) {
+        return false;
+    }
+    let words = shell_words(only);
+    let mut rest = words.iter().map(String::as_str).skip_while(|w| ["sudo", "pkexec", "doas"].contains(w));
+    rest.next().is_some_and(|program| SYSTEM_TOOLS.contains(&program.rsplit('/').next().unwrap_or(program)))
+}
+
+/// A `>` outside quotes, other than into /dev/null or another stream.
+fn writes_to_file(command: &str) -> bool {
+    let mut quote = None;
+    let chars: Vec<char> = command.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), _) if c == q => quote = None,
+            (None, '>') => {
+                let after: String = chars[i + 1..].iter().collect();
+                let after = after.trim_start_matches('>').trim_start();
+                if !(after.starts_with('&') || after.starts_with("/dev/null")) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The words of a command, with both kinds of quotes taken off.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let (mut word, mut started, mut quote) = (String::new(), false, None::<char>);
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '\\') | (Some('"'), '\\') => {
+                word.extend(chars.next());
+                started = true;
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                started = true;
+            }
+            (Some(q), _) if c == q => quote = None,
+            (None, _) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+/// The paths a command names: absolute, from the home folder (`~`,
+/// `$HOME`), or relative with a folder in them; also after `>`, `<` and
+/// `--option=`. A path built from any other variable can't be checked.
+fn named_paths(command: &str, home: &std::path::Path) -> Vec<Result<std::path::PathBuf, String>> {
+    let mut found = Vec::new();
+    for part in split_outside_quotes(command) {
+        for word in shell_words(&part) {
+            let word = word.trim_start_matches(['>', '<', '&', '0', '1', '2']);
+            let word = match word.split_once('=') {
+                Some((_, value)) if value.starts_with(['/', '~', '$']) => value,
+                _ => word,
+            };
+            if word.contains("://") || word.starts_with('-') || word.is_empty() {
+                continue;
+            }
+            let from_home = ["~/", "$HOME/", "${HOME}/"].iter().find_map(|p| word.strip_prefix(p));
+            let path = if let Some(rest) = from_home {
+                home.join(rest)
+            } else if ["~", "$HOME", "${HOME}"].contains(&word) {
+                home.to_path_buf()
+            } else if word.contains('$') && word.contains('/') {
+                found.push(Err(word.to_string()));
+                continue;
+            } else if word.starts_with('/') {
+                std::path::PathBuf::from(word)
+            } else if word.contains('/') && !word.contains('$') {
+                home.join(word)
+            } else {
+                continue;
+            };
+            found.push(Ok(path));
+        }
+    }
+    found
+}
+
+/// A path with `.` and `..` worked out, and links followed as far as the
+/// path exists: a link in the home folder can point anywhere.
+pub fn resolved(path: &std::path::Path) -> std::path::PathBuf {
+    let mut clean = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                clean.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => clean.push(other),
+        }
+    }
+    let mut existing = clean.clone();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        match existing.file_name() {
+            Some(name) => tail.push(name.to_os_string()),
+            None => break,
+        }
+        existing.pop();
+    }
+    let mut real = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for name in tail.into_iter().rev() {
+        real.push(name);
+    }
+    real
+}
+
+/// Where everything is mounted, from the kernel's own list.
+pub fn mount_points() -> Vec<std::path::PathBuf> {
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    table
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|p| std::path::PathBuf::from(p.replace("\\040", " ").replace("\\011", "\t")))
+        .collect()
+}
+
+/// Whether a resolved path is somewhere MAVIS may change things: in the
+/// home folder but not on another drive mounted inside it, or temporary.
+pub fn changeable(path: &std::path::Path, home: &std::path::Path, mounts: &[std::path::PathBuf]) -> bool {
+    if path.starts_with(home) {
+        return !mounts.iter().any(|m| m.starts_with(home) && m != home && path.starts_with(m));
+    }
+    path.starts_with("/tmp") || ["/dev/null", "/dev/stdout", "/dev/stderr"].iter().any(|p| path == std::path::Path::new(p))
+}
+
+/// The first path a command would change that isn't changeable, if any.
+fn outside_home(command: &str, home: &std::path::Path, mounts: &[std::path::PathBuf]) -> Option<String> {
+    named_paths(command, home).into_iter().find_map(|path| match path {
+        Err(built) => Some(format!("{} (a path built from a variable can't be checked)", built)),
+        Ok(path) => {
+            let real = resolved(&path);
+            (!changeable(&real, home, mounts)).then(|| path.display().to_string())
+        }
+    })
+}
+
+fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/nonexistent".into())
+}
 
 /// Programs that only show things, whatever their arguments (barring the
 /// exceptions in `segment_only_reads`). A command made only of these, with
@@ -372,6 +560,10 @@ pub struct Assessment {
     pub what: String,
 }
 
+fn deny(why: &str, what: String) -> Assessment {
+    Assessment { score: 10, verdict: Verdict::Deny(why.into()), reason: "isn't allowed".into(), what }
+}
+
 fn allow(score: u8, reason: &str) -> Assessment {
     Assessment {
         score,
@@ -399,6 +591,9 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
 
         "app" => assess_app(action),
 
+        // The one way to delete: asked in code's words, with what it holds.
+        "trash" => assess_trash(action.get("path").and_then(|v| v.as_str()).unwrap_or(""), &home_dir(), &mount_points()),
+
         // Like pressing the close button, but by voice it's easy to name
         // the wrong app, and unsaved work goes with it.
         "close" => Assessment {
@@ -421,6 +616,23 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
             reason: "is an unrecognised kind of action".into(),
             what: format!("do a '{}' action", other),
         },
+    }
+}
+
+fn assess_trash(path: &str, home: &std::path::Path, mounts: &[std::path::PathBuf]) -> Assessment {
+    let what = format!("move {} to the Trash", path);
+    let target = match super::trash::target(path, home) {
+        Ok(target) => target,
+        Err(why) => return deny(&format!("{}; name the path itself", why), what),
+    };
+    if let Some(why) = super::trash::refused(&target, home, mounts) {
+        return deny(&format!("{}, so it isn't moved", why), what);
+    }
+    Assessment {
+        score: 6,
+        verdict: Verdict::Confirm,
+        reason: format!("{}, and can be put back from the Trash", super::trash::describe(&target)),
+        what,
     }
 }
 
@@ -508,8 +720,35 @@ fn assess_shell(command: &str) -> Assessment {
         };
     }
 
+    // Deleting is never a command: it's the trash action, which can be undone.
+    if deletes(command) {
+        return deny(
+            "deleting isn't done with commands: call trash with the path instead, which moves it to the Trash where it can be restored",
+            what,
+        );
+    }
+
     let elevated = ELEVATED_TOKENS.iter().any(|t| collapsed.contains(t));
-    let destructive = DESTRUCTIVE_TOKENS.iter().any(|t| collapsed.contains(t));
+    // Writing into a file with ">" overwrites it, the same as cp.
+    let destructive = DESTRUCTIVE_TOKENS.iter().any(|t| collapsed.contains(t)) || writes_to_file(command);
+
+    // Commands change things only in the home folder. Not on another drive
+    // mounted into it, not under /run or /mnt (Timeshift mounts the whole
+    // drive there), not in the system's folders. The system's own tools
+    // (packages, services, snapshots) are the exception, asked out loud.
+    if !only_reads(command) && !only_sets_session(command) && !system_tool(command) {
+        if let Some(path) = outside_home(command, &home_dir(), &mount_points()) {
+            return deny(
+                &format!("it would change {}, which is outside their home folder or on another drive; commands only change things in their home folder", path),
+                what,
+            );
+        }
+    }
+
+    // Root and overwriting or ending things together: never from a model.
+    if elevated && destructive {
+        return deny("it needs root and changes or deletes data; that's for them to do themselves", what);
+    }
 
     // Looking something up changes nothing.
     if !elevated && !destructive && only_reads(command) {
@@ -519,10 +758,10 @@ fn assess_shell(command: &str) -> Assessment {
         return Assessment { score: 2, verdict: Verdict::Allow, reason: "an easily undone setting".into(), what };
     }
 
+    // Overwriting, moving or ending things needs a yes said out loud: 6 let
+    // a repeated request count as the yes.
     let score = match (elevated, destructive) {
-        (true, true) => 9,
-        (true, false) => 8,
-        (false, true) => 6,
+        (true, _) | (false, true) => 8,
         // Anything reaching the shell is at least worth confirming: the
         // command came from speech transcription, which is imperfect.
         (false, false) => 4,
@@ -532,8 +771,7 @@ fn assess_shell(command: &str) -> Assessment {
         score,
         verdict: Verdict::Confirm,
         reason: match (elevated, destructive) {
-            (true, true) => "needs elevated privileges and modifies or deletes data".into(),
-            (true, false) => "needs elevated privileges".into(),
+            (true, _) => "needs elevated privileges".into(),
             (false, true) => "modifies or deletes data".into(),
             (false, false) => "runs a shell command".into(),
         },
@@ -574,12 +812,99 @@ mod tests {
         }
     }
 
+    /// The Trash is asked about with what would go; outside the home
+    /// folder it's refused.
     #[test]
-    fn deleting_a_project_is_confirmable_not_refused() {
-        let a = shell("rm -rf /home/user/project");
-        assert_eq!(a.verdict, Verdict::Confirm);
-        assert_eq!(a.score, 6);
-        assert_eq!(a.what, "run rm -rf /home/user/project");
+    fn trashing_says_what_would_go() {
+        let home = std::env::temp_dir().join(format!("mavis-risk-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("old/logs")).unwrap();
+        std::fs::write(home.join("old/logs/a.log"), "alpha").unwrap();
+        std::fs::write(home.join("old/b.log"), "beta").unwrap();
+        let home = resolved(&home);
+        let mounts = vec![std::path::PathBuf::from("/")];
+
+        let a = assess_trash("~/old", &home, &mounts);
+        assert_eq!((a.score, &a.verdict), (6, &Verdict::Confirm));
+        assert_eq!(a.what, "move ~/old to the Trash");
+        assert_eq!(a.reason, "holds 2 files, 9 bytes, and can be put back from the Trash");
+        for refused in ["/run/timeshift/1/backup/@", "~", "/etc/hosts", "~/missing"] {
+            assert!(matches!(assess_trash(refused, &home, &mounts).verdict, Verdict::Deny(_)), "{}", refused);
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The model never deletes with a command, wherever and however:
+    /// deleting is the trash action. The commands are the ones that
+    /// emptied a home folder through Timeshift's mount of the whole drive.
+    #[test]
+    fn deleting_with_a_command_is_refused() {
+        for deletes in [
+            "rm -rf /run/timeshift/219053/backup/@",
+            "rm -rf /run/timeshift/219053/backup/timeshift-btrfs/snapshots/2026-01-02_03-04-05",
+            "sudo rm -rf /run/timeshift/219053/",
+            "find /run/timeshift/219053/backup -delete",
+            "rm -rf ~/project",
+            "rm notes.txt",
+            "find . -name '*.log' -exec rm {} +",
+            "ls | xargs rm",
+            "sh -c 'rm -rf alpha'",
+            "echo $(rm alpha)",
+            "/usr/bin/rm alpha",
+            "shred -u notes.txt",
+            "rmdir old",
+        ] {
+            let a = shell(deletes);
+            assert!(matches!(a.verdict, Verdict::Deny(_)), "{}", deletes);
+            assert_eq!(a.score, 10, "{}", deletes);
+        }
+        // "rm" as part of another word isn't a deletion.
+        assert_ne!(shell("docker run --rm alpha").score, 10);
+    }
+
+    /// Commands change things only in the home folder: never under /run
+    /// or /mnt, never in the system's folders, never on a drive mounted
+    /// into the home folder, and never through a link pointing out of it.
+    #[test]
+    fn commands_only_change_the_home_folder() {
+        let home = std::env::temp_dir().join(format!("mavis-risk-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        std::os::unix::fs::symlink("/run", home.join("away")).unwrap();
+        let usb = home.join("usb");
+        let mounts = vec![std::path::PathBuf::from("/"), usb.clone()];
+        let outside = |c: &str| outside_home(c, &home, &mounts);
+        for refused in [
+            "mv notes/a.txt /run/timeshift/1/backup/",
+            "cd /run/timeshift/1/backup && touch x",
+            "cp notes/a.txt /mnt/mydisk/",
+            "echo hi > /etc/alpha.conf",
+            "tee /usr/local/bin/alpha",
+            "touch away/alpha",
+            "mv notes/a.txt usb/a.txt",
+            "touch $XDG_DATA_HOME/x",
+            "mv notes/a.txt ~/../../etc/a.txt",
+        ] {
+            assert!(outside(refused).is_some(), "{}", refused);
+        }
+        for allowed in ["touch notes/a.txt", "mv ~/notes/a.txt ~/notes/b.txt", "echo hi > /tmp/x", "ls > /dev/null", "mkdir -p $HOME/new/dir", "git clone https://x.test/a.git"] {
+            assert_eq!(outside(allowed), None, "{}", allowed);
+        }
+        let _ = std::fs::remove_dir_all(&home);
+
+        // Root never comes together with changing or ending things.
+        assert!(matches!(shell("sudo mv /etc/a /etc/b").verdict, Verdict::Deny(_)));
+        assert!(matches!(shell("sudo kill 1").verdict, Verdict::Deny(_)));
+        // Their exemption doesn't stretch to writing elsewhere.
+        for sneaky in ["sudo systemctl cat alphad > /etc/alpha", "pacman -Ql alpha >> /mnt/data/list", "sudo pacman -S `touch /etc/x`"] {
+            assert!(matches!(shell(sneaky).verdict, Verdict::Deny(_)), "{}", sneaky);
+        }
+        assert_eq!(shell("sudo pacman -Syu 2>&1").score, 8);
+        // The system's own tools still ask, out loud.
+        for tool in ["sudo pacman -Syu", "sudo timeshift --delete --snapshot 2026-01-02_03-04-05", "pkexec systemctl restart alphad"] {
+            let a = shell(tool);
+            assert_eq!((a.score, &a.verdict), (8, &Verdict::Confirm), "{}", tool);
+        }
     }
 
     #[test]
@@ -587,7 +912,12 @@ mod tests {
         assert_eq!(shell("ls").score, 1, "only reads");
         assert_eq!(shell("nano notes.txt").score, 4);
         assert_eq!(shell("sudo pacman -Syu").score, 8);
-        assert_eq!(shell("sudo rm /etc/x").score, 9);
+        // Overwriting or ending things needs a yes said out loud.
+        assert_eq!(shell("mv notes.txt old.txt").score, 8);
+        assert_eq!(shell("pkill alpha").score, 8);
+        assert_eq!(shell("echo alpha > notes.txt").score, 8);
+        assert_eq!(shell("sed -i 's/a/b/' notes.txt").score, 8);
+        assert_eq!(shell("cp notes.txt old.txt").score, 8);
     }
 
     /// Looking things up runs without asking; anything that changes
@@ -720,7 +1050,7 @@ mod tests {
     #[test]
     fn a_command_dressed_as_an_app_is_scored_as_the_command() {
         assert_eq!(app("sh", &["-c", "echo hi"]).verdict, Verdict::Confirm);
-        assert_eq!(app("sh", &["-c", "rm -rf ~/x"]).score, 6);
+        assert!(matches!(app("sh", &["-c", "rm -rf ~/x"]).verdict, Verdict::Deny(_)));
         assert!(app("sudo", &["rm", "-rf", "/etc"]).score >= 8);
         let system = |op: &str| assess(&serde_json::json!({"type": "system", "op": op}));
         assert_eq!(system("volume_set").verdict, Verdict::Allow);
@@ -731,7 +1061,7 @@ mod tests {
         }
         assert!(app("/usr/bin/sudo", &["ls"]).score >= 8);
         assert!(app("sudo ls", &[]).score >= 8, "flags packed into the target");
-        assert_eq!(app("rm", &["-rf", "notes"]).score, 6);
+        assert!(matches!(app("rm", &["-rf", "notes"]).verdict, Verdict::Deny(_)));
         assert_eq!(app("python3", &["-c", "print(1)"]).verdict, Verdict::Confirm);
         assert!(matches!(app("bash", &["-c", "rm -rf /"]).verdict, Verdict::Deny(_)));
     }
@@ -751,11 +1081,11 @@ mod tests {
     fn the_worst_step_decides_the_plan() {
         let plan = json!([
             { "type": "say", "text": "On it." },
-            { "type": "shell", "command": "sudo rm -rf /var/cache/x" },
+            { "type": "shell", "command": "sudo pacman -Syu" },
         ]);
         let a = assess_plan(&plan);
-        assert_eq!(a.score, 9);
-        assert_eq!(a.what, "run sudo rm -rf /var/cache/x");
+        assert_eq!(a.score, 8);
+        assert_eq!(a.what, "run sudo pacman -Syu");
     }
 
     #[test]
