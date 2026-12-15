@@ -6,6 +6,7 @@
 // On Wayland compositors with the layer shell (niri, Alphawm, Sway, KDE…)
 // the orb is an overlay: above every window, on every workspace, never
 // focused. Elsewhere (GNOME, X11) it's a borderless window.
+// Risky questions open a bubble beside the overlay (bubble.rs).
 
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,6 +14,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::ui::bubble::Question;
 use crate::ui::states::OrbState;
 
 const ORB_SIZE: usize = 80;
@@ -75,15 +77,17 @@ pub struct Orb {
     state_tx: Sender<OrbState>,
     shutdown_tx: Sender<()>,
     energy_tx: Sender<f32>,
+    question_tx: Sender<Option<Question>>,
 }
 
 impl Orb {
     /// `on_tap` runs (on the orb's thread) when the orb is clicked
-    /// without being dragged.
-    pub fn new(on_tap: impl Fn() + Send + 'static) -> Self {
+    /// without being dragged; `on_answer` when a bubble button is.
+    pub fn new(on_tap: impl Fn() + Send + 'static, on_answer: impl Fn(bool) + Send + 'static) -> Self {
         let (state_tx, state_rx) = channel::<OrbState>();
         let (shutdown_tx, shutdown_rx) = channel::<()>();
         let (energy_tx, energy_rx) = channel::<f32>();
+        let (question_tx, question_rx) = channel::<Option<Question>>();
 
         // MAVIS_ORB=off runs headless. Useful on compositors where the orb
         // can't be placed sensibly — MAVIS still listens, thinks and speaks,
@@ -95,12 +99,13 @@ impl Orb {
                 loop {
                     let _ = state_rx.recv_timeout(Duration::from_secs(1));
                     while energy_rx.try_recv().is_ok() {}
+                    while question_rx.try_recv().is_ok() {}
                     if shutdown_rx.try_recv().is_ok() {
                         break;
                     }
                 }
             });
-            return Self { state_tx, shutdown_tx, energy_tx };
+            return Self { state_tx, shutdown_tx, energy_tx, question_tx };
         }
 
         thread::spawn(move || {
@@ -111,14 +116,15 @@ impl Orb {
             if want_overlay {
                 if let Some(overlay) = overlay::connect() {
                     log::info!("Orb: floating as an overlay");
-                    overlay::run(overlay, state_rx, energy_rx, shutdown_rx, Box::new(on_tap));
+                    let channels = overlay::Channels { state_rx, energy_rx, shutdown_rx, question_rx };
+                    overlay::run(overlay, channels, Box::new(on_tap), Box::new(on_answer));
                     log::info!("Orb: render thread exiting");
                     return;
                 }
                 log::info!("Orb: no overlay support here — using a window");
             }
             #[cfg(not(target_os = "linux"))]
-            let _ = want_overlay;
+            let _ = (want_overlay, &on_answer);
 
             let mut window = match Window::new(
                 "MAVIS",
@@ -179,6 +185,8 @@ impl Orb {
                 while let Ok(s) = state_rx.try_recv() {
                     current_state = s;
                 }
+                // No bubble in a plain window: questions are answered aloud.
+                while question_rx.try_recv().is_ok() {}
 
                 // Poll energy updates from VAD
                 while let Ok(e) = energy_rx.try_recv() {
@@ -257,7 +265,13 @@ impl Orb {
             state_tx,
             shutdown_tx,
             energy_tx,
+            question_tx,
         }
+    }
+
+    /// Show a question in the bubble, or close it with None.
+    pub fn ask(&self, question: Option<Question>) {
+        let _ = self.question_tx.send(question);
     }
 
     pub fn set_state(&self, state: OrbState) {
@@ -291,7 +305,8 @@ fn premultiplied(p: u32) -> u32 {
 
 #[cfg(target_os = "linux")]
 mod overlay {
-    use super::{fade, follow, frame_interval, is_tap, level, premultiplied, render_orb, voice_level, OrbState, BUFFER_LEN, ORB_SIZE};
+    use super::{fade, follow, frame_interval, is_tap, level, premultiplied, render_orb, voice_level, OrbState, Question, BUFFER_LEN, ORB_SIZE};
+    use crate::ui::bubble::{self, Bubble};
     use smithay_client_toolkit::{
         compositor::{CompositorHandler, CompositorState, FrameCallbackData},
         delegate_registry,
@@ -323,6 +338,25 @@ mod overlay {
 
     const BTN_LEFT: u32 = 0x110;
     const SIZE: i32 = ORB_SIZE as i32;
+    /// Space between the orb and its bubble.
+    const GAP: i32 = SIZE / 10;
+
+    /// What the orb is told from outside its thread.
+    pub struct Channels {
+        pub state_rx: Receiver<OrbState>,
+        pub energy_rx: Receiver<f32>,
+        pub shutdown_rx: Receiver<()>,
+        pub question_rx: Receiver<Option<Question>>,
+    }
+
+    /// The bubble's own overlay surface, beside the orb.
+    struct BubbleLayer {
+        layer: LayerSurface,
+        pool: SlotPool,
+        bubble: Bubble,
+        configured: bool,
+        pressed: bool,
+    }
 
     /// A Wayland connection that has everything an overlay needs.
     pub struct Connected {
@@ -394,9 +428,15 @@ mod overlay {
         from_left: bool,
         press: Option<Press>,
         on_tap: Box<dyn Fn() + Send>,
+        on_answer: Box<dyn Fn(bool) + Send>,
         state_rx: Receiver<OrbState>,
         energy_rx: Receiver<f32>,
         shutdown_rx: Receiver<()>,
+        question_rx: Receiver<Option<Question>>,
+        compositor: CompositorState,
+        layer_shell: LayerShell,
+        anchor: Anchor,
+        bubble: Option<BubbleLayer>,
         state: OrbState,
         energy: f32,
         voice: f32,
@@ -405,13 +445,8 @@ mod overlay {
         pixels: Vec<u32>,
     }
 
-    pub fn run(
-        connected: Connected,
-        state_rx: Receiver<OrbState>,
-        energy_rx: Receiver<f32>,
-        shutdown_rx: Receiver<()>,
-        on_tap: Box<dyn Fn() + Send>,
-    ) {
+    pub fn run(connected: Connected, channels: Channels, on_tap: Box<dyn Fn() + Send>, on_answer: Box<dyn Fn(bool) + Send>) {
+        let Channels { state_rx, energy_rx, shutdown_rx, question_rx } = channels;
         let Connected { conn, globals, mut queue, compositor, layer_shell, shm } = connected;
         let qh = queue.handle();
         let surface = compositor.create_surface(&qh);
@@ -446,9 +481,15 @@ mod overlay {
             from_left,
             press: None,
             on_tap,
+            on_answer,
             state_rx,
             energy_rx,
             shutdown_rx,
+            question_rx,
+            compositor,
+            layer_shell,
+            anchor,
+            bubble: None,
             state: OrbState::Idle,
             energy: 0.0,
             voice: 0.0,
@@ -458,6 +499,12 @@ mod overlay {
         };
         orb.apply_margins();
         orb.layer.commit();
+        // Questions are clicked in the bubble only if it can show text.
+        let ready = bubble::ready_flag();
+        ready.store(bubble::font().is_some(), std::sync::atomic::Ordering::Relaxed);
+        if bubble::font().is_none() {
+            log::warn!("Orb: no font found, so risky questions are answered aloud instead of in a bubble");
+        }
 
         while !orb.exit {
             if let Err(e) = queue.blocking_dispatch(&mut orb) {
@@ -465,6 +512,7 @@ mod overlay {
                 break;
             }
         }
+        ready.store(false, std::sync::atomic::Ordering::Relaxed);
         drop(conn);
     }
 
@@ -487,6 +535,80 @@ mod overlay {
             self.side = side.clamp(0, (width - SIZE).max(0));
             self.apply_margins();
             self.layer.commit();
+            self.place_bubble();
+        }
+
+        /// Beside the orb, on the side facing into the screen; on the other
+        /// side if there's no room. Kept on screen.
+        fn place_bubble(&self) {
+            let Some(b) = &self.bubble else { return };
+            let (width, height) = self.screen();
+            let (w, h) = (b.bubble.width(), b.bubble.height);
+            let inward = self.side + SIZE + GAP;
+            let side = if inward + w <= width { inward } else { (self.side - GAP - w).max(0) };
+            let top = self.top.min((height - h).max(0));
+            if self.from_left {
+                b.layer.set_margin(top, 0, 0, side);
+            } else {
+                b.layer.set_margin(top, side, 0, 0);
+            }
+            b.layer.commit();
+        }
+
+        /// Open the bubble for `question`, replacing any open one.
+        fn open_bubble(&mut self, question: Question, qh: &QueueHandle<Self>) {
+            self.bubble = None;
+            let bubble = Bubble::new(question, ORB_SIZE, bubble::font());
+            let (w, h) = (bubble.width(), bubble.height);
+            let Ok(pool) = SlotPool::new((w * h * 4 * 2) as usize, &self.shm) else {
+                log::error!("Orb: no shared memory for the bubble");
+                return;
+            };
+            let surface = self.compositor.create_surface(qh);
+            let layer = self.layer_shell.create_layer_surface(qh, surface, Layer::Overlay, Some("mavis-bubble"), None);
+            layer.set_anchor(self.anchor);
+            layer.set_size(w as u32, h as u32);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            self.bubble = Some(BubbleLayer { layer, pool, bubble, configured: false, pressed: false });
+            self.place_bubble();
+        }
+
+        fn draw_bubble(&mut self) {
+            let Some(b) = self.bubble.as_mut() else { return };
+            let (w, h) = (b.bubble.width(), b.bubble.height);
+            let mut pixels = vec![0u32; (w * h) as usize];
+            b.bubble.render(&mut pixels, bubble::font());
+            let Ok((buffer, canvas)) = b.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
+            for (chunk, p) in canvas.chunks_exact_mut(4).zip(&pixels) {
+                chunk.copy_from_slice(&premultiplied(*p).to_le_bytes());
+            }
+            let surface = b.layer.wl_surface();
+            surface.damage_buffer(0, 0, w, h);
+            if buffer.attach_to(surface).is_ok() {
+                b.layer.commit();
+            }
+        }
+
+        /// A click on a button answers; the wheel scrolls the list.
+        fn bubble_pointer(&mut self, event: &PointerEvent) {
+            let Some(b) = self.bubble.as_mut() else { return };
+            match event.kind {
+                PointerEventKind::Press { button: BTN_LEFT, .. } => b.pressed = true,
+                PointerEventKind::Release { button: BTN_LEFT, .. } if b.pressed => {
+                    b.pressed = false;
+                    if let Some(yes) = b.bubble.hit(event.position.0, event.position.1) {
+                        self.bubble = None;
+                        (self.on_answer)(yes);
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let dy = if vertical.absolute != 0.0 { vertical.absolute } else { vertical.discrete as f64 * 20.0 };
+                    if b.bubble.scroll_by(dy) {
+                        self.draw_bubble();
+                    }
+                }
+                _ => {}
+            }
         }
 
         fn apply_margins(&self) {
@@ -503,6 +625,12 @@ mod overlay {
             }
             while let Ok(e) = self.energy_rx.try_recv() {
                 self.energy = self.energy.max(e);
+            }
+            while let Ok(question) = self.question_rx.try_recv() {
+                match question {
+                    Some(q) if bubble::ready() => self.open_bubble(q, qh),
+                    _ => self.bubble = None,
+                }
             }
             let dt = self.last_frame.elapsed().as_secs_f32();
             self.last_frame = Instant::now();
@@ -605,10 +733,21 @@ mod overlay {
     }
 
     impl LayerShellHandler for OrbLayer {
-        fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-            self.exit = true;
+        fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+            if self.bubble.as_ref().is_some_and(|b| b.layer.wl_surface() == layer.wl_surface()) {
+                self.bubble = None;
+            } else {
+                self.exit = true;
+            }
         }
-        fn configure(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &LayerSurface, _: LayerSurfaceConfigure, _: u32) {
+        fn configure(&mut self, _: &Connection, qh: &QueueHandle<Self>, layer: &LayerSurface, _: LayerSurfaceConfigure, _: u32) {
+            if let Some(b) = self.bubble.as_mut().filter(|b| b.layer.wl_surface() == layer.wl_surface()) {
+                if !b.configured {
+                    b.configured = true;
+                    self.draw_bubble();
+                }
+                return;
+            }
             // Drawing once starts the frame callbacks that keep it animated.
             if !self.configured {
                 self.configured = true;
@@ -646,6 +785,8 @@ mod overlay {
             for event in events {
                 if &event.surface == self.layer.wl_surface() {
                     self.pointer(event);
+                } else if self.bubble.as_ref().is_some_and(|b| &event.surface == b.layer.wl_surface()) {
+                    self.bubble_pointer(event);
                 }
             }
         }
