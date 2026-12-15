@@ -206,6 +206,7 @@ What changed in MAVIS, and why, in plain words.
 - **Commands only change the home folder** (and `/tmp`). Paths are resolved, links included; a drive mounted inside the home folder, `/run`, `/mnt`, `/media` and the system's folders are refused. The package managers, `systemctl` and `timeshift` are exempt.
 - **Root never comes with deleting or overwriting**, and after a failed step a task never goes on as root by itself.
 - **Commands without root run in a sandbox** (bubblewrap) where only the home folder, `/tmp` and the session's runtime folder can be written to. Without bubblewrap, a warning says so at the first command.
+- **Commands have no internet unless they run a program that needs it** (`git push`/`pull`, `curl`, `ssh`, `ping`…), and those are always asked about in code's words: "sends data over the internet" for uploads and pushes, "uses the internet" otherwise, never a repeated request as the yes. Code run inside a command (`sh -c`, `xargs`, `$(…)`) that reaches a network program is asked about as unknown. Package tools and interface views (`pacman`, `checkupdates`, `ip`) get the network without a question of their own.
 - **Risky questions are asked in code's words** (score 6 and above): the exact command, or what would go to the Trash, said aloud and shown as a notification.
 - **Timeshift is handled only with its own commands**; the model is told never to touch its folders under `/run`.
 - **Every plan is scored by fixed rules and recorded** before anything runs:
@@ -231,6 +232,9 @@ The yes/no word lists were replaced by the model.
 **Fixed:**
 - Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
 - A failed step in a task leading the model on to `sudo`.
+- `git push --force` and `git reset --hard` asking for an ordinary yes when written `git -C <folder> …` or `git push -f`.
+- `git branch -D` and `git remote remove` running without asking, as if they only read; `git -C <folder> status` asking first.
+- Words matched inside other words: "add" counted as `dd` and "scp" as `cp`.
 - `rm` needing only an ordinary yes, and the same request asked again counting as that yes.
 - "Update my system" asked about three times: it ran without root, failed, and was asked about again with `sudo`, then a second time for that. Root-only commands now get the password prompt up front, and one yes is enough.
 - Updates and installs stopped after 30 seconds, which could leave the system half updated, and the package manager waiting for a "y" nobody could type. Root commands now get 45 minutes, the one yes is passed on as the answer (`--noconfirm`, `-y`), `sudo …` commands get the same, and other actions no longer wait behind an update.
