@@ -156,7 +156,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **Commands change things only in the home folder** (and `/tmp`). Paths are resolved first, links included, and a drive mounted inside the home folder doesn't count as home. A path built from a variable other than `$HOME` is refused. Package managers, `systemctl` and `timeshift` are exempt, because they're how the system is meant to be changed.
   - **Root never comes with deleting or overwriting.** Root is for the system's own tools, asked for out loud.
   - **After a step fails, a task never goes on as root by itself.** Trying it as root is the user's to ask for.
-  - **Commands without root run in a sandbox** (bubblewrap): the whole system is read-only, except the home folder, `/tmp` and the session's runtime folder. Without bubblewrap, commands still run and a warning says so; the rules above still hold.
+  - **Commands without root run in a sandbox** (bubblewrap): the whole system is read-only, except the home folder, `/tmp` and the session's runtime folder, and there's no network unless the command needs it. Without bubblewrap, commands still run and a warning says so; the rules above still hold.
+  - **Nothing goes online on the model's word.** In the sandbox, commands get no network unless they run a program that needs it, and every such command is asked about in code's words, uploads named as sending data. Search words and the location look-up, which MAVIS sends itself, are scrubbed in code as before.
   - **Snapshots are handled only with `timeshift` itself,** never through its folders under `/run`.
 - **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan.
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
