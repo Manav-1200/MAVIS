@@ -170,8 +170,8 @@ async fn main() -> Result<()> {
     let bus_for_gate = Arc::clone(&bus);
     let audit_for_gate = audit.clone();
     let gate_handle = supervise("PermissionGate", Arc::clone(&bus), move || {
-        let mut gate =
-            safety::PermissionGate::new(Arc::clone(&bus_for_gate), audit_for_gate.clone(), awaiting.clone());
+        let mut gate = safety::PermissionGate::new(Arc::clone(&bus_for_gate), audit_for_gate.clone(), awaiting.clone())
+            .with_bubble(ui::bubble::ready_flag());
         async move {
             gate.run().await;
         }
@@ -265,15 +265,28 @@ async fn main() -> Result<()> {
 
     // A tap on the orb answers "Shall I?", or in push mode starts listening.
     let bus_for_tap = Arc::clone(&bus);
-    let orb = ui::Orb::new(move || {
-        bus_for_tap.publish(Event {
-            id: uuid::Uuid::new_v4(),
-            timestamp: chrono::Utc::now(),
-            source: "orb".to_string(),
-            event_type: EventType::OrbTap,
-            payload: serde_json::json!({}),
-        });
-    });
+    let bus_for_answer = Arc::clone(&bus);
+    let orb = ui::Orb::new(
+        move || {
+            bus_for_tap.publish(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "orb".to_string(),
+                event_type: EventType::OrbTap,
+                payload: serde_json::json!({}),
+            });
+        },
+        // A button in the question bubble: the yes risky questions need.
+        move |approved| {
+            bus_for_answer.publish(Event {
+                id: uuid::Uuid::new_v4(),
+                timestamp: chrono::Utc::now(),
+                source: "orb".to_string(),
+                event_type: EventType::Confirmation,
+                payload: serde_json::json!({ "approved": approved, "via": "bubble" }),
+            });
+        },
+    );
 
     // The hotkey, or a tap that isn't answering a question: push to talk
     // opens a window; always listening switches off, or back on, with the
@@ -822,6 +835,16 @@ async fn main() -> Result<()> {
             };
             match received {
                 Ok(event) => {
+                    // A risky question opens the bubble; a closed one shuts it.
+                    if event.source == "permission_gate" {
+                        match event.event_type {
+                            EventType::Tell if event.payload["ask"].is_object() => {
+                                orb.ask(ui::bubble::Question::from_json(&event.payload["ask"]))
+                            }
+                            EventType::UiStateChange if event.payload["state"] == "answered" => orb.ask(None),
+                            _ => {}
+                        }
+                    }
                     if let EventType::UiStateChange = event.event_type {
                         if let Some(state_str) =
                             event.payload.get("state").and_then(|v| v.as_str())
