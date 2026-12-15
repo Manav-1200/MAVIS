@@ -278,6 +278,8 @@ Every command goes through the permission gate first:
 - **Commands only change your home folder** (and `/tmp`). Anything under `/run`, `/mnt`, `/media`, the system's folders, or a drive mounted inside your home folder is refused, except through the package manager, `systemctl` or `timeshift`. Root never deletes or overwrites anything.
 - **Private places ask first, even to read:** keys and passwords (`~/.ssh`, `~/.gnupg`, password stores, keyrings), shell and browser history, browser profiles, the clipboard, and any variable other than `$HOME`, `$USER` or `$XDG_…`. What a command prints could be spoken aloud.
 
+- **Nothing goes online without asking.** Commands have no internet unless they run something that needs it (`git push`, `curl`, `ssh`, `ping`…), and those are always asked about with the exact command; pushes and uploads are named as sending data. Package queries and network views (`pacman -Qu`, `checkupdates`, `ip`) run as before.
+
 **Install bubblewrap** (`sudo pacman -S bubblewrap`, `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`). Commands without root then run in a sandbox where only your home folder, `/tmp` and your session's runtime folder can be written to. Without it, MAVIS logs a warning and the rules above are the only guard. AUR helpers like `yay` can't ask for your password inside the sandbox; ask MAVIS to install with `pacman`, or run them yourself.
 
 Commands run from your home folder. A command still running after 30 seconds is stopped. Its output stays on your machine and goes only to the local model.
