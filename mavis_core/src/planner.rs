@@ -724,6 +724,12 @@ type WaitingStep = (String, (String, String), std::time::Instant);
 /// A command that only root can run gets the desktop's password prompt
 /// (`pkexec`) up front: run without it, "update my system" failed, and was
 /// asked about a second time with `sudo`.
+/// Why a change isn't made partway through a job before the plan is agreed.
+const PLAN_FIRST: &str = "Nothing ran: before changing anything in this job, call plan with what you'll do, step by step, naming exactly what you'll change, for them to agree to.";
+
+/// How an agreed plan comes back from the gate.
+pub const AGREED: &str = "They agreed to this plan, so carry it out step by step: ";
+
 /// Why a root command isn't run after a step of the same request failed.
 const AFTER_FAILURE: &str = "Nothing ran: a step of this already failed, and you never try again as root on your own. Tell them what failed; trying it as root is theirs to ask for.";
 
@@ -938,6 +944,8 @@ const ACTIONS: &[Action] = &[
     act("user_history", "<number>", "look up what the user did over that many days, to answer a question about their past", None, false),
     act("remember", "<fact>", "keep a lasting fact the user told you about themselves", None, false),
     act("user_name", "<name>", "the user tells you their name or what to call them", None, false),
+    act("plan", "<what you'll do>", "before changing anything in a job of several steps, say what you'll do, step by step, naming exactly what you'll change, for them to agree to", None, false),
+    act("find_space", "<folder>", "find what could go to free up space in a folder of theirs (~ for all of it): caches, build output, old downloads, biggest first, to tell them and let them choose; it moves nothing", None, false),
     act("trash", "<path>", "move a file or folder in their home folder to the Trash, where it can be restored: the only way to delete anything", None, false),
     act("run_command", "<command>", "run a shell command on this computer: to find out anything the facts don't say (then answer from what it prints), or to do something no other function does", None, false),
 ];
@@ -1397,6 +1405,8 @@ pub struct Planner {
     /// A command of this request failed: nothing more of it runs as root
     /// unless they ask again themselves.
     failed: std::sync::atomic::AtomicBool,
+    /// They agreed to the plan for this request, said back to them first.
+    agreed: std::sync::atomic::AtomicBool,
     /// The app the step just done launched, and the step waiting for its
     /// window ("…and make it full screen" needs the window to exist).
     launched: std::sync::Mutex<Option<String>>,
@@ -1493,6 +1503,7 @@ impl Planner {
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
             task: std::sync::atomic::AtomicBool::new(false),
             failed: std::sync::atomic::AtomicBool::new(false),
+            agreed: std::sync::atomic::AtomicBool::new(false),
             launched: std::sync::Mutex::new(None),
             after_window: std::sync::Mutex::new(None),
             last_said: std::sync::Mutex::new(String::new()),
@@ -1579,16 +1590,19 @@ impl Planner {
             // run is shown too: the model's wording once hid what a command did.
             EventType::Tell if event.source == "permission_gate" && event.payload["say"].is_string() => {
                 let say = event.payload["say"].as_str().unwrap_or_default();
-                let show = event.payload["show"].as_str().unwrap_or(say);
+                let show = event.payload["show"].as_str().filter(|s| !s.is_empty()).unwrap_or(say);
+                // With the bubble up, it shows what would run instead.
+                let plan = if crate::ui::bubble::ready() {
+                    serde_json::json!([{"type": "say", "text": say}])
+                } else {
+                    serde_json::json!([{"type": "notify", "title": "MAVIS is asking", "message": show}, {"type": "say", "text": say}])
+                };
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
                     timestamp: chrono::Utc::now(),
                     source: "planner".to_string(),
                     event_type: EventType::PlanReady,
-                    payload: serde_json::json!({ "plan": [
-                        {"type": "notify", "title": "MAVIS is asking", "message": show},
-                        {"type": "say", "text": say},
-                    ] }),
+                    payload: serde_json::json!({ "plan": plan }),
                 });
                 self.settled();
             }
@@ -1599,6 +1613,9 @@ impl Planner {
             }
             EventType::Tell => {
                 let fact = event.payload["fact"].as_str().unwrap_or_default().to_string();
+                if fact.starts_with(AGREED) {
+                    self.agreed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 let said = self.last_said.lock().unwrap_or_else(|p| p.into_inner()).clone();
                 // A task goes on to its next step, whatever happened.
                 if self.in_task() && !self.has_steps_left() {
@@ -1660,6 +1677,7 @@ impl Planner {
             self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
             self.task.store(false, std::sync::atomic::Ordering::SeqCst);
             self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.agreed.store(false, std::sync::atomic::Ordering::SeqCst);
             self.drop_steps();
         }
         {
@@ -1811,7 +1829,8 @@ impl Planner {
                     timestamp: chrono::Utc::now(),
                     source: "planner".to_string(),
                     event_type: EventType::PlanReady,
-                    payload: serde_json::json!({ "plan": with_tell(plan, line.trim()), "did": call.trim() }),
+                    // What they said goes with it, for the question bubble.
+                    payload: serde_json::json!({ "plan": with_tell(plan, line.trim()), "did": call.trim(), "said": said }),
                 });
             }
             // Already so ("already on workspace 2") is a part done: the rest
@@ -2184,6 +2203,7 @@ impl Planner {
             }
             // Its result is told when it's known.
             "undo" => Ok(serde_json::json!([{"type": "undo"}])),
+            "plan" => Ok(serde_json::json!([{"type": "plan", "text": arg.trim()}])),
             "trash" => Ok(serde_json::json!([{"type": "trash", "path": arg.trim()}])),
             "stop" => {
                 self.stop();
@@ -2210,6 +2230,29 @@ impl Planner {
                     payload: serde_json::json!({ "approved": name == "confirm" }),
                 });
                 Ok(serde_json::Value::Null)
+            }
+            "find_space" => {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+                let root = match crate::safety::trash::target(arg, &home) {
+                    Ok(root) if root.starts_with(crate::safety::risk::resolved(&home)) => root,
+                    _ => return Err(format!("Nothing looked up: {} isn't a folder in their home folder.", arg)),
+                };
+                let home = crate::safety::risk::resolved(&home);
+                let found = tokio::task::spawn_blocking(move || crate::safety::files::removable_in(&root, &home, 10))
+                    .await
+                    .unwrap_or_default();
+                if found.is_empty() {
+                    return record("nothing there is a cache, build output or an old download.".into());
+                }
+                let home = crate::safety::risk::resolved(&std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default());
+                let lines: Vec<String> = found
+                    .iter()
+                    .map(|(path, bytes, why)| {
+                        let shown = path.strip_prefix(&home).map(|p| format!("~/{}", p.display())).unwrap_or_else(|_| path.display().to_string());
+                        format!("{} ({} MB): {}", shown, bytes >> 20, why)
+                    })
+                    .collect();
+                record(format!("these could go, biggest first; nothing has been moved. Tell them, and let them choose: {}", lines.join("; ")))
             }
             "system_changes" => match arg.parse::<u64>() {
                 Ok(days) => match self.sentinel_answer(Some(days)).await {
@@ -2245,6 +2288,15 @@ impl Planner {
                 let root = command.starts_with("pkexec ") || command.starts_with("sudo ");
                 if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AFTER_FAILURE.to_string());
+                }
+                // Partway through a job, nothing is changed until they've
+                // heard the plan and agreed: in the job that wiped a home
+                // folder, what was meant and what ran were never compared.
+                let shell = serde_json::json!({"type": "shell", "command": command});
+                let changes = matches!(crate::safety::risk::assess(&shell).verdict, crate::safety::risk::Verdict::Confirm);
+                let underway = self.steps.load(std::sync::atomic::Ordering::SeqCst) > 0;
+                if changes && underway && !self.agreed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(PLAN_FIRST.to_string());
                 }
                 Ok(serde_json::json!([{"type": "shell", "command": command, "description": command}]))
             }
@@ -2995,6 +3047,7 @@ impl Planner {
                     self.task.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.agreed.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
                     *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = text.to_string();
@@ -4248,6 +4301,42 @@ mod tests {
         assert_eq!(plan[0]["type"], "notify");
         assert_eq!(plan[0]["message"], "mv a b");
         assert_eq!(plan[1]["text"], "Shall I run this: mv a b? It modifies or deletes data.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Partway through a job, a change waits for the plan to be agreed;
+    /// looking things up doesn't. A new request starts over.
+    #[tokio::test]
+    async fn a_job_says_its_plan_before_changing_anything() {
+        let (planner, mut rx, dir) = planner_with_pending_change("plan_first");
+        let said = "replace my old snapshot";
+        planner.handle_event(utterance(said)).await.unwrap();
+        planner.handle_event(model_did("run_command ls ~/notes", said)).await.unwrap();
+        planner.handle_event(command_ran("ls ~/notes", true, "alpha.txt")).await.unwrap();
+        drain(&mut rx);
+
+        planner.handle_event(model_did("run_command mv ~/notes/alpha.txt ~/notes/beta.txt", said)).await.unwrap();
+        let after = drain(&mut rx);
+        assert!(!after.iter().any(|e| e.event_type == EventType::PlanReady), "nothing changes yet");
+        let note = after.iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap().payload["messages"][0]["content"].to_string();
+        assert!(note.contains("call plan"), "{}", note);
+
+        planner.handle_event(model_did("run_command cat ~/notes/alpha.txt", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1, "reading still runs");
+
+        let agreed = Event {
+            source: "executor".into(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": format!("{}rename alpha.txt to beta.txt", AGREED) }),
+            ..model_did("", "")
+        };
+        planner.handle_event(agreed).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("run_command mv ~/notes/alpha.txt ~/notes/beta.txt", said)).await.unwrap();
+        assert_eq!(plans(&mut rx).len(), 1, "agreed: it goes on to the gate");
+
+        planner.handle_event(utterance("something else")).await.unwrap();
+        assert!(!planner.agreed.load(std::sync::atomic::Ordering::SeqCst), "a new request starts over");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
