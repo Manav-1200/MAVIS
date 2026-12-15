@@ -8,6 +8,7 @@
 pub mod audit;
 pub mod risk;
 pub mod rollback;
+pub mod trash;
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
@@ -181,7 +182,10 @@ impl PermissionGate {
         // answer: taken as a new request, it asked the same question again,
         // in a loop. Not for root or what can't be undone: that needs a yes
         // said out loud.
-        if matches!(assessment.verdict, Verdict::Confirm) && assessment.score < 8 {
+        // Only for the plainest things (score 4 or less): a repeated request
+        // never stands in for a yes to anything that overwrites, deletes or
+        // needs root.
+        if matches!(assessment.verdict, Verdict::Confirm) && assessment.score <= 4 {
             let open = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open();
             let again = self.pending.as_ref().is_some_and(|p| p.what == assessment.what && !p.requires_explicit);
             if open && again {
@@ -260,10 +264,20 @@ impl PermissionGate {
                 });
                 self.set_awaiting(Some(asked_at), Some(&question));
                 self.show("asking");
-                self.tell(format!(
+                let fact = format!(
                     "Ask the user {}. Say in plain words what it will do. It hasn't run, so don't say it has.",
                     question
-                ));
+                );
+                // Anything that overwrites, deletes, needs root or ends the
+                // session is asked in code's words, naming exactly what would
+                // run: the model asked "wipe the old backup?" about a command
+                // that would have wiped the drive.
+                if assessment.score >= 6 {
+                    let show = self.pending.as_ref().map(|p| p.detail.clone()).unwrap_or_default();
+                    self.tell_exact(fact, exact_question(&assessment), show);
+                } else {
+                    self.tell(fact);
+                }
             }
             Verdict::Deny(why) => {
                 warn!("PermissionGate: denied — {}", why);
@@ -403,6 +417,18 @@ impl PermissionGate {
     }
 
     /// Questions and refusals are told by the model, in its own words.
+    /// A question to be said exactly as written (`say`), with what would run
+    /// shown in a notification (`show`).
+    fn tell_exact(&self, fact: String, say: String, show: String) {
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "permission_gate".to_string(),
+            event_type: EventType::Tell,
+            payload: serde_json::json!({ "fact": fact, "say": say, "show": show }),
+        });
+    }
+
     fn tell(&self, fact: String) {
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
@@ -411,6 +437,18 @@ impl PermissionGate {
             event_type: EventType::Tell,
             payload: serde_json::json!({ "fact": fact }),
         });
+    }
+}
+
+/// The question for a risky action, word for word: what would run, and why
+/// it's asked. Never the model's paraphrase.
+pub fn exact_question(a: &risk::Assessment) -> String {
+    match a.what.strip_prefix("run ") {
+        Some(command) => match ["pkexec ", "sudo "].iter().find_map(|p| command.strip_prefix(p)) {
+            Some(command) => format!("Shall I run this as root: {}? It needs your password.", command),
+            None => format!("Shall I run this: {}? It {}.", command, a.reason),
+        },
+        None => format!("Shall I {}? It {}.", a.what, a.reason),
     }
 }
 
@@ -543,7 +581,11 @@ mod tests {
                         }
                     }
                 }
-                EventType::Tell => spoken.push(e.payload["fact"].as_str().unwrap_or("").to_string()),
+                // Said word for word when the gate wrote it, else the note.
+                EventType::Tell => {
+                    let said = e.payload["say"].as_str().or(e.payload["fact"].as_str()).unwrap_or("");
+                    spoken.push(said.to_string())
+                }
                 EventType::UiStateChange => shown.push(e.payload["state"].as_str().unwrap_or("").to_string()),
                 _ => {}
             }
@@ -570,11 +612,12 @@ mod tests {
     #[tokio::test]
     async fn a_held_action_is_read_out_before_it_runs() {
         let mut r = rig("echo");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
 
         let (spoken, approved, shown) = published(&mut r.rx);
         assert_eq!(spoken.len(), 1);
-        assert!(spoken[0].contains("run rm notes.txt, since it modifies or deletes data"), "{}", spoken[0]);
+        // In code's words, naming the command: not the model's paraphrase.
+        assert_eq!(spoken[0], "Shall I run this: mv notes.txt old.txt? It modifies or deletes data.");
         assert!(approved.is_empty(), "nothing runs before the answer");
         assert_eq!(shown, ["asking"]);
     }
@@ -582,14 +625,14 @@ mod tests {
     #[tokio::test]
     async fn a_clear_yes_runs_it_and_closes_the_question() {
         let mut r = rig("yes");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
         published(&mut r.rx);
 
-        assert!(r.awaiting.lock().unwrap().question().unwrap().contains("run rm notes.txt"));
+        assert!(r.awaiting.lock().unwrap().question().unwrap().contains("run mv notes.txt old.txt"));
         r.gate.answered(true).await;
 
         let (_, approved, shown) = published(&mut r.rx);
-        assert_eq!(approved, ["rm notes.txt"]);
+        assert_eq!(approved, ["mv notes.txt old.txt"]);
         assert_eq!(shown, ["answered"]);
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "confirmed"]);
         assert!(r.awaiting.lock().unwrap().question().is_none(), "closed");
@@ -599,7 +642,7 @@ mod tests {
     #[tokio::test]
     async fn the_answer_window_starts_when_the_question_is_heard() {
         let mut r = rig("heard");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
         let held_at = r.awaiting.lock().unwrap().asked_at.unwrap();
         tokio::time::sleep(Duration::from_millis(30)).await;
         r.gate.question_said();
@@ -612,14 +655,14 @@ mod tests {
     #[tokio::test]
     async fn a_no_cancels() {
         let mut r = rig("no");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
         published(&mut r.rx);
         r.gate.answered(false).await;
 
         let (spoken, approved, _) = published(&mut r.rx);
         assert!(approved.is_empty());
         assert_eq!(spoken.len(), 1);
-        assert!(spoken[0].contains("you didn't run rm notes.txt"), "what was cancelled is named: {}", spoken[0]);
+        assert!(spoken[0].contains("you didn't run mv notes.txt old.txt"), "what was cancelled is named: {}", spoken[0]);
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "declined"]);
     }
 
@@ -630,7 +673,7 @@ mod tests {
         let mut r = rig("admin");
         r.gate.review(plan_ready("pkexec pacman -Syu")).await;
         let (spoken, _, _) = published(&mut r.rx);
-        assert!(spoken[0].contains("run pkexec pacman -Syu") && spoken[0].contains("plain words"), "{}", spoken[0]);
+        assert_eq!(spoken[0], "Shall I run this as root: pacman -Syu? It needs your password.");
         r.gate.answered(true).await;
         assert_eq!(published(&mut r.rx).1, ["pkexec pacman -Syu"], "one yes");
     }
@@ -664,6 +707,19 @@ mod tests {
         assert!(published(&mut r.rx).1.is_empty(), "asked again, not run");
     }
 
+    /// Asking again is never the yes for what overwrites, deletes or needs
+    /// root: it's asked again, word for word.
+    #[tokio::test]
+    async fn asking_again_isnt_a_yes_to_anything_risky() {
+        let mut r = rig("again-risky");
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
+        published(&mut r.rx);
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
+        let (spoken, approved, _) = published(&mut r.rx);
+        assert!(approved.is_empty(), "not run");
+        assert_eq!(spoken, ["Shall I run this: mv notes.txt old.txt? It modifies or deletes data."]);
+    }
+
     /// "Stop" lets a question go: nothing runs, and nothing is said.
     #[tokio::test]
     async fn stop_drops_a_question_quietly() {
@@ -681,15 +737,15 @@ mod tests {
     #[tokio::test]
     async fn a_replaced_question_is_closed_on_record() {
         let mut r = rig("superseded");
-        r.gate.review(plan_ready("rm a.txt")).await;
-        r.gate.review(plan_ready("rm b.txt")).await;
+        r.gate.review(plan_ready("mv a.txt c.txt")).await;
+        r.gate.review(plan_ready("mv b.txt c.txt")).await;
         assert_eq!(
             outcomes(&r.audit).await,
             ["held_for_confirmation", "held_for_confirmation", "superseded"]
         );
         published(&mut r.rx);
         r.gate.answered(true).await;
-        assert_eq!(published(&mut r.rx).1, ["rm b.txt"], "yes means the question asked last");
+        assert_eq!(published(&mut r.rx).1, ["mv b.txt c.txt"], "yes means the question asked last");
     }
 
     /// A question nobody answers lapses on time, not whenever the user
@@ -700,7 +756,7 @@ mod tests {
         let bus = Arc::clone(&gate.bus);
         let running = tokio::spawn(async move { gate.run().await });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        bus.publish(plan_ready("rm notes.txt"));
+        bus.publish(plan_ready("mv notes.txt old.txt"));
 
         tokio::time::sleep(CONFIRMATION_WINDOW + Duration::from_millis(700)).await;
         let (_, approved, shown) = published(&mut rx);
@@ -708,7 +764,7 @@ mod tests {
         assert_eq!(shown, ["asking", "answered"]);
         assert_eq!(outcomes(&audit).await, ["held_for_confirmation", "expired"]);
         assert!(awaiting.lock().unwrap().question().is_none(), "no question left open");
-        assert!(awaiting.lock().unwrap().lapsed().unwrap().contains("run rm notes.txt"), "remembered as lapsed");
+        assert!(awaiting.lock().unwrap().lapsed().unwrap().contains("run mv notes.txt old.txt"), "remembered as lapsed");
         running.abort();
     }
 
@@ -717,16 +773,16 @@ mod tests {
     #[tokio::test]
     async fn an_answer_heard_in_time_is_still_taken() {
         let mut r = rig("heard");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("mv notes.txt old.txt")).await;
         published(&mut r.rx);
         tokio::time::sleep(CONFIRMATION_WINDOW - Duration::from_millis(500)).await;
         r.awaiting.lock().unwrap().heard();
         tokio::time::sleep(Duration::from_millis(1000)).await;
         assert!(r.awaiting.lock().unwrap().is_open(), "past the window, still being answered");
         r.gate.answered(true).await;
-        assert_eq!(published(&mut r.rx).1, ["rm notes.txt"]);
+        assert_eq!(published(&mut r.rx).1, ["mv notes.txt old.txt"]);
 
-        r.gate.review(plan_ready("rm other.txt")).await;
+        r.gate.review(plan_ready("mv other.txt old.txt")).await;
         published(&mut r.rx);
         r.awaiting.lock().unwrap().heard();
         tokio::time::sleep(CONFIRMATION_WINDOW + Duration::from_millis(300)).await;
@@ -770,12 +826,12 @@ mod tests {
         let executor_task = tokio::spawn(async move { executor.run().await });
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        bus.publish(plan_ready(&format!("rm '{}'", file.display())));
+        bus.publish(plan_ready(&format!("mv '{}' '{}'", file.display(), dir.join("moved.txt").display())));
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(file.exists(), "held: nothing runs before the answer");
 
         bus.publish(answer(true));
-        until("the file is deleted", || !file.exists()).await;
+        until("the file is moved", || !file.exists()).await;
 
         bus.publish(event(EventType::PlanReady, serde_json::json!({ "plan": { "type": "undo" } })));
         until("the file is back", || file.exists()).await;
@@ -790,11 +846,11 @@ mod tests {
     #[tokio::test]
     async fn a_tap_on_the_orb_answers_yes() {
         let mut r = rig("tap");
-        r.gate.review(plan_ready("rm notes.txt")).await;
+        r.gate.review(plan_ready("touch notes.txt")).await;
         published(&mut r.rx);
         let tap = event(EventType::OrbTap, serde_json::json!({}));
         r.gate.tapped(&tap).await;
-        assert_eq!(published(&mut r.rx).1, ["rm notes.txt"]);
+        assert_eq!(published(&mut r.rx).1, ["touch notes.txt"]);
         assert_eq!(outcomes(&r.audit).await, ["held_for_confirmation", "confirmed"]);
     }
 
