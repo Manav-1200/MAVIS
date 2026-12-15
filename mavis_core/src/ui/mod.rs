@@ -1,4 +1,5 @@
 // mavis_core/src/ui/mod.rs
+pub mod bubble;
 pub mod marble;
 pub mod orb;
 pub mod states;
