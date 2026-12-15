@@ -178,6 +178,8 @@ A glass marble with rings of light inside, turning slowly in every direction. It
 | Pale, dim | Asleep (listening switched off) | Almost still |
 | Red | Error | Turns fast |
 
+**The question bubble.** For anything risky, a small bubble opens beside the orb: what you said, then exactly what would happen. That's every file that would go to the Trash with its size, or the whole command. It ends with why it's asked and two buttons. It's sized from the orb (3.5 times as wide, about 2.3 times as tall), and a long list scrolls with the mouse wheel instead of making it bigger. The yes is a click on the button; saying no or "stop" still works by voice. It needs the overlay (niri, Sway, KDE…) and a system font found with `fc-match`. Without either, questions are asked aloud with a notification, and a yes said out loud counts.
+
 ### Listening
 
 Settings live in `config/config.toml`. A `~/.config/mavis/config/config.toml`, if you create one, replaces it for the Python worker (speech model, LLM).
@@ -279,6 +281,9 @@ Every command goes through the permission gate first:
 - **Private places ask first, even to read:** keys and passwords (`~/.ssh`, `~/.gnupg`, password stores, keyrings), shell and browser history, browser profiles, the clipboard, and any variable other than `$HOME`, `$USER` or `$XDG_…`. What a command prints could be spoken aloud.
 
 - **Nothing goes online without asking.** Commands have no internet unless they run something that needs it (`git push`, `curl`, `ssh`, `ping`…), and those are always asked about with the exact command; pushes and uploads are named as sending data. Package queries and network views (`pacman -Qu`, `checkupdates`, `ip`) run as before.
+
+- **What a file is decides how it's asked about.** Keys, passwords, browser profiles, a project's `.git` and MAVIS's own memory never go to the Trash. Documents, Pictures, Videos, Projects, settings, anything changed in the last week, and a project with work that isn't pushed need a clear yes, with the reason given. Caches, build output (`target`, `node_modules`, `.venv`…), old installers in Downloads and logs are said to be safe to remove. "Free up some space" lists what could go, biggest first, and moves nothing until you choose.
+- **A job says its plan first.** Partway through anything of several steps, MAVIS says what it will do, naming exactly what it will change, and waits for you to agree before changing anything. If your words could mean more than one thing, it asks which.
 
 **Install bubblewrap** (`sudo pacman -S bubblewrap`, `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`). Commands without root then run in a sandbox where only your home folder, `/tmp` and your session's runtime folder can be written to. Without it, MAVIS logs a warning and the rules above are the only guard. AUR helpers like `yay` can't ask for your password inside the sandbox; ask MAVIS to install with `pacman`, or run them yourself.
 
