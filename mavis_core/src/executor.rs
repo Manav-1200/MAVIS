@@ -78,7 +78,7 @@ pub struct Executor {
     tts_queue: TtsQueue,
     rollback: Rollback,
     /// What went to the Trash, newest last, for undo.
-    trashed: Arc<std::sync::Mutex<Vec<(crate::safety::trash::Trashed, std::time::Instant)>>>,
+    trashed: Arc<std::sync::Mutex<Vec<(crate::safety::files::Trashed, std::time::Instant)>>>,
     /// The desktop, for closing windows.
     platform: Option<Arc<Box<dyn crate::platform::PlatformProvider>>>,
     /// Plans that do something run one at a time, off the event loop.
@@ -464,9 +464,9 @@ impl Executor {
     /// the disk outside the home folder, whatever was approved.
     async fn run_trash(&self, path: &str) -> Result<String> {
         let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("HOME isn't set"))?;
-        let target = crate::safety::trash::target(path, &home).map_err(|e| anyhow::anyhow!(e))?;
+        let target = crate::safety::files::target(path, &home).map_err(|e| anyhow::anyhow!(e))?;
         let item = tokio::task::spawn_blocking(move || {
-            crate::safety::trash::move_to_trash(&target, &home, &crate::safety::risk::mount_points())
+            crate::safety::files::move_to_trash(&target, &home, &crate::safety::risk::mount_points())
         })
         .await??;
         info!("Executor: moved {} to the Trash", item.from.display());
@@ -487,7 +487,7 @@ impl Executor {
         };
         if let Some((item, _)) = last {
             let name = item.from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            return match tokio::task::spawn_blocking(move || crate::safety::trash::restore(&item)).await? {
+            return match tokio::task::spawn_blocking(move || crate::safety::files::restore(&item)).await? {
                 Ok(()) => Ok(format!("put {} back from the Trash", name)),
                 Err(e) => Err(anyhow::anyhow!("the undo failed: {}", e)),
             };
