@@ -1,7 +1,7 @@
 // mavis_core/src/ui/bubble.rs
-// The question bubble beside the orb: what MAVIS would do, word for word,
-// with the user's own words above it and two buttons. Sized from the orb,
-// so a small orb gets a small bubble; the list scrolls instead of growing.
+// The question bubble beside the orb: a chat bubble whose tail points at
+// the orb, with the user's own words, what MAVIS would do word for word, and
+// two buttons. Sized from the orb; the list scrolls instead of growing.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,6 +98,9 @@ pub struct Metrics {
     pub pad: i32,
     /// Lines of the list shown before it scrolls.
     pub list_lines: i32,
+    /// How far the tail reaches out, and its corner rounding.
+    pub tail: i32,
+    pub radius: i32,
 }
 
 pub fn metrics(orb: usize) -> Metrics {
@@ -109,6 +112,8 @@ pub fn metrics(orb: usize) -> Metrics {
         line: (px * 1.4).round() as i32,
         pad: (orb * 0.1).round().max(4.0) as i32,
         list_lines: 4,
+        tail: (orb * 0.16).round().max(5.0) as i32,
+        radius: (orb * 0.16).round().max(6.0) as i32,
     }
 }
 
@@ -132,6 +137,9 @@ pub struct Bubble {
     yes: Rect,
     no: Rect,
     glyphs: HashMap<char, (fontdue::Metrics, Vec<u8>)>,
+    /// The tail's side (true: left, pointing left) and height of its tip.
+    tail_left: bool,
+    tail_y: i32,
 }
 
 impl Bubble {
@@ -170,11 +178,28 @@ impl Bubble {
         let yes = Rect { x: m.width - m.pad - button_w(&question.yes), y, w: button_w(&question.yes), h: button_h };
         let no = Rect { x: yes.x - m.pad / 2 - button_w(&question.no), y, w: button_w(&question.no), h: button_h };
         let height = y + button_h + m.pad;
-        Self { question, m, lines, note, said, scroll: 0, height, list, yes, no, glyphs: HashMap::new() }
+        let tail_y = (orb as i32 / 2).min(height / 2);
+        Self { question, m, lines, note, said, scroll: 0, height, list, yes, no, glyphs: HashMap::new(), tail_left: false, tail_y }
     }
 
+    /// The whole surface: the bubble and its tail.
     pub fn width(&self) -> i32 {
-        self.m.width
+        self.m.width + self.m.tail
+    }
+
+    /// Point the tail at the orb: from the left or right side, `y` from the
+    /// top. True when that changed what's drawn.
+    pub fn point_at(&mut self, left: bool, y: i32) -> bool {
+        let edge = self.m.radius + self.m.tail;
+        let y = y.clamp(edge, (self.height - edge).max(edge));
+        let changed = (left, y) != (self.tail_left, self.tail_y);
+        (self.tail_left, self.tail_y) = (left, y);
+        changed
+    }
+
+    /// Where the bubble's body starts, past a tail on the left.
+    fn body_x(&self) -> i32 {
+        if self.tail_left { self.m.tail } else { 0 }
     }
 
     /// Scroll the list by `dy` pixels, kept within it.
@@ -188,7 +213,7 @@ impl Bubble {
 
     /// Some(true) for the yes button, Some(false) for the other.
     pub fn hit(&self, x: f64, y: f64) -> Option<bool> {
-        let (x, y) = (x as i32, y as i32);
+        let (x, y) = (x as i32 - self.body_x(), y as i32);
         if self.yes.contains(x, y) {
             Some(true)
         } else if self.no.contains(x, y) {
@@ -200,9 +225,25 @@ impl Bubble {
 
     /// Draw into `buf` (straight-alpha 0xAARRGGBB, width × height).
     pub fn render(&mut self, buf: &mut [u32], font: Option<&fontdue::Font>) {
-        let (w, h, m) = (self.m.width, self.height, self.m);
+        let full = self.width();
+        let mut body = vec![0u32; (self.m.width * self.height) as usize];
+        self.render_body(&mut body, font);
         buf.fill(0);
-        let r = m.pad;
+        let x0 = self.body_x();
+        for (row, line) in body.chunks_exact(self.m.width as usize).enumerate() {
+            let start = row * full as usize + x0 as usize;
+            buf[start..start + line.len()].copy_from_slice(line);
+        }
+        // The tail, over the body's edge so no seam shows where it joins.
+        let (m, y) = (self.m, self.tail_y);
+        let (base, dir) = if self.tail_left { (m.tail, -1) } else { (m.width - 1, 1) };
+        fill_tail(buf, full, base, dir, y, m.pad, m.tail + 1, EDGE);
+        fill_tail(buf, full, base - dir * 2, dir, y, m.pad - 1, m.tail + 1, BG);
+    }
+
+    fn render_body(&mut self, buf: &mut [u32], font: Option<&fontdue::Font>) {
+        let (w, h, m) = (self.m.width, self.height, self.m);
+        let r = m.radius;
         fill_round(buf, w, Rect { x: 0, y: 0, w, h }, r, EDGE);
         fill_round(buf, w, Rect { x: 1, y: 1, w: w - 2, h: h - 2 }, r - 1, BG);
         let Some(font) = font else { return };
@@ -353,6 +394,28 @@ fn blend(dst: &mut u32, colour: u32, a: u8) {
     *dst = (alpha << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0);
 }
 
+/// The bubble's tail: a wedge from `base` going `dir` (±1) for `length`,
+/// `half` high either side of `y` at the base, narrowing to the tip.
+#[allow(clippy::too_many_arguments)]
+fn fill_tail(buf: &mut [u32], stride: i32, base: i32, dir: i32, y: i32, half: i32, length: i32, colour: u32) {
+    let rows = buf.len() as i32 / stride;
+    for dy in -half..=half {
+        let row = y + dy;
+        if row < 0 || row >= rows {
+            continue;
+        }
+        let reach = length as f32 * (1.0 - dy.abs() as f32 / (half as f32 + 1.0));
+        for i in 0..reach.ceil() as i32 {
+            let x = base + dir * i;
+            if x < 0 || x >= stride {
+                continue;
+            }
+            let cover = (reach - i as f32).clamp(0.0, 1.0);
+            blend(&mut buf[(row * stride + x) as usize], colour, (cover * 255.0) as u8);
+        }
+    }
+}
+
 /// A filled rectangle with rounded corners, edges softened.
 fn fill_round(buf: &mut [u32], stride: i32, r: Rect, radius: i32, colour: u32) {
     let rows = buf.len() as i32 / stride;
@@ -397,8 +460,8 @@ mod tests {
     fn the_bubble_follows_the_orb_size() {
         let at_80 = Bubble::new(question(2), 80, None);
         let at_40 = Bubble::new(question(2), 40, None);
-        assert_eq!(at_80.width(), 280);
-        assert_eq!(at_40.width(), 140);
+        assert_eq!(at_80.width(), 280 + 13, "the bubble and its tail");
+        assert_eq!(at_40.width(), 140 + 6);
         assert!(at_80.height <= 80 * 5 / 2, "compact: {}", at_80.height);
         assert!(at_40.height < at_80.height);
     }
@@ -417,14 +480,34 @@ mod tests {
         assert_eq!(long.scroll, 0);
     }
 
+    /// The buttons answer wherever the tail is.
     #[test]
     fn the_buttons_answer() {
-        let b = Bubble::new(question(1), 80, None);
-        let centre = |r: Rect| ((r.x + r.w / 2) as f64, (r.y + r.h / 2) as f64);
-        assert_eq!(b.hit(centre(b.yes).0, centre(b.yes).1), Some(true));
-        assert_eq!(b.hit(centre(b.no).0, centre(b.no).1), Some(false));
-        assert_eq!(b.hit(2.0, 2.0), None);
+        let mut b = Bubble::new(question(1), 80, None);
+        for left in [false, true] {
+            b.point_at(left, 40);
+            let shift = if left { b.m.tail as f64 } else { 0.0 };
+            let centre = |r: Rect| ((r.x + r.w / 2) as f64 + shift, (r.y + r.h / 2) as f64);
+            assert_eq!(b.hit(centre(b.yes).0, centre(b.yes).1), Some(true));
+            assert_eq!(b.hit(centre(b.no).0, centre(b.no).1), Some(false));
+            assert_eq!(b.hit(2.0, 2.0), None);
+        }
         assert!(b.no.x + b.no.w <= b.yes.x && b.yes.x + b.yes.w <= b.width());
+    }
+
+    /// The tail points at the orb, kept clear of the rounded corners.
+    #[test]
+    fn the_tail_points_at_the_orb() {
+        let mut b = Bubble::new(question(3), 80, None);
+        assert!(b.point_at(true, 40));
+        assert!(!b.point_at(true, 40), "nothing changed");
+        b.point_at(false, -50);
+        assert_eq!(b.tail_y, b.m.radius + b.m.tail);
+        let mut buf = vec![0u32; (b.width() * b.height) as usize];
+        b.render(&mut buf, None);
+        let tip = (b.tail_y * b.width() + b.width() - 2) as usize;
+        assert!(buf[tip] >> 24 > 0, "the tail reaches out on the right");
+        assert_eq!(buf[(2 * b.width() + b.width() - 2) as usize] >> 24, 0, "only the tail reaches out");
     }
 
     /// A path too long for its line keeps its end; a command is wrapped whole.
