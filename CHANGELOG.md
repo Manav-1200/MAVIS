@@ -236,6 +236,7 @@ The yes/no word lists were replaced by the model.
 **Fixed:**
 - Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
 - A failed step in a task leading the model on to `sudo`.
+- Browser profiles were found by browser name and folder, so a profile kept somewhere else, like Firefox's newer `~/.config/mozilla`, was neither private nor protected. They're now known by what's in them (saved logins, cookies, the browser's own state), whatever the browser is called or wherever it keeps them.
 - `git push --force` and `git reset --hard` asking for an ordinary yes when written `git -C <folder> …` or `git push -f`.
 - `git branch -D` and `git remote remove` running without asking, as if they only read; `git -C <folder> status` asking first.
 - Words matched inside other words: "add" counted as `dd` and "scp" as `cp`.
