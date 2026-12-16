@@ -16,11 +16,47 @@ pub enum Kind {
     Ordinary,
 }
 
-/// Keys, passwords and browser profiles, under the home folder.
-const SECRETS: &[&str] = &[
-    ".ssh", ".gnupg", ".password-store", ".pki", ".local/share/keyrings", ".mozilla", ".librewolf", ".zen",
-    ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/vivaldi", ".config/microsoft-edge",
-];
+/// Where keys and passwords are kept, under the home folder.
+const SECRETS: &[&str] = &[".ssh", ".gnupg", ".password-store", ".pki", ".local/share/keyrings"];
+
+/// Files only a browser profile holds (saved logins, cookies, the browser's
+/// own state), whatever the browser is called or wherever it keeps them.
+const PROFILE_MARKS: &[&str] = &["key4.db", "logins.json", "cookies.sqlite", "Login Data", "Local State"];
+
+fn marked(dir: &Path) -> bool {
+    PROFILE_MARKS.iter().any(|m| dir.join(m).exists())
+}
+
+/// Whether `path` is inside a browser profile.
+pub fn in_browser_profile(path: &Path, home: &Path) -> bool {
+    path.ancestors().take_while(|a| a.starts_with(home) && *a != home).any(marked)
+}
+
+/// Whether `path` is in a browser profile, or holds one a few levels down.
+fn browser_profile(path: &Path, home: &Path) -> bool {
+    if in_browser_profile(path, home) {
+        return true;
+    }
+    let mut left = vec![(path.to_path_buf(), 0)];
+    let mut seen = 0;
+    while let Some((dir, depth)) = left.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 5_000 {
+                return false;
+            }
+            let p = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) && depth < 4 {
+                if marked(&p) {
+                    return true;
+                }
+                left.push((p, depth + 1));
+            }
+        }
+    }
+    false
+}
 
 /// Folders that are build output or caches wherever they are.
 const REBUILT: &[&str] = &["target", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle", ".next"];
@@ -39,7 +75,10 @@ pub fn classify(path: &Path, home: &Path) -> Kind {
     let name = parts.last().cloned().unwrap_or_default().to_lowercase();
 
     if SECRETS.iter().any(|s| rel.starts_with(s) || Path::new(s).starts_with(rel)) {
-        return Kind::Protected("it holds keys, passwords or a browser profile");
+        return Kind::Protected("it holds keys or passwords");
+    }
+    if browser_profile(path, home) {
+        return Kind::Protected("it holds a browser profile, with saved logins and cookies");
     }
     if own_memory().is_some_and(|m| path.starts_with(&m) || m.starts_with(path)) {
         return Kind::Protected("it's MAVIS's own memory");
@@ -322,6 +361,27 @@ mod tests {
         assert_eq!(at("Projects/alpha/.env"), Kind::Hidden);
         assert_eq!(at("Documents/thesis.odt"), Kind::Ordinary);
         assert_eq!(at("Projects/alpha"), Kind::Ordinary);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A browser profile is known by what's in it, not the browser's name:
+    /// wherever it lives, it and the folders holding it are protected.
+    #[test]
+    fn browser_profiles_are_known_by_their_contents() {
+        let home = home("profiles");
+        let profile = home.join(".config/alphabrowser/x1y2.default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("key4.db"), "").unwrap();
+        let chromium = home.join(".config/betabrowser/Default");
+        std::fs::create_dir_all(&chromium).unwrap();
+        std::fs::write(home.join(".config/betabrowser/Local State"), "{}").unwrap();
+        std::fs::create_dir_all(home.join(".config/gamma")).unwrap();
+        let at = |p: &str| classify(&home.join(p), &home);
+        assert!(matches!(at(".config/alphabrowser/x1y2.default/sessionstore.jsonlz4"), Kind::Protected(_)));
+        assert!(matches!(at(".config/alphabrowser"), Kind::Protected(_)), "it holds one");
+        assert!(matches!(at(".config/betabrowser/Default"), Kind::Protected(_)));
+        assert!(matches!(at(".config"), Kind::Protected(_)));
+        assert_eq!(at(".config/gamma"), Kind::Hidden);
         let _ = std::fs::remove_dir_all(&home);
     }
 
