@@ -754,22 +754,26 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
 
 fn assess_trash(path: &str, home: &std::path::Path, mounts: &[std::path::PathBuf]) -> Assessment {
     let what = format!("move {} to the Trash", path);
-    let target = match super::trash::target(path, home) {
+    let target = match super::files::target(path, home) {
         Ok(target) => target,
         Err(why) => return deny(&format!("{}; name the path itself", why), what),
     };
-    if let Some(why) = super::trash::refused(&target, home, mounts) {
+    if let Some(why) = super::files::refused(&target, home, mounts) {
         return deny(&format!("{}, so it isn't moved", why), what);
     }
-    let holds = super::trash::describe(&target);
-    // What it is decides how it's asked: never, with a clear yes, or plainly.
-    let (score, reason) = match super::files::classify(&target, home) {
-        super::files::Kind::Protected(why) => return deny(&format!("{}; that's for them to remove themselves", why), what),
-        super::files::Kind::Important(why) => (8, format!("{}, and {}; it can be put back from the Trash", holds, why)),
-        super::files::Kind::Removable(why) => (6, format!("{}; it's {}, and can be put back from the Trash", holds, why)),
-        super::files::Kind::Ordinary => (6, format!("{}, and can be put back from the Trash", holds)),
-    };
-    Assessment { score, verdict: Verdict::Confirm, reason, what }
+    let holds = super::files::describe(&target);
+    // Moving their own files to the Trash is what they asked MAVIS for, and it
+    // can be put back: only settings and app data (dot files) are asked about.
+    match super::files::classify(&target, home) {
+        super::files::Kind::Protected(why) => deny(&format!("{}; that's for them to remove themselves", why), what),
+        super::files::Kind::Hidden => Assessment {
+            score: 6,
+            verdict: Verdict::Confirm,
+            reason: format!("{}; its name starts with a dot, so it's settings or app data. It can be put back from the Trash", holds),
+            what,
+        },
+        _ => Assessment { score: 2, verdict: Verdict::Allow, reason: format!("{}, and can be put back from the Trash", holds), what },
+    }
 }
 
 /// Volume, brightness, media, radios, locking: reversible. Ending the
@@ -959,8 +963,8 @@ mod tests {
         }
     }
 
-    /// The Trash is asked about with what would go; outside the home
-    /// folder it's refused.
+    /// Their own files go to the Trash without asking; dot files are asked
+    /// about; keys and anything outside the home folder are refused.
     #[test]
     fn trashing_says_what_would_go() {
         let home = std::env::temp_dir().join(format!("mavis-risk-trash-{}", std::process::id()));
@@ -972,10 +976,12 @@ mod tests {
         let mounts = vec![std::path::PathBuf::from("/")];
 
         let a = assess_trash("~/old", &home, &mounts);
-        assert_eq!(a.verdict, Verdict::Confirm);
+        assert_eq!((a.score, &a.verdict), (2, &Verdict::Allow), "their own files go without asking");
         assert_eq!(a.what, "move ~/old to the Trash");
-        assert_eq!(a.reason, "holds 2 files, 9 bytes, and it was changed in the last week; it can be put back from the Trash");
-        assert_eq!(a.score, 8, "important: a clear yes");
+        assert_eq!(a.reason, "holds 2 files, 9 bytes, and can be put back from the Trash");
+        std::fs::create_dir_all(home.join(".config/alpha")).unwrap();
+        let a = assess_trash("~/.config/alpha", &home, &mounts);
+        assert_eq!((a.score, &a.verdict), (6, &Verdict::Confirm), "dot files are asked about");
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         assert!(matches!(assess_trash("~/.ssh", &home, &mounts).verdict, Verdict::Deny(_)), "keys are never trashed");
         for refused in ["/run/timeshift/1/backup/@", "~", "/etc/hosts", "~/missing"] {
