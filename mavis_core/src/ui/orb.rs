@@ -338,8 +338,9 @@ mod overlay {
 
     const BTN_LEFT: u32 = 0x110;
     const SIZE: i32 = ORB_SIZE as i32;
-    /// Space between the orb and its bubble.
-    const GAP: i32 = SIZE / 10;
+    /// Space between the orb's glass and the tip of its bubble's tail: the
+    /// orb's own picture has a clear edge, so none is added.
+    const GAP: i32 = 0;
 
     /// What the orb is told from outside its thread.
     pub struct Channels {
@@ -539,20 +540,29 @@ mod overlay {
         }
 
         /// Beside the orb, on the side facing into the screen; on the other
-        /// side if there's no room. Kept on screen.
-        fn place_bubble(&self) {
-            let Some(b) = &self.bubble else { return };
+        /// side if there's no room. Kept on screen, its tail at the orb.
+        fn place_bubble(&mut self) {
             let (width, height) = self.screen();
+            let (orb_top, orb_side, from_left) = (self.top, self.side, self.from_left);
+            let Some(b) = self.bubble.as_mut() else { return };
             let (w, h) = (b.bubble.width(), b.bubble.height);
-            let inward = self.side + SIZE + GAP;
-            let side = if inward + w <= width { inward } else { (self.side - GAP - w).max(0) };
-            let top = self.top.min((height - h).max(0));
-            if self.from_left {
+            let inward = orb_side + SIZE + GAP;
+            let fits = inward + w <= width;
+            let side = if fits { inward } else { (orb_side - GAP - w).max(0) };
+            let top = orb_top.min((height - h).max(0));
+            // Inward from a left anchor is to the orb's right: the tail
+            // then points left, back at it.
+            let tail_left = fits == from_left;
+            let redraw = b.bubble.point_at(tail_left, orb_top + SIZE / 2 - top);
+            if from_left {
                 b.layer.set_margin(top, 0, 0, side);
             } else {
                 b.layer.set_margin(top, side, 0, 0);
             }
             b.layer.commit();
+            if redraw && b.configured {
+                self.draw_bubble();
+            }
         }
 
         /// Open the bubble for `question`, replacing any open one.
