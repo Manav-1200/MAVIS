@@ -9,7 +9,6 @@ pub mod audit;
 pub mod files;
 pub mod risk;
 pub mod rollback;
-pub mod trash;
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
@@ -529,8 +528,8 @@ pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> cr
         Some("trash") => {
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
             let path = step["path"].as_str().unwrap_or_default();
-            let items = match trash::target(path, &home) {
-                Ok(target) => trash::listing(&target, &home, 200),
+            let items = match files::target(path, &home) {
+                Ok(target) => files::listing(&target, &home, 200),
                 Err(_) => vec![(path.to_string(), String::new())],
             };
             ("Move to the Trash?", items, "Move to Trash", "Keep")
