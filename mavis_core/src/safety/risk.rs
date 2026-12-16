@@ -277,8 +277,7 @@ const READ_ONLY_PROGRAMS: &[&str] = &[
 /// first, even if it only reads: what it prints could be spoken aloud.
 const PRIVATE_PLACES: &[&str] = &[
     ".ssh", ".gnupg", ".password-store", ".pki", "keyring", ".netrc", ".env", "credential", "secret", "token",
-    "id_rsa", "id_ed25519", "shadow", "history", ".mozilla", "google-chrome", "chromium", "bravesoftware",
-    "cookies", "wallet",
+    "id_rsa", "id_ed25519", "shadow", "history", "cookies", "wallet",
 ];
 
 /// Variables a command may use without asking; any other could hold a key.
@@ -287,8 +286,17 @@ const PLAIN_VARIABLES: &[&str] = &["HOME", "USER", "PWD", "NF", "NR"];
 /// Whether a command names a private place or a variable that could hold a
 /// secret.
 fn touches_private(command: &str) -> bool {
+    private_in(command, &home_dir())
+}
+
+fn private_in(command: &str, home: &std::path::Path) -> bool {
     let lower = command.to_lowercase();
     if PRIVATE_PLACES.iter().any(|place| lower.contains(place)) {
+        return true;
+    }
+    // Inside a browser profile, known by its contents, whatever the browser.
+    let home = resolved(home);
+    if named_paths(command, &home).into_iter().flatten().any(|p| super::files::in_browser_profile(&resolved(&p), &home)) {
         return true;
     }
     command.split('$').skip(1).any(|after| {
@@ -1197,7 +1205,6 @@ mod tests {
             "echo $ALPHA_TOKEN",
             "echo ${ALPHA_KEY}",
             "tail ~/.zsh_history",
-            "ls ~/.mozilla",
             "wl-paste",
             "printenv",
         ] {
@@ -1206,6 +1213,16 @@ mod tests {
         for plain in ["ls $HOME/Downloads | wc -l", "awk '{print $1}' /proc/loadavg", "echo $XDG_SESSION_TYPE"] {
             assert_eq!(shell(plain).verdict, Verdict::Allow, "{}", plain);
         }
+
+        // A browser profile is private wherever it is and whatever it's called.
+        let home = std::env::temp_dir().join(format!("mavis-risk-profile-{}", std::process::id()));
+        let profile = home.join(".config/alphabrowser/x1y2.default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("logins.json"), "{}").unwrap();
+        assert!(private_in("ls ~/.config/alphabrowser/x1y2.default", &home));
+        assert!(private_in("cat ~/.config/alphabrowser/x1y2.default/places.sqlite", &home));
+        assert!(!private_in("ls ~/.config", &home), "listing settings isn't reading a profile");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Sound, brightness, radios, media and workspaces change without
