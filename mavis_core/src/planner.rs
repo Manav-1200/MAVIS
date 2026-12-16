@@ -2233,7 +2233,7 @@ impl Planner {
             }
             "find_space" => {
                 let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-                let root = match crate::safety::trash::target(arg, &home) {
+                let root = match crate::safety::files::target(arg, &home) {
                     Ok(root) if root.starts_with(crate::safety::risk::resolved(&home)) => root,
                     _ => return Err(format!("Nothing looked up: {} isn't a folder in their home folder.", arg)),
                 };
