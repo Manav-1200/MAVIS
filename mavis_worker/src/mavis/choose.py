@@ -13,6 +13,7 @@ For an installer, everything can be given at once:
 """
 
 import argparse
+import os
 import platform
 import shutil
 import subprocess
@@ -20,11 +21,10 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
-
-import tomllib
 
 from mavis.core.config import CHOSEN, REPO_CONFIG
 
@@ -34,29 +34,41 @@ STALL_SECONDS = 30
 ATTEMPTS = 20
 
 
-def nvidia_gb() -> float:
-    try:
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=True,
-        ).stdout
-        return max(float(line) for line in out.split()) / 1024
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0.0
+def nvidia() -> tuple[float, float]:
+    """(memory in GB, compute capability) of the biggest NVIDIA card; the
+    capability is 0 where the driver is too old to say."""
+    for query in ("memory.total,compute_cap", "memory.total"):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=True,
+            ).stdout
+            cards = [[float(v) for v in line.split(",")] for line in out.strip().splitlines()]
+            memory, *cap = max(cards)
+            return memory / 1024, cap[0] if cap else 0.0
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+    return 0.0, 0.0
 
 
-def sysfs_gb() -> float:
-    """AMD and Intel cards report their own memory under /sys."""
-    sizes = []
+# PCI vendor ids, as /sys gives them.
+VENDORS = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia"}
+
+
+def sysfs_card() -> tuple[str, float]:
+    """(maker, memory in GB) of a card that reports its own memory under /sys."""
+    found = []
     for f in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total"):
         try:
-            sizes.append(int(f.read_text()) / 1024**3)
+            vendor = (f.parent / "vendor").read_text().strip()
+            found.append((int(f.read_text()) / 1024**3, VENDORS.get(vendor, "other")))
         except (OSError, ValueError):
             continue
-    return max(sizes, default=0.0)
+    size, kind = max(found, default=(0.0, ""))
+    return kind, size
 
 
 def ram_gb() -> float:
@@ -75,25 +87,55 @@ def ram_gb() -> float:
         return 0.0
 
 
-def hardware() -> tuple[str, float, float]:
-    """(the graphics card's kind, its memory in GB, the computer's RAM in GB).
-    Apple's chips share RAM with the graphics; about two thirds is usable."""
+def processor() -> tuple[str, int]:
+    """(the processor's name, how many threads it runs)."""
+    name = platform.processor() or "processor"
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                name = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    return name, os.cpu_count() or 1
+
+
+# Current CUDA builds only for cards from 2018 on (compute 7.5, Turing);
+# older NVIDIA cards use Vulkan instead.
+NEWEST_CUDA_FLOOR = 7.5
+
+
+def hardware() -> tuple[str, float, float, str]:
+    """(the graphics card's kind, its memory in GB, the computer's RAM in GB,
+    how llama-cpp-python is built for it). Apple's chips share RAM with the
+    graphics; about two thirds is usable."""
     ram = ram_gb()
     if platform.system() == "Darwin" and platform.machine() == "arm64":
-        return "apple", ram * 2 / 3, ram
-    if (card := nvidia_gb()) > 0:
-        return "nvidia", card, ram
-    if (card := sysfs_gb()) > 0:
-        return "amd", card, ram
-    return "", 0.0, ram
+        return "apple", ram * 2 / 3, ram, BUILDS["metal"]
+    card, cap = nvidia()
+    if card > 0:
+        old = 0 < cap < NEWEST_CUDA_FLOOR
+        return "nvidia", card, ram, BUILDS["vulkan" if old else "cuda"]
+    kind, card = sysfs_card()
+    if card > 0:
+        return kind, card, ram, BUILDS["vulkan"]
+    return "", 0.0, ram, ""
 
 
-# How llama-cpp-python is built to use each kind of card.
+# How llama-cpp-python is built to use a card.
 BUILDS = {
-    "nvidia": 'CMAKE_ARGS="-DGGML_CUDA=on"',
-    "amd": 'CMAKE_ARGS="-DGGML_VULKAN=on"',
-    "apple": 'CMAKE_ARGS="-DGGML_METAL=on"',
+    "cuda": 'CMAKE_ARGS="-DGGML_CUDA=on"',
+    "vulkan": 'CMAKE_ARGS="-DGGML_VULKAN=on"',
+    "metal": 'CMAKE_ARGS="-DGGML_METAL=on"',
 }
+
+# What the desktop, a browser, hearing and the voice need beside a model.
+RAM_BESIDE_GB = 4.0
+
+
+def fits_ram(m: dict, ram: float) -> bool:
+    """Whether a model fits in memory beside everything else."""
+    return not ram or m["size_gb"] + 1.0 <= ram - RAM_BESIDE_GB
 
 
 def card_usable() -> bool:
@@ -106,11 +148,11 @@ def card_usable() -> bool:
         return False
 
 
-def suggest(models: list[dict], card: float) -> tuple[str, str, str]:
+def suggest(models: list[dict], card: float, ram: float = 0.0) -> tuple[str, str, str]:
     """(how many, quick id, work id): the most capable of each that fits
-    this card. Without a card, one small model: on the processor, size
-    costs too much time."""
-    fits = [m for m in models if m["vram_gb"] <= card]
+    this card and the computer's memory. Without a card, one small model:
+    on the processor, size costs too much time."""
+    fits = [m for m in models if m["vram_gb"] <= card and fits_ram(m, ram)]
 
     def best(kind: str) -> dict | None:
         return max((m for m in fits if m[kind]), key=lambda m: m.get("rank", 0), default=None)
@@ -140,8 +182,13 @@ def ask(question: str, options: list[tuple[str, str]], default: str) -> str:
         print("That isn't one of the numbers.")
 
 
-def label(m: dict, card: float) -> str:
-    warn = "" if m["vram_gb"] <= card else "  [too big for this card: slow, on the processor]"
+def label(m: dict, card: float, ram: float = 0.0) -> str:
+    if not fits_ram(m, ram):
+        warn = "  [too big for this computer's memory]"
+    elif m["vram_gb"] > card:
+        warn = "  [too big for this card: slow, on the processor]"
+    else:
+        warn = ""
     return f"{m['name']}, {m['size_gb']} GB download. {m['about']}{warn}"
 
 
@@ -239,18 +286,27 @@ def main(argv: list[str] | None = None) -> int:
     speech = {s["id"]: s for s in catalogue["speech"]}
     folder = Path(catalogue.get("folder", "~/.local/share/mavis/models")).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    kind, card, ram = hardware()
+    kind, card, ram, build = hardware()
+    cpu, threads = processor()
+    print(f"Processor: {cpu}, {threads} threads (MAVIS uses half).")
     print(f"Memory: {ram:.0f} GB. Graphics: {f'{kind}, {card:.1f} GB' if card else 'none found'}.")
     if card and not card_usable():
         # Models would run on the processor anyway: suggest for that.
         print(
             "llama-cpp-python here can't use the graphics card, so models would run on the\n"
-            f"processor. To use it, reinstall it built for the card:\n  {BUILDS[kind]} pip install "
+            f"processor. To use it, reinstall it built for the card:\n  {build} pip install "
             '"llama-cpp-python>=0.3.38" --force-reinstall --no-deps --no-cache-dir'
         )
         card = 0.0
+    if ram and ram < RAM_BESIDE_GB + 3:
+        print(
+            "Memory is tight for MAVIS beside a browser. Close big programs while you use it;\n"
+            "MAVIS_TTS_ENGINE=piper gives a lighter voice."
+        )
+    if not card and threads <= 8:
+        print("On this processor alone, expect everyday replies in a few seconds.")
 
-    how, quick_id, work_id = suggest(list(models.values()), card)
+    how, quick_id, work_id = suggest(list(models.values()), card, ram)
     if args.one:
         how, quick_id, work_id = "one", "", args.one
     elif args.quick or args.work:
@@ -268,19 +324,19 @@ def main(argv: list[str] | None = None) -> int:
         if how == "two":
             quick_id = ask(
                 "The quick model, for everyday requests:",
-                [(m["id"], label(m, card)) for m in everyone if m["quick"]],
+                [(m["id"], label(m, card, ram)) for m in everyone if m["quick"]],
                 quick_id or next(m["id"] for m in everyone if m["quick"]),
             )
             work_id = ask(
                 "The work model, for thinking, commands and look-ups:",
-                [(m["id"], label(m, card)) for m in everyone if m["work"]],
+                [(m["id"], label(m, card, ram)) for m in everyone if m["work"]],
                 work_id or next(m["id"] for m in everyone if m["work"]),
             )
         else:
             quick_id = ""
             work_id = ask(
                 "The model for everything:",
-                [(m["id"], label(m, card)) for m in everyone],
+                [(m["id"], label(m, card, ram)) for m in everyone],
                 work_id,
             )
     speech_id = args.speech or next(iter(speech))
