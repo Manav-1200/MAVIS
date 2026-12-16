@@ -59,13 +59,14 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e mavis_worker
 
-# With an NVIDIA graphics card, build the model runtime for it:
+# With a graphics card, build the model runtime for it
+# (Vulkan instead of CUDA for AMD, Intel and NVIDIA cards from before 2018):
 CMAKE_ARGS="-DGGML_CUDA=on" pip install "llama-cpp-python>=0.3.38" --force-reinstall --no-cache-dir
 
 python -m mavis.choose
 ```
 
-`mavis.choose` looks at your hardware, suggests the models that fit, and downloads them. Then start MAVIS:
+`mavis.choose` looks at your processor, memory and graphics card, suggests the models that fit, and downloads them. If the model runtime needs building differently for your card, it tells you how. Then start MAVIS:
 
 ```bash
 cd mavis_core
