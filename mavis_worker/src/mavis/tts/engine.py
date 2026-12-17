@@ -5,8 +5,14 @@ import os
 import time
 
 
+def voice_engine(configured: str = "kokoro") -> str:
+    """MAVIS_TTS_ENGINE, else the configured one ([voice_out] engine)."""
+    return (os.environ.get("MAVIS_TTS_ENGINE") or configured or "kokoro").strip().lower()
+
+
 class TTSEngine:
-    def __init__(self, device: str = "auto", threads: int | None = None):
+    def __init__(self, device: str = "auto", threads: int | None = None, engine: str = "kokoro"):
+        self._engine = engine
         self._device = device
         self._threads = threads
         self.is_loaded = False
@@ -24,10 +30,9 @@ class TTSEngine:
     def synthesize(self, text: str, voice=None, speed=1.0) -> str:
         """
         Returns base64-encoded WAV audio.
-        Tries Kokoro first; falls back to Piper if MAVIS_TTS_ENGINE=piper
-        or if Kokoro is unavailable.
+        Kokoro, unless Piper is chosen; Piper also when Kokoro fails.
         """
-        use_kokoro = os.environ.get("MAVIS_TTS_ENGINE", "kokoro").lower() != "piper"
+        use_kokoro = voice_engine(self._engine) != "piper"
 
         if use_kokoro:
             try:
@@ -89,6 +94,9 @@ class TTSEngine:
         self.last_activity = 0.0
 
     def warm_up(self) -> None:
+        # With Piper chosen, Kokoro would only take a gigabyte for nothing.
+        if voice_engine(self._engine) == "piper":
+            return
         try:
             self._init_kokoro().warm_up()
             self.last_activity = time.time()
