@@ -2,12 +2,16 @@
 # scripts/install.sh
 # Installs MAVIS for this user: system packages, Rust, the Python worker
 # with a model runtime built for this computer's graphics card, the models,
-# and a `mavis` command. Run it again to update; --uninstall removes the
-# command, menu entry and autostart (models and memory stay).
+# and a `mavis` command. Works from a clone, or on its own:
+#   curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
+# Run again to update; --uninstall removes the command, menu entry and
+# autostart (models and memory stay).
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENV="$REPO/.venv"
+REPO_URL="${MAVIS_REPO_URL:-https://github.com/Manav-1200/MAVIS.git}"
+# Where MAVIS is fetched to when the installer runs on its own (MAVIS_REPO_URL
+# fetches a fork instead).
+HOME_DIR="${MAVIS_HOME:-$HOME/.local/share/mavis/MAVIS}"
 BIN="$HOME/.local/bin"
 LAUNCHER="$BIN/mavis"
 DESKTOP="$HOME/.local/share/applications/mavis.desktop"
@@ -43,162 +47,205 @@ uninstall() {
     exit 0
 }
 
-[ "${1:-}" = "--uninstall" ] && uninstall
-[ "$(id -u)" -eq 0 ] && die "Run this as yourself, not as root: it asks for your password when it needs it."
-[ "$(uname -s)" = "Linux" ] || die "This installer is for Linux."
-
-# --- System packages --------------------------------------------------------
-
-if have pacman; then
-    distro=arch
-    packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap fontconfig curl)
-    vulkan=(vulkan-headers vulkan-icd-loader shaderc)
-    install_cmd=(sudo pacman -S --needed --noconfirm)
-elif have apt-get; then
-    distro=debian
-    packages=(build-essential git cmake pkg-config libasound2-dev python3 python3-venv python3-dev
-        python3-pip bubblewrap fontconfig curl)
-    vulkan=(libvulkan-dev glslc)
-    install_cmd=(sudo apt-get install -y)
-elif have dnf; then
-    distro=fedora
-    packages=(gcc gcc-c++ git cmake pkgconf alsa-lib-devel python3 python3-devel python3-pip
-        bubblewrap fontconfig curl)
-    vulkan=(vulkan-headers vulkan-loader-devel glslc)
-    install_cmd=(sudo dnf install -y)
-elif have zypper; then
-    distro=opensuse
-    packages=(gcc gcc-c++ git cmake pkg-config alsa-devel python3 python3-devel python3-pip
-        bubblewrap fontconfig curl)
-    vulkan=(vulkan-devel shaderc)
-    install_cmd=(sudo zypper install -y)
-else
-    die "No supported package manager found (pacman, apt, dnf or zypper)."
-fi
-
-say "Installing system packages ($distro)"
-[ "$distro" = debian ] && sudo apt-get update
-"${install_cmd[@]}" "${packages[@]}"
-
-# --- Python -----------------------------------------------------------------
-
-py_version() { "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }
-suitable() { local v; v="$(py_version "$1")" && [[ " ${PYTHON_VERSIONS[*]} " == *" $v "* ]]; }
-# It can make an environment of its own (Debian splits that into python3.X-venv).
-can_venv() { "$1" -c 'import venv, ensurepip' 2>/dev/null; }
-
-# A Python MAVIS's voice runs on: the system's if it suits, another one
-# installed beside it, or else one fetched with uv into your home folder.
-find_python() {
-    local candidate
-    for candidate in python3 "${PYTHON_VERSIONS[@]/#/python}"; do
-        if have "$candidate" && suitable "$(command -v "$candidate")" && can_venv "$(command -v "$candidate")"; then
-            command -v "$candidate"
-            return
-        fi
-    done
-    local system
-    system="$(command -v python3 || true)"
-    [ -n "$system" ] || return 1
-    if [ ! -x "$UV_HOME/bin/uv" ]; then
-        "$system" -m venv "$UV_HOME" >&2 && "$UV_HOME/bin/pip" install --quiet uv >&2 || return 1
+# What this distribution calls the packages MAVIS needs.
+detect_packages() {
+    if have pacman; then
+        distro=arch
+        packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap fontconfig curl)
+        vulkan=(vulkan-headers vulkan-icd-loader shaderc)
+        install_cmd=(sudo pacman -S --needed --noconfirm)
+    elif have apt-get; then
+        distro=debian
+        packages=(build-essential git cmake pkg-config libasound2-dev python3 python3-venv python3-dev
+            python3-pip bubblewrap fontconfig curl)
+        vulkan=(libvulkan-dev glslc)
+        install_cmd=(sudo apt-get install -y)
+    elif have dnf; then
+        distro=fedora
+        packages=(gcc gcc-c++ git cmake pkgconf alsa-lib-devel python3 python3-devel python3-pip
+            bubblewrap fontconfig curl)
+        vulkan=(vulkan-headers vulkan-loader-devel glslc)
+        install_cmd=(sudo dnf install -y)
+    elif have zypper; then
+        distro=opensuse
+        packages=(gcc gcc-c++ git cmake pkg-config alsa-devel python3 python3-devel python3-pip
+            bubblewrap fontconfig curl)
+        vulkan=(vulkan-devel shaderc)
+        install_cmd=(sudo zypper install -y)
+    else
+        die "No supported package manager found (pacman, apt, dnf or zypper)."
     fi
-    "$UV_HOME/bin/uv" python install "${PYTHON_VERSIONS[0]}" >&2 || return 1
-    "$UV_HOME/bin/uv" python find "${PYTHON_VERSIONS[0]}"
 }
 
-say "Finding Python ${PYTHON_VERSIONS[0]} (the voice doesn't run on newer versions yet)"
-PYTHON="$(find_python)" || die "No Python ${PYTHON_VERSIONS[*]} found, and uv couldn't fetch one."
-echo "Using $PYTHON ($(py_version "$PYTHON"))"
+# The folder this script is in, if it's inside a copy of MAVIS.
+local_repo() {
+    local self="${BASH_SOURCE[0]:-}"
+    [ -n "$self" ] && [ -f "$self" ] || return 1
+    local dir
+    dir="$(cd "$(dirname "$self")/.." && pwd)"
+    [ -f "$dir/mavis_core/Cargo.toml" ] && echo "$dir"
+}
 
-# --- Rust -------------------------------------------------------------------
-
-# rustup's cargo, if it was installed before, isn't on PATH in a new shell yet.
-# shellcheck source=/dev/null
-[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-rust_version="$(rustc --version 2>/dev/null | awk '{print $2}' || true)"
-if [ -z "$rust_version" ] || ! version_ok "$rust_version" "$RUST_MIN"; then
-    say "Rust $RUST_MIN or newer is needed${rust_version:+ (this system has $rust_version)}"
-    if have rustup; then
-        rustup update stable
-        rustup default stable
-    elif ask_yes "Install it with rustup, into your home folder (https://rustup.rs)?" y; then
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-        # shellcheck source=/dev/null
-        . "$HOME/.cargo/env"
-    else
-        die "Install Rust $RUST_MIN or newer, then run this again."
+# Run on its own (piped from curl): fetch MAVIS, or update the copy fetched
+# before, then run the installer that came with it.
+fetch_and_run() {
+    detect_packages
+    if ! have git; then
+        say "Installing git"
+        [ "$distro" = debian ] && sudo apt-get update
+        "${install_cmd[@]}" git
     fi
-fi
+    if [ -d "$HOME_DIR/.git" ]; then
+        say "Updating MAVIS in $HOME_DIR"
+        git -C "$HOME_DIR" pull --ff-only --quiet || warn "Couldn't update it (changed by hand?); installing what's there."
+    else
+        say "Fetching MAVIS into $HOME_DIR"
+        mkdir -p "$(dirname "$HOME_DIR")"
+        git clone --quiet "$REPO_URL" "$HOME_DIR"
+    fi
+    exec bash "$HOME_DIR/scripts/install.sh" "$@"
+}
 
-# --- The worker and its model runtime ----------------------------------------
+main() {
+    # Piped from curl, the script itself arrives on standard input: questions
+    # are asked at the terminal instead.
+    if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then
+        exec </dev/tty
+    fi
+    [ "$(id -u)" -eq 0 ] && die "Run this as yourself, not as root: it asks for your password when it needs it."
+    [ "$(uname -s)" = "Linux" ] || die "This installer is for Linux."
 
-say "Setting up the Python environment in $VENV"
-# An environment made with an unsuitable Python is made again.
-if [ -x "$VENV/bin/python" ] && ! suitable "$VENV/bin/python"; then
-    echo "The existing environment uses Python $(py_version "$VENV/bin/python"); making it again."
-    rm -rf "$VENV"
-fi
-[ -x "$VENV/bin/python" ] || "$PYTHON" -m venv "$VENV"
-"$VENV/bin/python" -m pip install --upgrade --quiet pip wheel
+    if ! REPO="$(local_repo)"; then
+        fetch_and_run "$@"
+    fi
+    VENV="$REPO/.venv"
+    [ "${1:-}" = "--uninstall" ] && uninstall
+    detect_packages
+    # --- System packages --------------------------------------------------------
 
-# Which build of the model runtime suits this computer, decided by the same
-# code that suggests the models.
-build="$(PYTHONPATH="$REPO/mavis_worker/src" "$VENV/bin/python" -m mavis.choose --build)"
-cmake_args=""
-case "$build" in
-    cuda)
-        # Arch keeps the CUDA compiler outside PATH until its profile runs.
-        # shellcheck source=/dev/null
-        [ -f /etc/profile.d/cuda.sh ] && . /etc/profile.d/cuda.sh
-        if have nvcc; then
-            # Built for this card only: much quicker than for every generation.
-            cmake_args="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=native"
-        else
-            warn "The NVIDIA card would be quickest with the CUDA toolkit (the 'cuda' package),"
-            warn "which isn't installed. Using Vulkan instead; install CUDA and run this again"
-            warn "for the best speed."
-            build=vulkan
+    say "Installing system packages ($distro)"
+    [ "$distro" = debian ] && sudo apt-get update
+    "${install_cmd[@]}" "${packages[@]}"
+
+    # --- Python -----------------------------------------------------------------
+
+    py_version() { "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }
+    suitable() { local v; v="$(py_version "$1")" && [[ " ${PYTHON_VERSIONS[*]} " == *" $v "* ]]; }
+    # It can make an environment of its own (Debian splits that into python3.X-venv).
+    can_venv() { "$1" -c 'import venv, ensurepip' 2>/dev/null; }
+
+    # A Python MAVIS's voice runs on: the system's if it suits, another one
+    # installed beside it, or else one fetched with uv into your home folder.
+    find_python() {
+        local candidate
+        for candidate in python3 "${PYTHON_VERSIONS[@]/#/python}"; do
+            if have "$candidate" && suitable "$(command -v "$candidate")" && can_venv "$(command -v "$candidate")"; then
+                command -v "$candidate"
+                return
+            fi
+        done
+        local system
+        system="$(command -v python3 || true)"
+        [ -n "$system" ] || return 1
+        if [ ! -x "$UV_HOME/bin/uv" ]; then
+            "$system" -m venv "$UV_HOME" >&2 && "$UV_HOME/bin/pip" install --quiet uv >&2 || return 1
         fi
-        ;;
-esac
-if [ "$build" = vulkan ]; then
-    say "Installing Vulkan build tools"
-    "${install_cmd[@]}" "${vulkan[@]}"
-    cmake_args="-DGGML_VULKAN=on"
-fi
-if [ -z "$build" ] && have lspci && lspci | grep -qi 'vga.*nvidia\|3d.*nvidia'; then
-    warn "An NVIDIA card is here, but its driver isn't working (nvidia-smi failed), so"
-    warn "MAVIS will use the processor. Install the driver and run this again to use the card."
-fi
+        "$UV_HOME/bin/uv" python install "${PYTHON_VERSIONS[0]}" >&2 || return 1
+        "$UV_HOME/bin/uv" python find "${PYTHON_VERSIONS[0]}"
+    }
 
-# Only build the runtime when it isn't already built this way: it takes a while.
-marker="$VENV/.llama-build"
-if [ "$(cat "$marker" 2>/dev/null)" != "${build:-cpu}" ]; then
-    say "Building the model runtime for ${build:-the processor} (this takes several minutes)"
-    CMAKE_ARGS="$cmake_args" "$VENV/bin/pip" install --quiet --force-reinstall --no-cache-dir \
-        "llama-cpp-python>=0.3.38"
-    echo "${build:-cpu}" >"$marker"
-fi
+    say "Finding Python ${PYTHON_VERSIONS[0]} (the voice doesn't run on newer versions yet)"
+    PYTHON="$(find_python)" || die "No Python ${PYTHON_VERSIONS[*]} found, and uv couldn't fetch one."
+    echo "Using $PYTHON ($(py_version "$PYTHON"))"
 
-# The voice (Kokoro) needs PyTorch. Its default download carries CUDA, about
-# 3 GB; without CUDA here, the processor-only build is a fraction of that.
-if [ "$build" != cuda ] && ! "$VENV/bin/python" -c 'import torch' 2>/dev/null; then
-    say "Installing PyTorch for the processor"
-    "$VENV/bin/pip" install --quiet torch --index-url https://download.pytorch.org/whl/cpu \
-        || warn "The processor-only PyTorch didn't install; the standard one will be used."
-fi
+    # --- Rust -------------------------------------------------------------------
 
-say "Installing the MAVIS worker"
-"$VENV/bin/pip" install --quiet -e "$REPO/mavis_worker"
-"$VENV/bin/python" -m spacy download en_core_web_sm >/dev/null 2>&1 || warn "The voice's English data didn't download; Kokoro fetches it on first use."
+    # rustup's cargo, if it was installed before, isn't on PATH in a new shell yet.
+    # shellcheck source=/dev/null
+    [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+    rust_version="$(rustc --version 2>/dev/null | awk '{print $2}' || true)"
+    if [ -z "$rust_version" ] || ! version_ok "$rust_version" "$RUST_MIN"; then
+        say "Rust $RUST_MIN or newer is needed${rust_version:+ (this system has $rust_version)}"
+        if have rustup; then
+            rustup update stable
+            rustup default stable
+        elif ask_yes "Install it with rustup, into your home folder (https://rustup.rs)?" y; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            # shellcheck source=/dev/null
+            . "$HOME/.cargo/env"
+        else
+            die "Install Rust $RUST_MIN or newer, then run this again."
+        fi
+    fi
 
-# --- Models -------------------------------------------------------------------
+    # --- The worker and its model runtime ----------------------------------------
 
-chosen="${MAVIS_CONFIG_DIR:-$HOME/.config/mavis}/config/chosen.toml"
-# Every model file this computer's choice names is on disk.
-models_present() {
-    "$VENV/bin/python" - "$chosen" <<'PY'
+    say "Setting up the Python environment in $VENV"
+    # An environment made with an unsuitable Python is made again.
+    if [ -x "$VENV/bin/python" ] && ! suitable "$VENV/bin/python"; then
+        echo "The existing environment uses Python $(py_version "$VENV/bin/python"); making it again."
+        rm -rf "$VENV"
+    fi
+    [ -x "$VENV/bin/python" ] || "$PYTHON" -m venv "$VENV"
+    "$VENV/bin/python" -m pip install --upgrade --quiet pip wheel
+
+    # Which build of the model runtime suits this computer, decided by the same
+    # code that suggests the models.
+    build="$(PYTHONPATH="$REPO/mavis_worker/src" "$VENV/bin/python" -m mavis.choose --build)"
+    cmake_args=""
+    case "$build" in
+        cuda)
+            # Arch keeps the CUDA compiler outside PATH until its profile runs.
+            # shellcheck source=/dev/null
+            [ -f /etc/profile.d/cuda.sh ] && . /etc/profile.d/cuda.sh
+            if have nvcc; then
+                # Built for this card only: much quicker than for every generation.
+                cmake_args="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=native"
+            else
+                warn "The NVIDIA card would be quickest with the CUDA toolkit (the 'cuda' package),"
+                warn "which isn't installed. Using Vulkan instead; install CUDA and run this again"
+                warn "for the best speed."
+                build=vulkan
+            fi
+            ;;
+    esac
+    if [ "$build" = vulkan ]; then
+        say "Installing Vulkan build tools"
+        "${install_cmd[@]}" "${vulkan[@]}"
+        cmake_args="-DGGML_VULKAN=on"
+    fi
+    if [ -z "$build" ] && have lspci && lspci | grep -qi 'vga.*nvidia\|3d.*nvidia'; then
+        warn "An NVIDIA card is here, but its driver isn't working (nvidia-smi failed), so"
+        warn "MAVIS will use the processor. Install the driver and run this again to use the card."
+    fi
+
+    # Only build the runtime when it isn't already built this way: it takes a while.
+    marker="$VENV/.llama-build"
+    if [ "$(cat "$marker" 2>/dev/null)" != "${build:-cpu}" ]; then
+        say "Building the model runtime for ${build:-the processor} (this takes several minutes)"
+        CMAKE_ARGS="$cmake_args" "$VENV/bin/pip" install --quiet --force-reinstall --no-cache-dir \
+            "llama-cpp-python>=0.3.38"
+        echo "${build:-cpu}" >"$marker"
+    fi
+
+    # The voice (Kokoro) needs PyTorch. Its default download carries CUDA, about
+    # 3 GB; without CUDA here, the processor-only build is a fraction of that.
+    if [ "$build" != cuda ] && ! "$VENV/bin/python" -c 'import torch' 2>/dev/null; then
+        say "Installing PyTorch for the processor"
+        "$VENV/bin/pip" install --quiet torch --index-url https://download.pytorch.org/whl/cpu \
+            || warn "The processor-only PyTorch didn't install; the standard one will be used."
+    fi
+
+    say "Installing the MAVIS worker"
+    "$VENV/bin/pip" install --quiet -e "$REPO/mavis_worker"
+    "$VENV/bin/python" -m spacy download en_core_web_sm >/dev/null 2>&1 || warn "The voice's English data didn't download; Kokoro fetches it on first use."
+
+    # --- Models -------------------------------------------------------------------
+
+    chosen="${MAVIS_CONFIG_DIR:-$HOME/.config/mavis}/config/chosen.toml"
+    # Every model file this computer's choice names is on disk.
+    models_present() {
+        "$VENV/bin/python" - "$chosen" <<'PY'
 import sys, tomllib
 from pathlib import Path
 chosen = tomllib.loads(Path(sys.argv[1]).read_text())
@@ -206,28 +253,28 @@ paths = [chosen.get(s, {}).get("path", "") for s in ("builtin", "model")]
 paths.append(chosen.get("stt", {}).get("parakeet_path", ""))
 sys.exit(0 if all(Path(p).expanduser().exists() for p in paths if p) else 1)
 PY
-}
-if [ -f "$chosen" ] && models_present && ! ask_yes "Models are already chosen for this computer. Choose again?" n; then
-    echo "Keeping them."
-else
-    say "Choosing the models"
-    "$VENV/bin/python" -m mavis.choose
-fi
+    }
+    if [ -f "$chosen" ] && models_present && ! ask_yes "Models are already chosen for this computer. Choose again?" n; then
+        echo "Keeping them."
+    else
+        say "Choosing the models"
+        "$VENV/bin/python" -m mavis.choose
+    fi
 
-# --- The core -------------------------------------------------------------------
+    # --- The core -------------------------------------------------------------------
 
-say "Building MAVIS (this takes a few minutes the first time)"
-mkdir -p "$REPO/logs"
-if ! (cd "$REPO/mavis_core" && cargo build --release) >"$REPO/logs/build.log" 2>&1; then
-    tail -n 30 "$REPO/logs/build.log" >&2
-    die "The build failed; the whole output is in $REPO/logs/build.log."
-fi
+    say "Building MAVIS (this takes a few minutes the first time)"
+    mkdir -p "$REPO/logs"
+    if ! (cd "$REPO/mavis_core" && cargo build --release) >"$REPO/logs/build.log" 2>&1; then
+        tail -n 30 "$REPO/logs/build.log" >&2
+        die "The build failed; the whole output is in $REPO/logs/build.log."
+    fi
 
-# --- The mavis command, menu entry and autostart -------------------------------
+    # --- The mavis command, menu entry and autostart -------------------------------
 
-say "Adding the mavis command"
-mkdir -p "$BIN" "$(dirname "$DESKTOP")" "$REPO/logs"
-cat >"$LAUNCHER" <<EOF
+    say "Adding the mavis command"
+    mkdir -p "$BIN" "$(dirname "$DESKTOP")" "$REPO/logs"
+    cat >"$LAUNCHER" <<EOF
 #!/usr/bin/env bash
 # Starts MAVIS. Written by scripts/install.sh.
 cd "$REPO/mavis_core"
@@ -240,9 +287,9 @@ fi
 # Started from the menu or at login: the log goes to a file.
 exec "$REPO/mavis_core/target/release/mavis_core" "\$@" >>"$REPO/logs/mavis.log" 2>&1
 EOF
-chmod +x "$LAUNCHER"
+    chmod +x "$LAUNCHER"
 
-cat >"$DESKTOP" <<EOF
+    cat >"$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=MAVIS
@@ -254,10 +301,10 @@ Terminal=false
 Categories=Utility;
 EOF
 
-if have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
-    if ask_yes "Start MAVIS automatically when you log in?" n; then
-        mkdir -p "$(dirname "$SERVICE")"
-        cat >"$SERVICE" <<EOF
+    if have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
+        if ask_yes "Start MAVIS automatically when you log in?" n; then
+            mkdir -p "$(dirname "$SERVICE")"
+            cat >"$SERVICE" <<EOF
 [Unit]
 Description=MAVIS desktop assistant
 PartOf=graphical-session.target
@@ -271,19 +318,19 @@ RestartSec=5
 [Install]
 WantedBy=graphical-session.target
 EOF
-        systemctl --user daemon-reload
-        systemctl --user enable mavis.service
-        echo "It starts at your next login; 'systemctl --user start mavis' starts it now."
+            systemctl --user daemon-reload
+            systemctl --user enable mavis.service
+            echo "It starts at your next login; 'systemctl --user start mavis' starts it now."
+        fi
     fi
-fi
 
-case ":$PATH:" in
-    *":$BIN:"*) ;;
-    *) warn "$BIN isn't on your PATH yet: add it in your shell's settings, or run $LAUNCHER." ;;
-esac
+    case ":$PATH:" in
+        *":$BIN:"*) ;;
+        *) warn "$BIN isn't on your PATH yet: add it in your shell's settings, or run $LAUNCHER." ;;
+    esac
 
-say "MAVIS is installed"
-cat <<EOF
+    say "MAVIS is installed"
+    cat <<EOF
 Start it with:  mavis
 Then say:       "Mavis, what can you do?"
 
@@ -292,3 +339,7 @@ For a hotkey to switch listening off and on, bind a key in your compositor to:
 and for stopping MAVIS at once:
     bash $REPO/scripts/stop_mavis.sh
 EOF
+}
+
+# The whole script is read before any of it runs (it may arrive through a pipe).
+main "$@"; exit
