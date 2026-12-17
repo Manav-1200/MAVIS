@@ -129,6 +129,13 @@ BUILDS = {
     "metal": 'CMAKE_ARGS="-DGGML_METAL=on"',
 }
 
+
+def build_kind() -> str:
+    """Which graphics build of the model runtime suits this computer."""
+    build = hardware()[3]
+    return next((kind for kind, flags in BUILDS.items() if flags == build), "")
+
+
 # What the desktop, a browser, hearing and the voice need beside a model.
 RAM_BESIDE_GB = 4.0
 
@@ -148,18 +155,30 @@ def card_usable() -> bool:
         return False
 
 
-def suggest(models: list[dict], card: float, ram: float = 0.0) -> tuple[str, str, str]:
+def suggest(
+    models: list[dict], card: float, ram: float = 0.0, threads: int = 0
+) -> tuple[str, str, str]:
     """(how many, quick id, work id): the most capable of each that fits
-    this card and the computer's memory. Without a card, one small model:
-    on the processor, size costs too much time."""
+    this card and the computer's memory. Where no work model fits the card
+    but memory and processor allow, the work model runs on the processor,
+    loaded only for jobs. Otherwise one small model. Earlier models (rank
+    0) are offered, never suggested."""
+    models = [m for m in models if m.get("rank", 0) > 0] or models
     fits = [m for m in models if m["vram_gb"] <= card and fits_ram(m, ram)]
 
-    def best(kind: str) -> dict | None:
-        return max((m for m in fits if m[kind]), key=lambda m: m.get("rank", 0), default=None)
+    def best(kind: str, among: list[dict]) -> dict | None:
+        return max((m for m in among if m[kind]), key=lambda m: m.get("rank", 0), default=None)
 
-    work, quick = best("work"), best("quick")
+    work, quick = best("work", fits), best("quick", fits)
     if work and quick:
         return "two", quick["id"], work["id"]
+    if threads >= 8 and ram:
+        quick = quick or min((m for m in models if m["quick"]), key=lambda m: m["size_gb"])
+        # Both kept in memory: the quick one always, the work one for jobs.
+        room = ram - RAM_BESIDE_GB - quick["size_gb"] - 1.0
+        slow = [m for m in models if m["work"] and m["size_gb"] + 1.0 <= room]
+        if (work := min(slow, key=lambda m: m["size_gb"], default=None)) is not None:
+            return "two", quick["id"], work["id"]
     only = (
         work
         or quick
@@ -174,7 +193,12 @@ def ask(question: str, options: list[tuple[str, str]], default: str) -> str:
     for i, (key, label) in enumerate(options, 1):
         print(f"  {i}. {label}{'  (suggested)' if key == default else ''}")
     while True:
-        answer = input("Choose a number, or press Enter for the suggested one: ").strip()
+        try:
+            answer = input("Choose a number, or press Enter for the suggested one: ").strip()
+        except EOFError:
+            # Nobody to answer (run from a script): the suggestion.
+            print()
+            return default
         if not answer:
             return default
         if answer.isdigit() and 1 <= int(answer) <= len(options):
@@ -261,6 +285,23 @@ def fetch_speech(s: dict, folder: Path) -> Path:
     return target
 
 
+# Piper's voice, where the core and the worker look for it.
+PIPER_VOICE = Path("~/.local/share/piper-voices/en_US-lessac-medium.onnx").expanduser()
+PIPER_URL = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/"
+    "en_US-lessac-medium.onnx"
+)
+
+
+def fetch_piper_voice() -> None:
+    PIPER_VOICE.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".json"):
+        target = Path(f"{PIPER_VOICE}{suffix}")
+        if not target.exists():
+            print(f"Downloading {target.name}")
+            download(PIPER_URL + suffix, target)
+
+
 def short(path: Path) -> str:
     """With ~ for the home folder: the file stays right if the username changes."""
     try:
@@ -275,11 +316,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quick", metavar="ID", help="the quick, everyday model")
     parser.add_argument("--work", metavar="ID", help="the work model")
     parser.add_argument("--speech", metavar="ID", help="what hears")
+    parser.add_argument("--voice", choices=["kokoro", "piper"], help="which voice speaks")
     parser.add_argument(
         "--yes", action="store_true", help="take the suggestion for anything not given"
     )
     parser.add_argument("--no-download", action="store_true", help="only write the choice")
+    parser.add_argument(
+        "--build", action="store_true", help="print how to build the model runtime here, and stop"
+    )
     args = parser.parse_args(argv)
+    if args.build:
+        # For the installer, before anything is installed: "cuda", "vulkan",
+        # "metal" or nothing (the processor).
+        print(build_kind())
+        return 0
 
     catalogue = tomllib.loads(CATALOGUE.read_text())
     models = {m["id"]: m for m in catalogue["language"]}
@@ -300,13 +350,13 @@ def main(argv: list[str] | None = None) -> int:
         card = 0.0
     if ram and ram < RAM_BESIDE_GB + 3:
         print(
-            "Memory is tight for MAVIS beside a browser. Close big programs while you use it;\n"
-            "MAVIS_TTS_ENGINE=piper gives a lighter voice."
+            "Memory is tight for MAVIS beside a browser: close big programs while you use it,\n"
+            "and choose the lighter voice below."
         )
     if not card and threads <= 8:
         print("On this processor alone, expect everyday replies in a few seconds.")
 
-    how, quick_id, work_id = suggest(list(models.values()), card, ram)
+    how, quick_id, work_id = suggest(list(models.values()), card, ram, threads)
     if args.one:
         how, quick_id, work_id = "one", "", args.one
     elif args.quick or args.work:
@@ -347,6 +397,20 @@ def main(argv: list[str] | None = None) -> int:
             speech_id,
         )
 
+    # Kokoro sounds natural but wants about a gigabyte and a quick processor
+    # beside the model; Piper is light.
+    light = (ram and ram < 7) or threads <= 4
+    voice = args.voice or ("piper" if light else "kokoro")
+    if not args.voice and not args.yes:
+        voice = ask(
+            "Which voice?",
+            [
+                ("kokoro", "Kokoro: natural. Needs about 1 GB of memory and a quick processor"),
+                ("piper", "Piper: lighter and quicker, a little flatter. Best on older computers"),
+            ],
+            voice,
+        )
+
     for chosen in (quick_id, work_id):
         if chosen and chosen not in models:
             print(f"There's no language model called {chosen!r} in {CATALOGUE}.")
@@ -366,6 +430,8 @@ def main(argv: list[str] | None = None) -> int:
             paths[role] = short(target)
     if heard["engine"] == "parakeet" and not args.no_download:
         fetch_speech(heard, folder)
+    if voice == "piper" and not args.no_download:
+        fetch_piper_voice()
 
     # This computer's choice goes beside config.toml, never into it: the
     # repository's copy is everyone's.
@@ -373,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         "builtin": {"path": paths.get("builtin", "")},  # empty: one model
         "model": {"path": paths["model"]},
         "stt": {"engine": heard["engine"]},
+        "voice_out": {"engine": voice},
     }
     if heard["engine"] == "parakeet":
         chosen["stt"]["parakeet_path"] = short(folder / heard["folder"])
@@ -387,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     config = CHOSEN
 
     names = [models[i]["name"] for i in (quick_id, work_id) if i]
-    print(f"\nMAVIS will use {' and '.join(names)}, and {heard['name']} to hear.")
+    print(f"\nMAVIS will use {' and '.join(names)}, {heard['name']} to hear, and {voice} to speak.")
     print(f"Written to {config}.")
     return 0
 
