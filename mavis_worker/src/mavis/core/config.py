@@ -105,7 +105,7 @@ class AppConfig:
                 "work_idle_timeout": 90,
             },
             "stt": {"engine": "whisper", "model": "small.en", "device": "auto"},
-            "voice_out": {"device": "cpu"},
+            "voice_out": {"device": "cpu", "engine": "kokoro"},
             "card": {"mode": "free", "budget_mb": 0, "reserve_mb": 1024, "release_after": 60},
         }
 
