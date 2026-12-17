@@ -38,15 +38,15 @@ Most assistants live in a browser tab and send everything you say to someone els
 
 ## Quick start
 
-On Linux (Wayland or X11), with Arch, Debian, Ubuntu, Fedora or openSUSE:
+On Linux (Wayland or X11), with Arch, Debian, Ubuntu, Fedora or openSUSE, run this as yourself (not root):
 
 ```bash
-git clone https://github.com/Manav-1200/MAVIS.git
-cd MAVIS
-bash scripts/install.sh
+curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
 ```
 
-The installer sets everything up for this computer:
+It fetches MAVIS into `~/.local/share/mavis/MAVIS` and sets everything up for this computer. To read the installer before running it, open [`scripts/install.sh`](scripts/install.sh). If you'd rather work from your own clone, run `bash scripts/install.sh` inside it instead.
+
+The installer:
 - installs what MAVIS needs from your distribution, and Rust if it's missing or too old;
 - uses Python 3.12 or 3.11 for MAVIS's own environment, fetching it into your home folder if your system only has a newer one;
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
@@ -61,7 +61,11 @@ mavis
 
 The orb appears in the top-right corner. Say **"Mavis, what can you do?"**
 
-After `git pull`, run the installer again to rebuild; it also lets you choose different models. `bash scripts/install.sh --uninstall` removes the command, menu entry and autostart, and keeps your models and MAVIS's memory.
+To update, run the same line again: it fetches the latest MAVIS and rebuilds, and lets you choose different models. To remove the command, menu entry and autostart (your models and MAVIS's memory stay):
+
+```bash
+bash ~/.local/share/mavis/MAVIS/scripts/install.sh --uninstall
+```
 
 MAVIS runs on older computers too: on a laptop with 8 GB of memory and no usable graphics card, it uses a small model and a light voice on the processor. A graphics card with 6 GB or more gives the quickest replies.
 
@@ -161,11 +165,11 @@ To change the models or the voice, run the installer again, or `python -m mavis.
 
 **It doesn't hear you.** Keep quiet for a moment after starting while it measures the room. If it still misses you, raise the microphone: `wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.5`.
 
-**It mishears you.** Run the installer again, choose again, and pick Parakeet for hearing. If the log warns the input is above full scale, lower Capture and Mic Boost in `alsamixer`.
+**It mishears you.** Run the install line again, choose again, and pick Parakeet for hearing. If the log warns the input is above full scale, lower Capture and Mic Boost in `alsamixer`.
 
 **It interrupts itself.** Its own voice is reaching the microphone. Use headphones, lower the speakers, or turn on PipeWire's echo cancellation.
 
-**Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the installer again so it builds for the card, and see `[card]` in the configuration.
+**Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the install line again so it builds for the card, and see `[card]` in the configuration.
 
 **A video opens but doesn't play.** Allow autoplay for that site in your browser.
 
