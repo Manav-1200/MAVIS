@@ -195,7 +195,10 @@ main() {
     cmake_args=""
     case "$build" in
         cuda)
-            # Arch keeps the CUDA compiler outside PATH until its profile runs.
+            # Arch keeps the CUDA compiler outside PATH until its profile runs;
+            # the profile uses append_path, which only a login shell defines.
+            # shellcheck disable=SC2317
+            append_path() { case ":$PATH:" in *":$1:"*) ;; *) PATH="${PATH:+$PATH:}$1" ;; esac; }
             # shellcheck source=/dev/null
             [ -f /etc/profile.d/cuda.sh ] && . /etc/profile.d/cuda.sh
             if have nvcc; then
