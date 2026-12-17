@@ -192,13 +192,10 @@ impl PermissionGate {
             .unwrap_or("unknown")
             .to_string();
 
-        // Asked for again while MAVIS waits for the answer: that's the
-        // answer: taken as a new request, it asked the same question again,
-        // in a loop. Not for root or what can't be undone: that needs a yes
-        // said out loud.
-        // Only for the plainest things (score 4 or less): a repeated request
-        // never stands in for a yes to anything that overwrites, deletes or
-        // needs root.
+        // Asked for again while MAVIS waits for the answer: that's the yes
+        // (taken as a new request, it asked the same question in a loop).
+        // Only for the plainest things, score 4 or less: a repeated request
+        // never stands in for a yes to anything risky.
         if matches!(assessment.verdict, Verdict::Confirm) && assessment.score <= 4 {
             let open = self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open();
             let again = self.pending.as_ref().is_some_and(|p| p.what == assessment.what && !p.requires_explicit);
