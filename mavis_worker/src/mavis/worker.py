@@ -44,7 +44,7 @@ from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
 from mavis.stt.parakeet import ParakeetEngine
 from mavis.stt.parakeet import missing as parakeet_missing
-from mavis.tts.engine import TTSEngine
+from mavis.tts.engine import TTSEngine, voice_engine
 from mavis.web import describe, known_location, look_up
 
 # How often the idle monitor looks: the card is handed back within this.
@@ -72,7 +72,7 @@ def _cached(repo_id: str) -> bool:
     return snapshots.is_dir() and any(snapshots.iterdir())
 
 
-def _prefer_local_models(whisper_model: str) -> None:
+def _prefer_local_models(whisper_model: str, voice: str = "kokoro") -> None:
     """
     Work offline only when every model is already downloaded.
 
@@ -81,7 +81,7 @@ def _prefer_local_models(whisper_model: str) -> None:
     """
     if os.environ.get("HF_HUB_OFFLINE") is not None:
         return
-    needed = {"hexgrad/Kokoro-82M"}
+    needed = set() if voice_engine(voice) == "piper" else {"hexgrad/Kokoro-82M"}
     if not Path(whisper_model).expanduser().exists():
         needed.add(STTEngine.repo_for(whisper_model))
     missing = sorted(r for r in needed if not _cached(r))
@@ -178,7 +178,7 @@ class WorkerServer:
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
         stt_model = self.config.get("stt.model", "small.en")
-        _prefer_local_models(stt_model)
+        _prefer_local_models(stt_model, self.config.get("voice_out.engine", "kokoro"))
         # "auto": hearing on the graphics card while there's room (the quick
         # model beside it), on the processor while the work model needs the
         # room. On the processor alone it took 1.1–1.5 s of every answer.
@@ -212,7 +212,9 @@ class WorkerServer:
         # The voice on the processor unless set otherwise: on the card beside
         # the work model it left the desktop too little, and ran out itself.
         self.tts_engine = TTSEngine(
-            device=self.config.get("voice_out.device", "cpu"), threads=share
+            device=self.config.get("voice_out.device", "cpu"),
+            threads=share,
+            engine=self.config.get("voice_out.engine", "kokoro"),
         )
 
         # Separate executors so STT never blocks behind TTS warm-up or LLM inference.
