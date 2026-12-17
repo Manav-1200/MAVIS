@@ -835,13 +835,16 @@ async fn main() -> Result<()> {
             };
             match received {
                 Ok(event) => {
-                    // A risky question opens the bubble; a closed one shuts it.
+                    // A risky question opens the bubble; a closed one shuts it, and so
+                    // does a newer question, which opens its own if it has one.
                     if event.source == "permission_gate" {
                         match event.event_type {
                             EventType::Tell if event.payload["ask"].is_object() => {
                                 orb.ask(ui::bubble::Question::from_json(&event.payload["ask"]))
                             }
-                            EventType::UiStateChange if event.payload["state"] == "answered" => orb.ask(None),
+                            EventType::UiStateChange if matches!(event.payload["state"].as_str(), Some("answered" | "asking")) => {
+                                orb.ask(None)
+                            }
                             _ => {}
                         }
                     }
