@@ -79,6 +79,8 @@ What changed in MAVIS, and why, in plain words.
   - Only one is on the graphics card at a time. With one model chosen, it does everything.
 - **You choose the models:** `python -m mavis.choose` asks whether to use one model for everything or two (quick and work), which ones, and what hears you. It suggests the most capable quick and work models that fit the graphics card (on 6 GB: Qwen3.5-2B at Q8 and Qwen3.5-4B at Q6), downloads what's missing and saves the choice for that computer only (`~/.config/mavis/config/chosen.toml`); the model lines in `config/config.toml` stay empty, so nobody inherits another machine's choice. The models on offer are listed in `config/models.toml`, not in the code; any GGUF file works. The prompt format is read from the file's own architecture, not its name.
 - **The chooser fits the whole computer,** not just the graphics card. It shows the processor and how many threads MAVIS uses, and leaves 4 GB of memory for the desktop, a browser, hearing and the voice before suggesting a model; one too big for the memory is marked so. On tight memory it says so and points to the lighter voice. Older NVIDIA cards (before 2018, which current CUDA no longer builds for), Intel and AMD cards are told to build the model runtime with Vulkan instead of CUDA, and the card's maker comes from the card itself instead of being taken as AMD.
+- **The voice is chosen per computer:** Kokoro (natural) or Piper (lighter), asked by the chooser with a suggestion from memory and processor, and saved as `[voice_out] engine`. Both the core and the worker read it; `MAVIS_TTS_ENGINE` still overrides it for one run. Piper now comes with the worker, and its voice is downloaded when chosen.
+- **A work model on the processor** where none fits the graphics card but memory and an 8-thread processor allow: the quick model for everyday requests, and the work model loaded only for jobs. Earlier models stay on offer but are never suggested.
 - **Qwen3.5 can't keep part of a read prompt** the way Qwen3 did, so MAVIS saves the model's state where prompts stop being the same, and puts it back:
   - **The instructions never change during a session:** everything that does (the time, the computer's state, what's open, memory) goes in a note right before what you said. So the instructions are read once, not with every request.
   - **The one-word checks** (what you want, where the answer is, yes or no) are short prompts of their own, with worked examples read once per session; each check reads only your words.
@@ -237,6 +239,10 @@ The yes/no word lists were replaced by the model.
 **Fixed:**
 - Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
 - A failed step in a task leading the model on to `sudo`.
+- The worker couldn't be installed on Python 3.13 or newer (Arch and Fedora's default): Kokoro, the voice, is only published for 3.10 to 3.12. The worker now says so in its requirements, and the installer uses Python 3.12 or 3.11, fetching one with uv into the home folder where the system has neither.
+- The chooser stopped with an error when nobody could answer its questions (run from a script); it now takes the suggestion.
+- With Piper chosen, the worker still loaded Kokoro at start, taking about a gigabyte for nothing.
+- A newer question that wasn't shown in the bubble left the older question's bubble open.
 - Browser profiles were found by browser name and folder, so a profile kept somewhere else, like Firefox's newer `~/.config/mozilla`, was neither private nor protected. They're now known by what's in them (saved logins, cookies, the browser's own state), whatever the browser is called or wherever it keeps them.
 - `git push --force` and `git reset --hard` asking for an ordinary yes when written `git -C <folder> …` or `git push -f`.
 - `git branch -D` and `git remote remove` running without asking, as if they only read; `git -C <folder> status` asking first.
@@ -368,6 +374,11 @@ The yes/no word lists were replaced by the model.
 - The speech model setting in `config/config.toml` being ignored.
 - Ctrl+C taking a long time: the worker finished the reply it was on and unloaded every model before leaving, and MAVIS waited for it. The worker now leaves at once, MAVIS ends it first, everything is out within three seconds, and a second Ctrl+C leaves immediately. `scripts/stop_mavis.sh` ends MAVIS even when it isn't responding.
 - The worker claiming to run on Python 3.10, which can't read its settings (they need `tomllib`, from 3.11). It now asks for 3.11 or later, which Ubuntu 24.04, Mint 22 and Debian 12 all have.
+
+### Installing
+
+**Now:**
+- **One command installs MAVIS:** `bash scripts/install.sh`, on Arch, Debian, Ubuntu, Fedora and openSUSE. It installs the system packages and Rust if needed, finds a Python the voice supports, builds the model runtime for the graphics card (CUDA where the toolkit is installed, Vulkan for other and older cards, the processor otherwise), installs the processor-only PyTorch when there's no CUDA (saving about 3 GB), runs the chooser, builds MAVIS, and adds a `mavis` command, a menu entry and, if wanted, a start at login. Run again, it keeps what's already done and the models already chosen; `--uninstall` removes the command, entry and autostart.
 
 ### Removed
 - **Every phrase list for understanding requests:** command tables, yes/no words, time phrases, request filters and hallucination lists.
