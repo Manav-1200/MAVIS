@@ -1063,6 +1063,12 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 ---
 
+## Phase 8.8 — Daily Use: Install and Older Hardware
+
+- [x] **One-command installer** *(2026-12-16)*: `scripts/install.sh` for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, a Python the voice supports (3.12 or 3.11, fetched with uv if the system has neither), the model runtime built for the card (CUDA, Vulkan or the processor), processor-only PyTorch without CUDA, the chooser, the build, a `mavis` command, menu entry and optional start at login; `--uninstall`. Tried end to end on Ubuntu 24.04 without a graphics card; not yet on Arch or Fedora.
+- [x] **Older hardware** *(2026-12-16)*: the chooser fits processor and memory as well as the card, suggests Vulkan for older NVIDIA, Intel and AMD cards, offers a work model on the processor where memory allows, and chooses the voice (Piper on older computers).
+- [ ] **Run on an older laptop** (4-core 10th-gen i5, 8 GB, MX230): speeds and memory measured, not estimated.
+
 ## Phase 9 — Skills Platform
 
 **Goal:** Modular capabilities. Each skill is a Rust crate or Python module with a manifest.
@@ -1222,7 +1228,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 ### B. Definition of Done for Each Phase
 
-- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-15: 416 + 419 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
+- [ ] All code passes `cargo check` / `cargo clippy` / `cargo test` *(as of 2026-12-16: 417 + 420 tests pass, clippy with warnings only; the pre-commit hook runs only `ruff`, so nothing enforces the Rust checks)*
 - [ ] Python code passes `ruff` pre-commit
 - [ ] Feature documented in `PHASES.md`, with the reasons in `DECISIONS.md`
 - [ ] E2E test script exists and passes
@@ -1268,4 +1274,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-15*
+*Last updated: 2026-12-17*
