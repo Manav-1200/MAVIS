@@ -45,6 +45,10 @@ browser = false
 enabled = true
 
 [voice_out]
+# Which voice: "kokoro" (natural) or "piper" (lighter, for older
+# computers). `python -m mavis.choose` sets it for this computer;
+# MAVIS_TTS_ENGINE overrides it.
+engine = "kokoro"
 # Where MAVIS's voice (Kokoro) runs. "cpu" leaves the graphics card to the
 # language model and to everything else; "auto" uses the card when it has
 # room. The voice is the same either way.
