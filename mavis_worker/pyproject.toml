@@ -4,7 +4,8 @@ name = "mavis-worker"
 version = "0.3.0"
 description = "MAVIS AI inference worker"
 # 3.11: the settings are read with tomllib.
-requires-python = ">=3.11"
+# Kokoro, the voice, is published for Python 3.10 to 3.12 only.
+requires-python = ">=3.11,<3.13"
 dependencies = [
     # 0.3.38 is the first that runs Qwen3.5.
     "llama-cpp-python>=0.3.38",
@@ -13,6 +14,8 @@ dependencies = [
     "sherpa-onnx>=2.0.4",
     "faster-whisper>=1.0.0",
     "kokoro>=0.9.4",
+    # The lighter voice, for older computers and when Kokoro can't load.
+    "piper-tts>=1.3.0",
     "soundfile>=0.12.1",
     # Pinned to stop pip's resolver wandering into spacy 4.0's dev line,
     # which has no Python 3.14 wheels and fails building from source.
