@@ -240,6 +240,7 @@ The yes/no word lists were replaced by the model.
 - Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
 - A failed step in a task leading the model on to `sudo`.
 - The worker couldn't be installed on Python 3.13 or newer (Arch and Fedora's default): Kokoro, the voice, is only published for 3.10 to 3.12. The worker now says so in its requirements, and the installer uses Python 3.12 or 3.11, fetching one with uv into the home folder where the system has neither.
+- On Arch, the installer couldn't find the CUDA compiler: Arch's CUDA profile relies on `append_path`, which only a login shell has, so it fell back to Vulkan. It now defines it before loading the profile.
 - The chooser stopped with an error when nobody could answer its questions (run from a script); it now takes the suggestion.
 - With Piper chosen, the worker still loaded Kokoro at start, taking about a gigabyte for nothing.
 - A newer question that wasn't shown in the bubble left the older question's bubble open.
