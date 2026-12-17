@@ -28,6 +28,13 @@
 | 8 | Safety & Permissions | Risk scoring, permission gate, confirmation flow, rollback, append-only audit log. | Trust layer | :white_check_mark: Built (per-skill permissions wait on Phase 9) |
 | 8.5 | System Sentinel | Notices what changed on the machine: packages, privileges, file integrity, advisories. | Machine awareness | :construction: Built — steps 2b–4 await a hardware run, step 5 unverified |
 | 8.6 | Understanding & Trust | The model decides what you mean (tool calls); sensitive actions warn and ask; your voice and face authorise them; it learns how you talk; it reads files and builds projects. | Understands, not scripted | :construction: In progress |
+| 8.7 | Work Engine | Long tasks and building projects step by step. | Gets work done | :construction: In progress |
+| 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: In progress |
+| 8.9 | Software Control | Knows what each app is and controls it: media, browser tabs, app commands learned from the apps. | Controls apps | Not started |
+| 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | Not started |
+| 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | Not started |
+| 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
+| 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
 | 9 | Skills Platform | Plugin API with manifest, lifecycle hooks, sandboxing, core skills. | Extensible companion | Not started |
 | 10 | Automation & Proactive Intelligence | Rule engine, predictive suggestions, workflow recording, wellness reminders, daily briefing. | Proactive assistant | Not started |
 | 11 | Vision & Advanced UX | OCR, screenshot understanding, UI element detection, secondary monitor dashboard, conversation history. | Sees the screen | Not started |
@@ -1067,7 +1074,58 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 - [x] **One-command installer** *(2026-12-16)*: `scripts/install.sh` for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, a Python the voice supports (3.12 or 3.11, fetched with uv if the system has neither), the model runtime built for the card (CUDA, Vulkan or the processor), processor-only PyTorch without CUDA, the chooser, the build, a `mavis` command, menu entry and optional start at login; `--uninstall`. Tried end to end on Ubuntu 24.04 without a graphics card; not yet on Arch or Fedora.
 - [x] **Older hardware** *(2026-12-16)*: the chooser fits processor and memory as well as the card, suggests Vulkan for older NVIDIA, Intel and AMD cards, offers a work model on the processor where memory allows, and chooses the voice (Piper on older computers).
+- [x] **Install with one line** *(2026-12-17)*, the way other desktop tools do: `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` and runs the installer, asking at the terminal; run again, it updates. Tried piped, fresh and as an update, on Ubuntu 24.04.
+- [ ] **Installer run on Arch** (the development machine), then Fedora.
 - [ ] **Run on an older laptop** (4-core 10th-gen i5, 8 GB, MX230): speeds and memory measured, not estimated.
+- [ ] **The 2B/4B split**: the quick model handles routine system jobs (updates, installs, package checks, logs); the work model handles project work; a job is handed to the work model after two failed tries. Decision recorded in DECISIONS.
+
+## Phase 8.9 — Software Control
+
+**Goal:** MAVIS knows precisely what each program is and controls it through the program's own means, never its files. No app names in code: everything is learned from the standards the desktop already provides.
+
+- [ ] **Identifying software**: desktop entries (name, kind of app, its own actions), the package manager (what a package is, which package owns a program), and the compositor's open windows (which window is which).
+- [ ] **Learning a program's commands** from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--delete`, not its folders).
+- [ ] **Media in any app** through MPRIS: what's playing (title, site or artist, length), play, pause, next, seek ("skip the intro").
+- [ ] **Browser bridge**: a small extension and native-messaging host, for Firefox-type and Chromium-type browsers, found by their files, not names. Exact tabs by title and address: open, close, switch, mute; asks which when several match. The Firefox extension is signed once with a Mozilla account.
+- [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus; inside an app, sending, buying, posting or deleting goes to the bubble.
+
+## Phase 8.10 — Execution Integrity
+
+**Goal:** what runs is exactly what you approved, checked at the last moment, with a record of what happened. Builds on the Timeshift-incident fixes (Phase 8, December 2026).
+
+- [ ] **Approval bound to the plan**: a fingerprint of the exact plan (commands, targets, parameters) is approved, and the executor refuses a plan whose fingerprint differs. A changed plan needs a new approval.
+- [ ] **Re-checked before running**: the executor runs the safety check again itself, and re-resolves every path (links, mounts, protected places), refusing if anything changed since the approval.
+- [ ] **Results recorded**: what ran, its exit code, and for files exactly what moved where, stored in the audit log beside the approval.
+- [ ] **Filesystem safety, the rest**: exact target lists for every file-changing step, not just the Trash; reversible wherever practical.
+- [x] **The incident as a regression test**: the incident's own commands are refused, in tests that run with every build (done in Phase 8).
+
+## Phase 8.11 — System Knowledge
+
+**Goal:** MAVIS knows how the machine fits together and how it has changed. Read-only, so it comes before anything that acts on the system.
+
+- [ ] **Change history** (building on the Sentinel): kernel and driver versions at each boot, package updates, failed DKMS builds, boot and driver failures, recoveries, and which kernel and driver combinations last worked, kept in SQLite.
+- [ ] **Compatibility checks**: running and installed kernels, kernel headers, DKMS and other modules, NVIDIA module against driver, the CUDA the driver supports, the initramfs generator (mkinitcpio, dracut) and the bootloader in use. Found from the system, not hard-coded.
+- [ ] **Answers from it**: "why is my GPU not working?", "what changed since yesterday?", with what was checked.
+
+## Phase 8.12 — Privileged Service
+
+**Goal:** powerful administration without giving the model root. A separate Rust service runs as root and accepts only typed operations, never a command.
+
+- [ ] **The service**: listens on a socket for MAVIS's own user only (checked through the socket, not claimed), validates every request itself, and asks polkit for the user's password per operation. No "run this command" operation exists.
+- [ ] **Typed operations**, first: create, list and delete snapshots (Timeshift, Snapper); update the system; install and remove packages; restart, enable and disable services; rebuild the initramfs.
+- [ ] **Verified after running**: each operation states what it expects (the snapshot is gone, the package is at the new version, the module is built for the new kernel), checks it afterwards, and reports partial failures and recovery options.
+- [ ] **Installed by the installer** as a system service with its polkit policy; removed by `--uninstall`.
+- [ ] **Inspect and explain only**: partitions, filesystems and bootloader edits. MAVIS checks them, explains them and gives the exact commands, but doesn't run them.
+
+## Phase 8.13 — Update and Risk Intelligence
+
+**Goal:** before an update or a risky operation, MAVIS says what will change, what could go wrong and what to prepare; afterwards, it checks the system. Built on Phases 8.11 and 8.12.
+
+- [ ] **Updates read before they run**: the package manager's transaction (installed, upgraded, removed, replaced), dependency changes, and kernel, driver and DKMS changes flagged.
+- [ ] **Known regressions**: official announcements (Arch news and the like), release notes and issue reports, read as information, never instructions.
+- [ ] **Risky operations checked first**: before restoring a snapshot, the snapshot's kernel, modules, drivers and boot entries against the current ones; likewise kernel and driver changes and critical package removals.
+- [ ] **Risk classes with evidence**: *known issue* (a specific source or failed check), *potential risk*, *unknown*, *no issue detected*. Code decides the class from the evidence; the model only words it, and says why.
+- [ ] **Checked after the update**: modules built for the new kernel, initramfs regenerated, failed services, and what differs from the last working combination.
 
 ## Phase 9 — Skills Platform
 
