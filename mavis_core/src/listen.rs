@@ -127,6 +127,22 @@ pub fn config_text() -> Option<String> {
         .ok()
 }
 
+/// This computer's choices, written by `python -m mavis.choose`
+/// (~/.config/mavis/config/chosen.toml, or under MAVIS_CONFIG_DIR).
+fn chosen_text() -> Option<String> {
+    let root = std::env::var_os("MAVIS_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/mavis")))?;
+    std::fs::read_to_string(root.join("config/chosen.toml")).ok()
+}
+
+/// `key` under `[section]`: this computer's choice first, then config.toml.
+pub fn setting(section: &str, key: &str) -> Option<String> {
+    chosen_text()
+        .and_then(|t| read_setting(&t, section, key))
+        .or_else(|| config_text().and_then(|t| read_setting(&t, section, key)))
+}
+
 /// A switch: the environment variable when it's set ("1"/"true" or
 /// "0"/"false"), otherwise `key` under `[section]` in config.toml.
 pub fn switched_on(env_var: &str, section: &str, key: &str) -> bool {
