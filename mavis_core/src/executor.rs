@@ -940,11 +940,7 @@ impl TtsQueue {
         kill_rx: &mut mpsc::Receiver<()>,
         paused: &Arc<AtomicBool>,
     ) -> bool {
-        // Kokoro unless asked otherwise. Piper was the default, so the
-        // worker loaded Kokoro on every start and nothing ever used it.
-        let use_kokoro = std::env::var("MAVIS_TTS_ENGINE")
-            .map(|v| !v.eq_ignore_ascii_case("piper"))
-            .unwrap_or(true);
+        let use_kokoro = voice_engine() != "piper";
 
         let result = if use_kokoro {
             Self::play_kokoro(text, current_pid, kill_rx, paused).await
@@ -1249,6 +1245,17 @@ async fn spawn_audio_player(path: &Path) -> Result<tokio::process::Child> {
 }
 
 /// Run piper synthesis to a WAV file (no playback).
+/// Which voice speaks: MAVIS_TTS_ENGINE, else `[voice_out] engine` (as
+/// chosen for this computer), else Kokoro.
+pub fn voice_engine() -> String {
+    std::env::var("MAVIS_TTS_ENGINE")
+        .ok()
+        .or_else(|| crate::listen::setting("voice_out", "engine"))
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "kokoro".into())
+}
+
 async fn run_piper_to_file(text: &str, voice_model: &str, wav_path: &Path) -> Result<()> {
     let mut child = Command::new("piper")
         .args(&[
