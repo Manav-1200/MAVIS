@@ -2,7 +2,9 @@
 # TTS engine facade — delegates to Kokoro. Falls back to Piper if Kokoro fails.
 
 import os
+import sys
 import time
+from pathlib import Path
 
 
 def voice_engine(configured: str = "kokoro") -> str:
@@ -65,10 +67,12 @@ class TTSEngine:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             out_path = tmp.name
 
+        # Piper comes with the worker: beside its Python, even off PATH.
+        beside = Path(sys.executable).with_name("piper")
         try:
             subprocess.run(
                 [
-                    "piper",
+                    str(beside) if beside.exists() else "piper",
                     "--model",
                     model,
                     "--output_file",
