@@ -19,14 +19,31 @@ const UNHEALTHY_RESTART: u32 = 3;
 /// The Python module the worker runs as.
 pub const WORKER_MODULE: &str = "mavis.worker";
 
+/// The project's own environment, from mavis_core where MAVIS runs.
+const PROJECT_PYTHON: &str = "../.venv/bin/python3";
+
+/// The Python to run the worker with: MAVIS_PYTHON_PATH, else the project's
+/// environment, else the system's. Started without the variable, the
+/// system's Python has none of the worker's libraries.
+pub fn worker_python() -> String {
+    pick_python(std::env::var("MAVIS_PYTHON_PATH").ok(), std::path::Path::new(PROJECT_PYTHON).exists())
+}
+
+fn pick_python(configured: Option<String>, project_exists: bool) -> String {
+    match configured.filter(|p| !p.trim().is_empty()) {
+        Some(path) => path,
+        None if project_exists => PROJECT_PYTHON.to_string(),
+        None => "python3".to_string(),
+    }
+}
+
 pub struct WorkerBridge {
     lifecycle: Arc<tokio::sync::Mutex<WorkerLifecycle>>,
 }
 
 impl WorkerBridge {
     pub fn new() -> Self {
-        let python_path = std::env::var("MAVIS_PYTHON_PATH")
-            .unwrap_or_else(|_| "python3".to_string());
+        let python_path = worker_python();
         info!("WorkerBridge using Python interpreter: {}", python_path);
         Self {
             lifecycle: Arc::new(tokio::sync::Mutex::new(WorkerLifecycle::new(&python_path, WORKER_MODULE))),
@@ -164,4 +181,17 @@ async fn handle_event(lifecycle: &tokio::sync::Mutex<WorkerLifecycle>, event: &E
     }
     let _ = bus.publish(resp_event);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_python_prefers_the_setting_then_the_project() {
+        assert_eq!(pick_python(Some("/alpha/bin/python3".into()), true), "/alpha/bin/python3");
+        assert_eq!(pick_python(None, true), PROJECT_PYTHON);
+        assert_eq!(pick_python(Some("  ".into()), true), PROJECT_PYTHON);
+        assert_eq!(pick_python(None, false), "python3");
+    }
 }
