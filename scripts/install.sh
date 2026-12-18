@@ -231,17 +231,25 @@ main() {
         echo "${build:-cpu}" >"$marker"
     fi
 
-    # The voice (Kokoro) needs PyTorch. Its default download carries CUDA, about
-    # 3 GB; without CUDA here, the processor-only build is a fraction of that.
-    if [ "$build" != cuda ] && ! "$VENV/bin/python" -c 'import torch' 2>/dev/null; then
+    # The voice (Kokoro) needs PyTorch but runs on the processor; the language
+    # model reaches the card through llama.cpp. The standard PyTorch brings
+    # several GB of CUDA libraries that nothing here uses.
+    if ! "$VENV/bin/python" -c 'import torch' 2>/dev/null; then
         say "Installing PyTorch for the processor"
-        "$VENV/bin/pip" install --quiet torch --index-url https://download.pytorch.org/whl/cpu \
+        "$VENV/bin/pip" install --quiet --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
             || warn "The processor-only PyTorch didn't install; the standard one will be used."
     fi
 
     say "Installing the MAVIS worker"
-    "$VENV/bin/pip" install --quiet -e "$REPO/mavis_worker"
-    "$VENV/bin/python" -m spacy download en_core_web_sm >/dev/null 2>&1 || warn "The voice's English data didn't download; Kokoro fetches it on first use."
+    "$VENV/bin/pip" install --quiet --no-cache-dir -e "$REPO/mavis_worker"
+    # Kokoro's pronouncer brings spacy's transformer add-on, used only by the large
+    # English model. spacy loads every add-on it finds, and this one fails with
+    # current PyTorch, so it goes.
+    "$VENV/bin/pip" uninstall --quiet -y spacy-curated-transformers curated-transformers \
+        curated-tokenizers >/dev/null 2>&1 || true
+    # Through the function: spacy's own command loads the add-ons as well.
+    "$VENV/bin/python" -c "import spacy.cli; spacy.cli.download('en_core_web_sm')" >/dev/null 2>&1 \
+        || warn "The voice's English data didn't download; Kokoro fetches it on first use."
 
     # --- Models -------------------------------------------------------------------
 
