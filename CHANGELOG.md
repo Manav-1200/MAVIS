@@ -176,6 +176,7 @@ What changed in MAVIS, and why, in plain words.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
 **Fixed:**
+- Piper not found unless MAVIS was started from inside its own environment: both the core and the worker looked for it only on PATH, while the Piper that comes with the worker is in the worker's environment. They look there first now.
 - Lists cut to their first item: each numbered line counted as a sentence, so nine updates became one. A list is now said whole, as one sentence ("a, b and c").
 - Arrows read out ("46.2-3 → 46.2-4"): they're now said as "to".
 - The flat Piper voice playing while Kokoro sat loaded.
@@ -327,6 +328,7 @@ The yes/no word lists were replaced by the model.
 **How it got here:** a film's release date and ticket prices were made up. Saying "I can't look that up" stopped the guessing but wasn't the answer you wanted, so MAVIS now looks it up.
 
 **Fixed:**
+- With Parakeet hearing, MAVIS went online at every start to check the voice's files: Whisper, unused then and never downloaded, counted as missing, so MAVIS never switched to working offline. Only the models in use count now.
 - What a look-up found went to the small model with actions on offer, and it opened a video search instead of answering. Handing it to the work model then made answers take 10–18 seconds (loading the model, then thinking). Now the quick model tells the answer in words, with no actions to pick, in about a second.
 - "But what about Wi-Fi?" was looked up online, with your Wi-Fi network's name in the search.
 
@@ -365,6 +367,7 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Fixed:**
+- Started without `MAVIS_PYTHON_PATH` set, the worker ran on the system's Python, which has none of its libraries, and never started. It now uses the project's own `.venv` when the variable isn't set.
 - The worker's fallback settings, used only when `config/config.toml` is missing, still named a Llama 3.1 8B model and old timeouts. They now match `config.toml`.
 - MAVIS stopping mid-session: byte-index string slicing panicked on accented or curly characters, and the panic silently ended that subsystem. Every subsystem is now supervised and restarted.
 - One panic poisoning the event bus, an audio-thread deadlock, and a missing microphone taking down the whole process.
