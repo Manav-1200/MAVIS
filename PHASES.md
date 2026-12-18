@@ -1072,7 +1072,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 ## Phase 8.8 — Daily Use: Install and Older Hardware
 
-- [x] **One-command installer** *(2026-12-16)*: `scripts/install.sh` for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, a Python the voice supports (3.12 or 3.11, fetched with uv if the system has neither), the model runtime built for the card (CUDA, Vulkan or the processor), processor-only PyTorch without CUDA, the chooser, the build, a `mavis` command, menu entry and optional start at login; `--uninstall`. Tried end to end on Ubuntu 24.04 without a graphics card; not yet on Arch or Fedora.
+- [x] **One-command installer** *(2026-12-16)*: `scripts/install.sh` for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, a Python the voice supports (3.12 or 3.11, fetched with uv if the system has neither), the model runtime built for the card (CUDA, Vulkan or the processor), processor-only PyTorch for the voice, the chooser, the build, a `mavis` command, menu entry and optional start at login; `--uninstall`. Tried end to end on Ubuntu 24.04 without a graphics card; not yet on Arch or Fedora.
 - [x] **Older hardware** *(2026-12-16)*: the chooser fits processor and memory as well as the card, suggests Vulkan for older NVIDIA, Intel and AMD cards, offers a work model on the processor where memory allows, and chooses the voice (Piper on older computers).
 - [x] **Install with one line** *(2026-12-17)*, the way other desktop tools do: `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` and runs the installer, asking at the terminal; run again, it updates. Tried piped, fresh and as an update, on Ubuntu 24.04.
 - [ ] **Installer run on Arch** (the development machine), then Fedora.
@@ -1332,4 +1332,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-17*
+*Last updated: 2026-12-18*
