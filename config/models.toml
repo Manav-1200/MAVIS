@@ -144,4 +144,4 @@ name = "Whisper small.en"
 engine = "whisper"
 model = "small.en"
 size_gb = 0.5
-about = "The earlier engine. Needs the graphics card to be quick."
+about = "The earlier engine. Slower than Parakeet: about a second on the processor."
