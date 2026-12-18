@@ -1244,7 +1244,6 @@ async fn spawn_audio_player(path: &Path) -> Result<tokio::process::Child> {
     ))
 }
 
-/// Run piper synthesis to a WAV file (no playback).
 /// Which voice speaks: MAVIS_TTS_ENGINE, else `[voice_out] engine` (as
 /// chosen for this computer), else Kokoro.
 pub fn voice_engine() -> String {
@@ -1256,8 +1255,21 @@ pub fn voice_engine() -> String {
         .unwrap_or_else(|| "kokoro".into())
 }
 
+/// Piper beside the worker's Python (it comes with the worker), else
+/// whichever is on PATH.
+fn piper_program(python: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    Path::new(python)
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join("piper"))
+        .filter(|piper| exists(piper))
+        .unwrap_or_else(|| PathBuf::from("piper"))
+}
+
+/// Run piper synthesis to a WAV file (no playback).
 async fn run_piper_to_file(text: &str, voice_model: &str, wav_path: &Path) -> Result<()> {
-    let mut child = Command::new("piper")
+    let program = piper_program(&crate::bridge::worker_bridge::worker_python(), |p| p.exists());
+    let mut child = Command::new(program)
         .args(&[
             "--model",
             voice_model,
@@ -1419,6 +1431,15 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn piper_comes_from_the_workers_environment() {
+        let here = |p: &Path| p == Path::new("/alpha/.venv/bin/piper");
+        assert_eq!(piper_program("/alpha/.venv/bin/python3", here), PathBuf::from("/alpha/.venv/bin/piper"));
+        assert_eq!(piper_program("/beta/bin/python3", here), PathBuf::from("piper"));
+        // A bare name has no folder: never a file called piper in the current one.
+        assert_eq!(piper_program("python3", |_| true), PathBuf::from("piper"));
+    }
 
     #[test]
     fn a_search_that_found_nothing_is_no_failure() {
