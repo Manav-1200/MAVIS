@@ -72,17 +72,19 @@ def _cached(repo_id: str) -> bool:
     return snapshots.is_dir() and any(snapshots.iterdir())
 
 
-def _prefer_local_models(whisper_model: str, voice: str = "kokoro") -> None:
+def _prefer_local_models(whisper_model: str | None, voice: str = "kokoro") -> None:
     """
-    Work offline only when every model is already downloaded.
+    Work offline only when every model in use is already downloaded.
 
     Switching offline as soon as one model's weights are cached would stop
-    a newly chosen model from ever downloading.
+    a newly chosen model from ever downloading. Whisper counts only when it
+    hears (None while Parakeet does): Whisper's files, never fetched then,
+    would keep every start going online.
     """
     if os.environ.get("HF_HUB_OFFLINE") is not None:
         return
     needed = set() if voice_engine(voice) == "piper" else {"hexgrad/Kokoro-82M"}
-    if not Path(whisper_model).expanduser().exists():
+    if whisper_model and not Path(whisper_model).expanduser().exists():
         needed.add(STTEngine.repo_for(whisper_model))
     missing = sorted(r for r in needed if not _cached(r))
     if missing:
@@ -178,7 +180,6 @@ class WorkerServer:
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
         stt_model = self.config.get("stt.model", "small.en")
-        _prefer_local_models(stt_model, self.config.get("voice_out.engine", "kokoro"))
         # "auto": hearing on the graphics card while there's room (the quick
         # model beside it), on the processor while the work model needs the
         # room. On the processor alone it took 1.1–1.5 s of every answer.
@@ -188,6 +189,10 @@ class WorkerServer:
         parakeet = self._parakeet(share)
         if parakeet is not None:
             stt_device = "cpu"
+        _prefer_local_models(
+            None if parakeet is not None else stt_model,
+            self.config.get("voice_out.engine", "kokoro"),
+        )
         self.stt_engine = parakeet or STTEngine(
             model_size=stt_model,
             device="cpu" if stt_device == "auto" else stt_device,
