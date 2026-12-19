@@ -549,6 +549,11 @@ fn system_profile() -> Option<String> {
             let mut hints = String::new();
             if tools.contains(&"pacman") {
                 hints.push_str(" pacman -Qm lists packages not from the official repositories (the AUR); pacman -Qk checks installed packages have all their files.");
+                hints.push_str(" Which package a program comes from: pacman -Qo <program>; what a package is: pacman -Qi <package>.");
+            } else if tools.contains(&"apt") {
+                hints.push_str(" Which package a program comes from: dpkg -S /usr/bin/<program>; what a package is: apt show <package>.");
+            } else if tools.contains(&"dnf") {
+                hints.push_str(" Which package a program comes from: rpm -qf /usr/bin/<program>; what a package is: dnf info <package>.");
             }
             // Its folders under /run are the whole drive, the running system included.
             if tools.contains(&"timeshift") {
@@ -653,6 +658,9 @@ fn with_app_name(w: &WindowInfo, apps: &[AppEntry]) -> WindowInfo {
 fn app_owns(app: Option<&AppEntry>, words: &str, w: &WindowInfo) -> bool {
     let window_words = window_app_words(&w.app_name);
     match app {
+        // The window's app id is the app's desktop id or its window class:
+        // the desktop's own way of saying which app a window is.
+        Some(a) if [&a.id, &a.window_class].iter().any(|k| !k.is_empty() && k.eq_ignore_ascii_case(&w.app_name)) => true,
         Some(a) => {
             let binary = crate::util::split_command_line(&a.exec)
                 .into_iter()
@@ -980,6 +988,14 @@ fn action_menu(question_open: bool) -> Vec<String> {
 /// name or by kind ("the browser"). "Open About Desk" for "what is open on
 /// workspace one" is rejected: the model made it up.
 fn grounded(target: &str, said: &str, apps: &[AppEntry]) -> bool {
+    // An app's action: the app was named, and something of the action
+    // ("a private window in Surfy").
+    if let Some((app, action)) = target.split_once(':') {
+        let said_words = normalize(&said.to_lowercase());
+        let said_words: Vec<&str> = said_words.split_whitespace().collect();
+        return grounded(app, said, apps)
+            && normalize(&action.to_lowercase()).split_whitespace().any(|w| w.len() >= 3 && said_words.contains(&w));
+    }
     let clean = |s: &str| normalize(&s.to_lowercase());
     let said = clean(said);
     let said_words: std::collections::HashSet<&str> = said.split_whitespace().collect();
@@ -1037,6 +1053,11 @@ fn open_plan(target: &str, apps: &[AppEntry]) -> Step {
     if target.contains("://") {
         return open(target.to_string(), vec![]);
     }
+    // One of an app's own actions, named "App: Action".
+    if let Some(exec) = app_action(target, apps) {
+        let mut parts = crate::util::split_command_line(&exec).into_iter();
+        return open(parts.next().unwrap_or_default(), parts.collect());
+    }
     if looks_like_domain(target) {
         return open(format!("https://{}", target), vec![]);
     }
@@ -1059,6 +1080,15 @@ fn open_plan(target: &str, apps: &[AppEntry]) -> Step {
         return open(program, vec![]);
     }
     Err(format!("Nothing was opened: no installed app is called {}.", target))
+}
+
+/// The command for "App: Action", one of the actions an app's desktop
+/// entry gives ("Surfy: New Private Window").
+fn app_action(target: &str, apps: &[AppEntry]) -> Option<String> {
+    let (app, action) = target.split_once(':')?;
+    let app = find_named_app(app.trim(), apps)?;
+    let wanted = normalize(action.trim());
+    app.actions.iter().find(|(name, _)| normalize(name) == wanted).map(|(_, exec)| exec.clone())
 }
 
 /// A program of that name on PATH ("Steam" -> "steam"), for an app the
@@ -1279,21 +1309,7 @@ fn close_by_kind(target: &str, windows: &[WindowInfo], apps: &[AppEntry]) -> Opt
     if of_kind.is_empty() {
         return None;
     }
-    let windows_of = |a: &AppEntry| -> Vec<u64> {
-        let binary = crate::util::split_command_line(&a.exec)
-            .into_iter()
-            .next()
-            .map(|b| normalize(b.rsplit('/').next().unwrap_or(&b)))
-            .unwrap_or_default();
-        windows
-            .iter()
-            .filter(|w| {
-                let words = window_app_words(&w.app_name);
-                words == binary || words == normalize(&a.name)
-            })
-            .filter_map(|w| w.id)
-            .collect()
-    };
+    let windows_of = |a: &AppEntry| -> Vec<u64> { windows.iter().filter(|w| app_owns(Some(a), "", w)).filter_map(|w| w.id).collect() };
     let open: Vec<(&AppEntry, Vec<u64>)> =
         of_kind.into_iter().map(|a| (a, windows_of(a))).filter(|(_, ids)| !ids.is_empty()).collect();
     match open.as_slice() {
@@ -2499,6 +2515,8 @@ impl Planner {
     async fn targets(&self) -> Vec<String> {
         let wm = self.working.read().await;
         let mut names: Vec<String> = self.apps.iter().map(|a| a.name.clone()).collect();
+        // And what each can do by itself: "Surfy: New Private Window".
+        names.extend(self.apps.iter().flat_map(|a| a.actions.iter().map(move |(action, _)| format!("{}: {}", a.name, action))));
         names.extend(wm.open_windows.iter().map(|w| with_app_name(w, &self.apps).app_name));
         names.sort();
         names.dedup();
@@ -5280,6 +5298,30 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), ACTIONS.len(), "names are unique");
+    }
+
+    /// Apps are known by the desktop's own means: a window by its app id or
+    /// class, whatever the program or name; an app's actions open by name.
+    #[test]
+    fn apps_are_known_by_their_desktop_entries() {
+        let surfy = AppEntry {
+            name: "Surfy".into(),
+            exec: "flatpak run org.example.Surfy".into(),
+            id: "org.example.Surfy".into(),
+            window_class: "SurfyMain".into(),
+            actions: vec![("New Private Window".into(), "flatpak run org.example.Surfy --private".into())],
+            ..Default::default()
+        };
+        let window = |app: &str| window(app, "alpha", 1, false);
+        assert!(app_owns(Some(&surfy), "", &window("org.example.Surfy")), "by its id, though it runs through flatpak");
+        assert!(app_owns(Some(&surfy), "", &window("surfymain")), "by its window class");
+        assert!(!app_owns(Some(&surfy), "", &window("org.example.Other")));
+
+        let apps = [surfy];
+        let plan = open_plan("Surfy: New Private Window", &apps).unwrap();
+        assert_eq!((plan[0]["target"].as_str(), plan[0]["args"][2].as_str()), (Some("flatpak"), Some("--private")));
+        assert!(grounded("Surfy: New Private Window", "open a private window in surfy", &apps));
+        assert!(!grounded("Surfy: New Private Window", "open surfy", &apps), "nothing of the action was said");
     }
 
     #[test]
