@@ -1077,7 +1077,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 - [x] **Install with one line** *(2026-12-17)*, the way other desktop tools do: `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` and runs the installer, asking at the terminal; run again, it updates. Tried piped, fresh and as an update, on Ubuntu 24.04.
 - [ ] **Installer run on Arch** (the development machine), then Fedora.
 - [ ] **Run on an older laptop** (4-core 10th-gen i5, 8 GB, MX230): speeds and memory measured, not estimated.
-- [ ] **The 2B/4B split**: the quick model handles routine system jobs (updates, installs, package checks, logs); the work model handles project work; a job is handed to the work model after two failed tries. Decision recorded in DECISIONS.
+- [x] **The 2B/4B split** *(2026-12-19, decided)*: everyday things on the quick model (replies, named actions such as volume, apps, windows, media and settings, look-ups told in words, the yes check); projects and heavier jobs on the work model, which includes every job that runs commands (updates, installs and logs among them), because choosing commands is where the small model went wrong. See [DECISIONS §4](DECISIONS.md#4-models).
 
 ## Phase 8.9 — Software Control
 
@@ -1332,4 +1332,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-18*
+*Last updated: 2026-12-19*
