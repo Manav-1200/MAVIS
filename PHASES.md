@@ -1083,8 +1083,8 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 **Goal:** MAVIS knows precisely what each program is and controls it through the program's own means, never its files. No app names in code: everything is learned from the standards the desktop already provides.
 
-- [ ] **Identifying software**: desktop entries (name, kind of app, its own actions), the package manager (what a package is, which package owns a program), and the compositor's open windows (which window is which).
-- [ ] **Learning a program's commands** from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--delete`, not its folders).
+- [x] **Identifying software** *(2026-12-19)*: desktop entries (name, kind of app and its search words, its own actions, `TryExec` for entries left behind), the package manager (which package owns a program, what a package is, through its own commands), and the compositor's open windows (which window is which, by desktop id and window class). Not yet heard on hardware.
+- [ ] **Learning a program's commands** from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--create`, not its folders).
 - [ ] **Media in any app** through MPRIS: what's playing (title, site or artist, length), play, pause, next, seek ("skip the intro").
 - [ ] **Browser bridge**: a small extension and native-messaging host, for Firefox-type and Chromium-type browsers, found by their files, not names. Exact tabs by title and address: open, close, switch, mute; asks which when several match. The Firefox extension is signed once with a Mozilla account.
 - [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus; inside an app, sending, buying, posting or deleting goes to the bubble.
@@ -1332,4 +1332,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-19*
+*Last updated: 2026-12-20*
