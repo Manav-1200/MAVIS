@@ -1405,6 +1405,15 @@ pub struct Planner {
     /// A command of this request failed: nothing more of it runs as root
     /// unless they ask again themselves.
     failed: std::sync::atomic::AtomicBool,
+    /// How many of this task's steps failed: after two, the work model
+    /// takes over a small job.
+    failures: std::sync::atomic::AtomicUsize,
+    /// This task runs a command that isn't a small job: its steps are the
+    /// work model's.
+    heavy: std::sync::atomic::AtomicBool,
+    /// The request as last sent to the model, to ask the work model the
+    /// same when the quick one picked commands too big for it.
+    asked: std::sync::Mutex<Option<serde_json::Value>>,
     /// They agreed to the plan for this request, said back to them first.
     agreed: std::sync::atomic::AtomicBool,
     /// The app the step just done launched, and the step waiting for its
@@ -1503,6 +1512,9 @@ impl Planner {
             steps_left: std::sync::Mutex::new(std::collections::VecDeque::new()),
             task: std::sync::atomic::AtomicBool::new(false),
             failed: std::sync::atomic::AtomicBool::new(false),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+            heavy: std::sync::atomic::AtomicBool::new(false),
+            asked: std::sync::Mutex::new(None),
             agreed: std::sync::atomic::AtomicBool::new(false),
             launched: std::sync::Mutex::new(None),
             after_window: std::sync::Mutex::new(None),
@@ -1677,6 +1689,7 @@ impl Planner {
             self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
             self.task.store(false, std::sync::atomic::Ordering::SeqCst);
             self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.failures.store(0, std::sync::atomic::Ordering::SeqCst);
             self.agreed.store(false, std::sync::atomic::Ordering::SeqCst);
             self.drop_steps();
         }
@@ -1724,12 +1737,7 @@ impl Planner {
         let targets = self.targets().await;
         // One call: the model replies, or calls one of the actions listed
         // from code. The system prompt lives in Python.
-        self.bus.publish(Event {
-            id: uuid::Uuid::new_v4(),
-            timestamp: chrono::Utc::now(),
-            source: "planner".to_string(),
-            event_type: EventType::WorkerRequest,
-            payload: serde_json::json!({
+        let payload = serde_json::json!({
                 "request_type": "chat",
                 "text": intent,
                 "intent_id": event.id.to_string(),
@@ -1744,7 +1752,14 @@ impl Planner {
                 "apps": self.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 // What an app argument may be: installed apps and open windows.
                 "targets": targets,
-            }),
+        });
+        *self.asked.lock().unwrap_or_else(|p| p.into_inner()) = Some(payload.clone());
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "planner".to_string(),
+            event_type: EventType::WorkerRequest,
+            payload,
         });
         self.acknowledge_if_slow(event.id);
         Ok(())
@@ -1971,7 +1986,10 @@ impl Planner {
             );
             return self.report(said, &fact).await;
         }
-        info!("Planner: task step {} done — the work model picks the next", step);
+        // Small jobs stay with the quick model until two steps have failed.
+        let quick = !self.heavy.load(std::sync::atomic::Ordering::SeqCst)
+            && self.failures.load(std::sync::atomic::Ordering::SeqCst) < 2;
+        info!("Planner: task step {} done — the {} model picks the next", step, if quick { "quick" } else { "work" });
         let note = format!(
             "[Not from the user. They asked: \"{}\". What has happened so far: {} If any of it is still to do, call the next step now; try another way if a step failed, but never with root (sudo) and never by deleting anything. If it's all done, or it can't be done, tell them in your own words what you did and how it went.]",
             said, all
@@ -1988,6 +2006,7 @@ impl Planner {
                 "text": said,
                 "intent_id": request,
                 "task": true,
+                "model": if quick { "quick" } else { "work" },
                 "messages": [{"role": "user", "content": note}],
                 "max_tokens": 160,
                 "temperature": 0.3,
@@ -2284,6 +2303,9 @@ impl Planner {
             // Its output is told once it has run.
             "run_command" => {
                 let command = with_root(arg);
+                if !crate::safety::risk::small_job(&command) {
+                    self.heavy.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 // After a failed step, the model went on to sudo by itself.
                 let root = crate::safety::risk::needs_root(&command);
                 if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -2375,6 +2397,7 @@ impl Planner {
                 let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
                 if !ok && !found_nothing {
                     self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.failures.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
                 if self.in_task() && !self.has_steps_left() && (ok || !as_root) {
                     self.task_next(&said, fact).await;
@@ -3035,6 +3058,24 @@ impl Planner {
                 let action = payload.get("command").and_then(|v| v.as_str()).unwrap_or_default();
                 let call = payload.get("call").and_then(|v| v.as_str()).unwrap_or(action);
                 info!("Planner: model chose \"{}\" for \"{}\"", action.replace('\n', " → "), text);
+                // The quick model picks small jobs' commands itself; for
+                // anything bigger, the work model is asked the same.
+                let commands: Vec<&str> = action.lines().filter_map(|l| l.trim_start().strip_prefix("run_command ")).collect();
+                if payload["quick"].as_bool() == Some(true) && commands.iter().any(|c| !crate::safety::risk::small_job(&with_root(c))) {
+                    let asked = self.asked.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    if let Some(mut asked) = asked.filter(|a| a["intent_id"] == payload["intent_id"] || payload["intent_id"].is_null()) {
+                        info!("Planner: more than a small job — the work model picks the commands");
+                        asked["model"] = "work".into();
+                        self.bus.publish(Event {
+                            id: uuid::Uuid::new_v4(),
+                            timestamp: chrono::Utc::now(),
+                            source: "planner".to_string(),
+                            event_type: EventType::WorkerRequest,
+                            payload: asked,
+                        });
+                        return Ok(());
+                    }
+                }
                 // One call for each part of the request: the first runs now,
                 // the rest in turn as each one before it works.
                 // Said while MAVIS was asking, but not the answer: something
@@ -3047,13 +3088,17 @@ impl Planner {
                     self.task.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.told.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.failures.store(0, std::sync::atomic::Ordering::SeqCst);
                     self.agreed.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.tried.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     self.steps.store(0, std::sync::atomic::Ordering::SeqCst);
                     *self.last_said.lock().unwrap_or_else(|p| p.into_inner()) = text.to_string();
                 }
                 // Commands make it a task, worked through step by step.
-                if action.lines().any(|l| l.trim_start().starts_with("run_command ")) {
+                if !commands.is_empty() {
+                    if !self.in_task() {
+                        self.heavy.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
                     self.task.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 let mut parts = split_calls(action, call).into_iter();
@@ -4231,6 +4276,40 @@ mod tests {
         }
     }
 
+    /// Small jobs (look-ups, logs, updates, installs) stay with the quick
+    /// model until two steps fail; anything bigger is the work model's, and
+    /// the quick model's pick of it is asked of the work model instead.
+    #[tokio::test]
+    async fn small_jobs_stay_with_the_quick_model() {
+        let (planner, mut rx, dir) = planner_with_pending_change("small");
+        let model_for = |rx: &mut tokio::sync::broadcast::Receiver<Event>| {
+            let asked = drain(rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).expect("a request to the model");
+            asked.payload["model"].as_str().unwrap_or_default().to_string()
+        };
+        let said = "check the error log";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("run_command journalctl -b -p err", said)).await.unwrap();
+        planner.handle_event(command_ran("journalctl -b -p err", false, "exit 2: alpha")).await.unwrap();
+        assert_eq!(model_for(&mut rx), "quick", "one failure: still the quick model");
+        planner.handle_event(model_did("run_command journalctl -p err", said)).await.unwrap();
+        planner.handle_event(command_ran("journalctl -p err", false, "exit 2: beta")).await.unwrap();
+        assert_eq!(model_for(&mut rx), "work", "two failures: the work model takes over");
+
+        // The quick model picked a project command: asked of the work model.
+        let said = "build the alpha project";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        let mut quick = model_did("run_command cargo build --release", said);
+        quick.payload["quick"] = true.into();
+        planner.handle_event(quick).await.unwrap();
+        let sent = drain(&mut rx);
+        assert!(sent.iter().all(|e| e.event_type != EventType::PlanReady), "not run as the quick model picked it");
+        let again = sent.iter().find(|e| e.event_type == EventType::WorkerRequest).expect("asked again");
+        assert_eq!((again.payload["model"].as_str(), again.payload["text"].as_str()), (Some("work"), Some(said)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A request that needs commands is a task: after each step, failed or
     /// not, the work model sees everything so far and picks the next step;
     /// the same check may run again; a closed password box ends it.
@@ -4248,7 +4327,7 @@ mod tests {
         assert_eq!(plans(&mut rx).len(), 1);
         planner.handle_event(command_ran("pacman -Si alphawm", true, "Name : alphawm")).await.unwrap();
         let asked = next(&mut rx);
-        assert_eq!(asked.payload["task"], true, "the work model picks the next step");
+        assert_eq!(asked.payload["task"], true, "the model picks the next step");
         let note = asked.payload["messages"][0]["content"].as_str().unwrap();
         assert!(note.contains(said) && note.contains("Name : alphawm") && note.contains("next step"), "{}", note);
         assert!(!asked.payload["actions"].as_array().unwrap().is_empty());
