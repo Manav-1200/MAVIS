@@ -552,7 +552,7 @@ fn system_profile() -> Option<String> {
             }
             // Its folders under /run are the whole drive, the running system included.
             if tools.contains(&"timeshift") {
-                hints.push_str(" Snapshots are handled only with timeshift itself: sudo timeshift --list, sudo timeshift --delete --snapshot NAME; never touch its folders under /run.");
+                hints.push_str(" Snapshots are handled only with timeshift itself: sudo timeshift --list to see them, sudo timeshift --create to make one. Deleting or restoring one is theirs to do in Timeshift; never touch its folders under /run.");
             }
             if tools.contains(&"nvidia-smi") {
                 hints.push_str(" nvidia-smi shows what the graphics card is doing and its memory.");
@@ -2285,7 +2285,7 @@ impl Planner {
             "run_command" => {
                 let command = with_root(arg);
                 // After a failed step, the model went on to sudo by itself.
-                let root = command.starts_with("pkexec ") || command.starts_with("sudo ");
+                let root = crate::safety::risk::needs_root(&command);
                 if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AFTER_FAILURE.to_string());
                 }
