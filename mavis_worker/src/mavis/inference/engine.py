@@ -932,6 +932,17 @@ class LlamaEngine:
                     checked = bool(names) and all(n in QUICK_DO for n in names)
                     if quick_only or (asked and look_ups) or checked:
                         return self._result(quick, started)
+                    # Commands are kept as picked: the core runs small jobs
+                    # (logs, look-ups, updates, installs) from the quick
+                    # model, and asks the work model for anything bigger.
+                    if (
+                        hand_over
+                        and "run_command" in names
+                        and all(n == "run_command" or n not in THINK_FIRST for n in names)
+                    ):
+                        result = self._result(quick, started)
+                        result["quick_command"] = True
+                        return result
                     # Wanting words ("tell me a joke") may end in words.
                     kind = "function" if wants == "do" else "think"
                     if hand_over:
