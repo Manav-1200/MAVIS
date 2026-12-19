@@ -58,6 +58,31 @@ fn browser_profile(path: &Path, home: &Path) -> bool {
     false
 }
 
+/// Whether `path` holds a project with its history (a `.git` folder) a few
+/// levels down: trashing that is asked about first.
+pub fn holds_repository(path: &Path) -> bool {
+    let mut left = vec![(path.to_path_buf(), 0)];
+    let mut seen = 0;
+    while let Some((dir, depth)) = left.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 5_000 {
+                return false;
+            }
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                if entry.file_name() == ".git" {
+                    return true;
+                }
+                if depth < 4 {
+                    left.push((entry.path(), depth + 1));
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Folders that are build output or caches wherever they are.
 const REBUILT: &[&str] = &["target", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle", ".next"];
 
