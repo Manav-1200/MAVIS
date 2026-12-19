@@ -433,6 +433,7 @@ class WorkerServer:
                     max_tokens,
                     temperature,
                     task=bool(payload.get("task")),
+                    model=payload.get("model", ""),
                     halt=halt,
                 ),
             )
@@ -445,6 +446,8 @@ class WorkerServer:
                         "command": result["action"],
                         "call": result.get("call", ""),
                         "text": payload.get("text", ""),
+                        # Picked by the quick model: the core checks it's a small job.
+                        "quick": bool(result.get("quick_command")),
                     }
                 )
 
@@ -588,12 +591,38 @@ class WorkerServer:
         return self.builtin
 
     def _answer(
-        self, messages, grammar, actions, answering, max_tokens, temperature, task=False, halt=None
+        self,
+        messages,
+        grammar,
+        actions,
+        answering,
+        max_tokens,
+        temperature,
+        task=False,
+        model="",
+        halt=None,
     ) -> dict:
         """The built-in model answers; what it hands over goes to the work model.
-        A task's next step is always the work model's: it thinks over what
-        happened so far, then calls the next step or answers. `halt` ends
-        it early ("stop")."""
+        A task's next step is thought over by the model the core names
+        (`model`): the quick one for small jobs, else the work model. A
+        request the core sends back with "work" goes straight to the work
+        model. `halt` ends it early ("stop")."""
+        quick = self.builtin is not None and not self.engine.is_loaded
+        if task and actions and grammar and model == "quick" and quick:
+            with Usage("quick model"):
+                result = self.builtin.work(
+                    messages, grammar, "step", max_tokens, temperature, halt=halt
+                )
+            return self._kept(result, messages, grammar, actions, max_tokens, temperature, halt)
+        if not task and actions and grammar and model == "work":
+            print("[worker] More than a small job — the work model picks", flush=True)
+            self._room_for_work()
+            self.work_last_used = time.time()
+            with Usage("work model"):
+                result = self.engine.work(
+                    messages, grammar, "function", max_tokens, temperature, halt=halt
+                )
+            return self._kept(result, messages, grammar, actions, max_tokens, temperature, halt)
         if task and actions and grammar:
             self._room_for_work()
             self.work_last_used = time.time()
