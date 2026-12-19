@@ -206,17 +206,19 @@ What changed in MAVIS, and why, in plain words.
 ### Safety and permissions
 
 **Now:**
-- **Nothing is deleted with a command.** `rm`, `rmdir`, `unlink`, `shred` and `find -delete` are refused. Deleting is the new `trash` action: one thing in the home folder goes to the Trash, the question says how many files and how much it holds, and "undo" puts it back.
+- **Nothing is deleted with a command.** `rm`, `rmdir`, `unlink`, `shred`, `find -delete`, `--delete` options and tools' own deletes are refused, however they're written. Deleting is the new `trash` action: one thing in the home folder goes to the Trash, the question says how many files and how much it holds, and "undo" puts it back.
 - **Commands only change the home folder** (and `/tmp`). Paths are resolved, links included; a drive mounted inside the home folder, `/run`, `/mnt`, `/media` and the system's folders are refused. The package managers, `systemctl` and `timeshift` are exempt.
-- **Root never comes with deleting or overwriting**, and after a failed step a task never goes on as root by itself.
+- **Root never comes with deleting or overwriting,** nor with code nobody can read first, and after a failed step a task never goes on as root by itself.
+- **Scripts and code inside a command are asked in code's words, with a click.** A command whose program comes from a variable is refused.
+- **Partitions, filesystems, boot and snapshots are only looked at;** a new snapshot can still be made. Package tools are never told to skip their own checks.
 - **Commands without root run in a sandbox** (bubblewrap) where only the home folder, `/tmp` and the session's runtime folder can be written to. Without bubblewrap, a warning says so at the first command.
 - **Risky questions open a chat bubble beside the orb,** its tail pointing at the orb: what you said, then every file that would go with its size, or the whole command, why it's asked, and two buttons. It's sized from the orb and its list scrolls. The yes is a click; a no still counts by voice. Without the overlay or a font, it's speech, a notification and a spoken yes as before.
 - **A job says its plan back first.** Partway through a job, nothing is changed until you've agreed to a plan that names what will change. MAVIS is told to look before acting, to change only what you named or it just looked up, and to ask which one when your words could mean more than one thing.
-- **Moving your own files to the Trash doesn't ask;** dot files (settings and app data) do, in the bubble. Keys, passwords, browser profiles, `.git` folders and MAVIS's memory are never trashed. A new `find_space` look-up lists caches, build output, old installers and logs that could go, biggest first, and moves nothing. The file kinds and the Trash are one module, `safety/files.rs`.
+- **Moving your own files to the Trash doesn't ask;** dot files (settings and app data) do, in the bubble. Keys, passwords, browser profiles, `.git` folders and MAVIS's memory are never trashed, and a folder holding a project's history is asked about first. A new `find_space` look-up lists caches, build output, old installers and logs that could go, biggest first, and moves nothing. The file kinds and the Trash are one module, `safety/files.rs`.
 - **Only what you asked about goes to the Trash.** A word of the file's name has to be one you said ("the old logs" covers `2026-01.log`), or you asked for everything in its folder. Anything else the model picks is refused before it's asked about, and it's told to say what it would move instead.
 - **Commands have no internet unless they run a program that needs it** (`git push`/`pull`, `curl`, `ssh`, `ping`…), and those are always asked about in code's words: "sends data over the internet" for uploads and pushes, "uses the internet" otherwise, never a repeated request as the yes. Code run inside a command (`sh -c`, `xargs`, `$(…)`) that reaches a network program is asked about as unknown. Package tools and interface views (`pacman`, `checkupdates`, `ip`) get the network without a question of their own.
-- **Risky questions are asked in code's words** (score 6 and above): the exact command, or what would go to the Trash, said aloud and shown as a notification.
-- **Timeshift is handled only with its own commands**; the model is told never to touch its folders under `/run`.
+- **Risky questions are asked in code's words** (score 6 and above): the exact command, or what would go to the Trash, said aloud and shown as a notification. Every command is, whatever its score, and it's shown whole.
+- **Timeshift is handled only with its own commands, to look or make a snapshot**; the model is told never to touch its folders under `/run`.
 - **Every plan is scored by fixed rules and recorded** before anything runs:
   - Commands that only read, and easily undone settings (volume, brightness, Bluetooth, Wi-Fi, media, workspaces), run without asking.
   - Anything else asks once; one yes runs it. Overwriting, moving, ending processes and root need a spoken yes, not a tap.
@@ -238,6 +240,13 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- Deleting by command could still get through written another way: escaped (`\rm`), quoted (`r''m`), behind a variable (`r=rm; $r -rf ~`), or through a tool's own delete (`rsync --delete`, `gio remove`, `crontab -r`, `btrfs subvolume delete`). All are refused now, and so is any command whose program comes from a variable.
+- `sudo timeshift --delete`, `--delete-all` and `--restore` were asked about like an update, and a yes ran them: root deleting backups, or restoring over the running system. Partitions, filesystems, boot and snapshots are now only looked at; making a new snapshot is still fine.
+- Scripts and code inside a command (`python3 -c …`, `bash build.sh`, `./build.sh`, `cat x | sh`) were asked in the model's words, like any plain command, and could run as root. They're asked in code's words with a click now, and never as root.
+- Package commands that skip the package manager's own checks (`pacman -Rdd`, `--nodeps`, `--overwrite`, forcing out essential packages) were asked about like any install. They're refused: that's how a system stops starting.
+- Plain commands (score 4) were asked about in the model's words, the way the incident's command was described as wiping an old backup. Every command is now asked in its own words and shown whole, in the bubble or the notification; a long one was cut short in both.
+- "No root after a failed step" only noticed `sudo` or `pkexec` at the very start: `cd /x && sudo …` or `doas …` slipped past it. Root is found anywhere in the command now, as whole words.
+- A folder holding a project's history (a `.git` inside) went to the Trash without asking, history and all. It's asked about first now.
 - Asked to replace a Timeshift snapshot, the work model deleted `/run/timeshift/…/backup/@`, which was the running system, and the user's home folder with it. Its next step, `sudo rm -rf` on the whole mount, was held with a question that called it wiping an old backup. Deleting by command is now refused everywhere, changes outside the home folder are refused, root never deletes, the question is written by code, and commands run in a sandbox.
 - A failed step in a task leading the model on to `sudo`.
 - The worker couldn't be installed on Python 3.13 or newer (Arch and Fedora's default): Kokoro, the voice, is only published for 3.10 to 3.12. The worker now says so in its requirements, and the installer uses Python 3.12 or 3.11, fetching one with uv into the home folder where the system has neither.
