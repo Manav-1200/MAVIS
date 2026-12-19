@@ -263,6 +263,29 @@ const SYSTEM_TOOLS: &[&str] = &[
     "snapper",
 ];
 
+/// Package managers: what installs, updates and looks up software.
+const PACKAGE_MANAGERS: &[&str] = &["pacman", "paru", "yay", "apt", "apt-get", "dnf", "yum", "zypper", "flatpak", "snap"];
+
+/// A small job, for the quick model: a command that only reads (logs,
+/// package look-ups, the system's state), or installs or updates software
+/// through its package manager. Removing software, and everything else,
+/// is the work model's. This only chooses the model: what may run is
+/// still the gate's to decide.
+pub fn small_job(command: &str) -> bool {
+    if only_reads(command) {
+        return true;
+    }
+    if !system_tool(command) {
+        return false;
+    }
+    let Some((program, args)) = split_outside_quotes(command).first().and_then(|s| real_program(s)) else { return false };
+    let removes = args.iter().any(|a| {
+        (a.starts_with('-') && !a.starts_with("--") && a[1..].starts_with('R'))
+            || ["remove", "purge", "autoremove", "erase", "uninstall", "--remove"].contains(&a.as_str())
+    });
+    PACKAGE_MANAGERS.contains(&program.as_str()) && !removes
+}
+
 /// A command that is one system tool, run as root or not.
 fn system_tool(command: &str) -> bool {
     let parts = split_outside_quotes(command);
@@ -1242,6 +1265,26 @@ mod tests {
 
     /// Deleting stays refused however it's written: escaped, quoted, behind
     /// a variable, or through a tool's own delete.
+    /// Logs, look-ups, updates and installs are small jobs, for the quick
+    /// model; removing software and project work aren't.
+    #[test]
+    fn small_jobs_are_reading_updating_and_installing() {
+        for small in [
+            "checkupdates",
+            "pacman -Qi alpha",
+            "journalctl -b -p err | tail -20",
+            "pkexec pacman -Syu --noconfirm",
+            "sudo apt install -y alpha",
+            "flatpak update -y",
+            "systemctl status alphad",
+        ] {
+            assert!(small_job(small), "{}", small);
+        }
+        for heavy in ["pkexec pacman -Rns --noconfirm alpha", "sudo apt remove alpha", "cargo build --release", "git commit -m alpha", "mv ~/alpha ~/beta"] {
+            assert!(!small_job(heavy), "{}", heavy);
+        }
+    }
+
     #[test]
     fn root_is_found_anywhere_in_a_command() {
         for root in ["sudo pacman -Syu", "cd /tmp && sudo make install", "doas pacman -Syu", "run0 systemctl restart alphad", "pkexec alpha"] {
