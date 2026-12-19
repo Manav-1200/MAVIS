@@ -96,6 +96,7 @@ fn collect_shortcuts(dir: &std::path::Path, out: &mut Vec<AppEntry>, depth: u8) 
             opens_links: false,
             opens: Vec::new(),
             kinds: Vec::new(),
+            ..Default::default()
         });
     }
 }
