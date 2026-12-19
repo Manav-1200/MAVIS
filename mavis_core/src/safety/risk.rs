@@ -69,22 +69,191 @@ fn is_pipe_to_shell(collapsed: &str) -> bool {
 const DESTRUCTIVE_TOKENS: &[&str] = &[
     "rm ", "rmdir", "mv ", "cp ", "tee ", "sed -i", "dd ", "chmod ", "chown ", "truncate", "shred", "kill ", "pkill", "killall",
     "reset --hard", "git clean", "clean -f", "push --force", "push -f", "--force-with-lease", "drop table", "delete from",
+    // Replacing a file with a link, and git throwing away uncommitted work.
+    "ln ", "checkout -- ", "checkout .", "git restore", "stash drop", "stash clear",
 ];
 
-const ELEVATED_TOKENS: &[&str] = &["sudo ", "doas ", "pkexec ", "su -"];
+const ELEVATED_TOKENS: &[&str] = &["sudo ", "doas ", "pkexec ", "su -", "run0 "];
+
+/// Whether a command asks for root anywhere in it, not only at the start
+/// (`cd /x && sudo …`, `doas …`).
+pub fn needs_root(command: &str) -> bool {
+    // As whole words: "visudo" or "pseudo" aren't sudo.
+    let words = command.to_lowercase().replace(|c: char| ";|&()`$".contains(c), " ");
+    let spaced = format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    ELEVATED_TOKENS.iter().any(|t| spaced.contains(&format!(" {}", t)))
+}
 
 /// Programs that delete files. The model never runs them, however it's
 /// asked: deleting goes through the trash action, which can be undone. An
 /// `rm -rf` through Timeshift's view of the whole drive deleted a home folder.
 const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "srm", "wipe"];
 
+/// Programs that delete through a verb of their own: (program, verbs).
+const DELETING_VERBS: &[(&str, &[&str])] = &[
+    ("gio", &["remove", "rm", "trash"]),
+    ("snapper", &["delete", "rm", "remove", "cleanup", "delete-config"]),
+    ("crontab", &["-r"]),
+    ("lvremove", &[""]),
+    ("vgremove", &[""]),
+    ("pvremove", &[""]),
+];
+
 /// Whether a command deletes, anywhere in it: in a pipeline, after `xargs`,
-/// inside `sh -c '…'` or `$(…)`, or as `find -delete`.
+/// inside `sh -c '…'` or `$(…)`, behind a variable (`r=rm`), quoted or
+/// escaped (`r''m`, `\rm`), as `find -delete`, or with a `--delete…` option
+/// (rsync, timeshift).
 fn deletes(command: &str) -> bool {
-    command
-        .split(|c: char| c.is_whitespace() || ";|&()`$<>{}".contains(c))
-        .map(|t| t.trim_matches(|c| c == '\'' || c == '"'))
-        .any(|t| t == "-delete" || DELETERS.contains(&t.rsplit('/').next().unwrap_or(t)))
+    let tokens: Vec<String> = command
+        .split(|c: char| c.is_whitespace() || ";|&()`$<>{}=".contains(c))
+        .map(|t| t.chars().filter(|c| !"'\"\\".contains(*c)).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let name = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
+    tokens.iter().any(|t| {
+        t == "-delete" || t.starts_with("--delete") || t == "--remove-source-files" || DELETERS.contains(&name(t).as_str())
+    }) || tokens.iter().enumerate().any(|(i, t)| {
+        let verb = tokens.get(i + 1).map(String::as_str).unwrap_or("");
+        DELETING_VERBS.iter().any(|(program, verbs)| name(t) == *program && (verbs.contains(&verb) || verbs.contains(&"")))
+    }) || tokens.windows(3).any(|w| name(&w[0]) == "btrfs" && w[1].starts_with("sub") && w[2] == "delete")
+}
+
+/// Partitions, filesystems, boot and snapshots: MAVIS only looks at them,
+/// and makes new snapshots. Each program with the arguments that only show
+/// or add a snapshot ("" for none at all).
+const DISK_TOOLS: &[(&str, &[&str])] = &[
+    ("fdisk", &["-l", "--list"]),
+    ("sfdisk", &["-l", "--list", "-d", "--dump", "-J", "--json"]),
+    ("parted", &["-l", "--list", "print"]),
+    ("sgdisk", &["-p", "--print"]),
+    ("gdisk", &["-l"]),
+    ("cfdisk", &[]),
+    ("cgdisk", &[]),
+    ("wipefs", &["", "-n", "--no-act", "-J", "--json", "-i", "--noheadings"]),
+    ("mkswap", &[]),
+    ("swapon", &["", "--show", "-s", "--summary"]),
+    ("swapoff", &[]),
+    ("mount", &[""]),
+    ("umount", &[]),
+    ("losetup", &["", "-l", "--list", "-a", "--all"]),
+    ("grub-install", &[]),
+    ("grub-mkconfig", &[]),
+    ("update-grub", &[]),
+    ("mkinitcpio", &["-L", "--listhooks", "-H", "--hookhelp"]),
+    ("dracut", &["--list-modules"]),
+    ("efibootmgr", &["", "-v", "--verbose"]),
+    ("bootctl", &["", "status", "list", "is-installed"]),
+    ("cryptsetup", &["status", "luksDump", "isLuks"]),
+    ("btrfs", &["list", "show", "get-default", "df", "usage", "du", "stats", "status", "get"]),
+    ("timeshift", &["--list", "--list-devices", "--list-snapshots", "--create", "--check"]),
+    ("snapper", &["list", "list-configs", "status", "diff", "get-config", "create"]),
+    ("zpool", &["list", "status", "get", "iostat"]),
+    ("zfs", &["list", "get"]),
+    ("tune2fs", &["-l"]),
+    ("resize2fs", &[]),
+    ("xfs_repair", &["-n"]),
+    ("e2fsck", &["-n"]),
+];
+
+/// Whether one part of a command would change partitions, filesystems,
+/// boot or snapshots (a `mkfs`/`fsck` of any kind included).
+fn changes_disks(segment: &str) -> bool {
+    let Some((program, args)) = real_program(segment) else { return false };
+    if program.starts_with("mkfs") || program.starts_with("mke2fs") || (program.starts_with("fsck") && !args.iter().any(|a| a == "-n" || a == "-N")) {
+        return true;
+    }
+    let Some((_, shows)) = DISK_TOOLS.iter().find(|(name, _)| *name == program) else { return false };
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with("/dev/")).collect();
+    // No arguments at all is the plain listing for some ("mount", "efibootmgr").
+    if words.is_empty() {
+        return !shows.contains(&"");
+    }
+    // Tools that work through subcommands show with their verb (btrfs
+    // subvolume list); the rest with an option (fdisk -l).
+    !words.iter().any(|w| shows.contains(w))
+        || words.iter().any(|w| ["--delete", "--delete-all", "--restore", "delete", "rm", "rollback", "undochange", "set-default", "destroy", "-a", "--all"].contains(w) && !shows.contains(w))
+}
+
+/// Whether one part of a command installs or removes packages past the
+/// package manager's own checks: skipping dependencies (`-Rdd`, `--nodeps`),
+/// overwriting other packages' files, or forcing through essential ones.
+fn breaks_packages(segment: &str) -> bool {
+    let Some((program, args)) = real_program(segment) else { return false };
+    let has = |flags: &[&str]| args.iter().any(|a| flags.iter().any(|f| a == f || a.starts_with(&format!("{}=", f))));
+    match program.as_str() {
+        "pacman" | "paru" | "yay" => {
+            let skips = args.iter().any(|a| {
+                a.strip_prefix('-')
+                    .filter(|o| !o.starts_with('-'))
+                    .is_some_and(|o| o.starts_with(['R', 'S', 'U']) && o.contains('d'))
+            });
+            skips || has(&["--nodeps", "--overwrite", "--assume-installed", "--dbonly"])
+        }
+        "apt" | "apt-get" => has(&["--allow-remove-essential", "--force-yes", "--allow-downgrades", "--allow-change-held-packages"]) || args.iter().any(|a| a.starts_with("-o") && a.contains("force")),
+        "dpkg" => args.iter().any(|a| a.starts_with("--force")),
+        "rpm" => has(&["--nodeps", "--force", "--replacefiles"]),
+        "dnf" | "yum" | "zypper" => has(&["--nodeps", "--force", "--setopt=protected_packages="]),
+        _ => false,
+    }
+}
+
+/// Programs that run code given to them, from a file, an argument or what's
+/// piped in, or start something outside the sandbox: what happens can't be
+/// read from the command.
+const RUNS_CODE: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "python", "python2", "python3", "perl", "ruby", "node", "php", "lua",
+    "source", ".", "eval", "systemd-run", "run0", "flatpak-spawn", "at", "batch", "dbus-send", "gdbus", "xdotool",
+    "ydotool", "wtype", "tmux", "screen",
+];
+
+/// Words that run the rest of the line as a command of its own, and options
+/// they take a value with.
+const WRAPPERS: &[&str] = &[
+    "sudo", "doas", "pkexec", "run0", "env", "nohup", "nice", "ionice", "timeout", "stdbuf", "setsid", "command",
+    "exec", "time", "unbuffer", "chrt", "taskset", "flock", "xargs", "watch",
+];
+
+/// The program one part of a command really runs, past `VAR=value`
+/// assignments and wrappers (`sudo`, `env`, `timeout 5`, `xargs`), and
+/// its arguments. None for an empty part.
+fn real_program(segment: &str) -> Option<(String, Vec<String>)> {
+    let words = shell_words(segment);
+    let mut rest = words.iter().peekable();
+    let mut wrapped = false;
+    while let Some(word) = rest.peek() {
+        let assignment = word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        let base = word.rsplit('/').next().unwrap_or(word);
+        if assignment || WRAPPERS.contains(&base) || (wrapped && (word.starts_with('-') || word.chars().all(|c| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm'))) {
+            wrapped |= WRAPPERS.contains(&base);
+            rest.next();
+        } else {
+            break;
+        }
+    }
+    let first = rest.next()?;
+    Some((first.rsplit('/').next().unwrap_or(first).to_string(), rest.cloned().collect()))
+}
+
+/// Whether a command runs code whose effect can't be read from its words:
+/// an interpreter or script, code inline, or a program from their own
+/// files (`./build.sh`, `~/bin/alpha`).
+fn runs_code(command: &str) -> bool {
+    runs_inline_code(command)
+        || split_outside_quotes(command).iter().any(|segment| {
+            let words = shell_words(segment);
+            let own_file = words.iter().find(|w| !w.contains('=')).is_some_and(|w| w.starts_with("./") || w.starts_with("~/") || w.starts_with("../"));
+            own_file || real_program(segment).is_some_and(|(program, _)| RUNS_CODE.contains(&program.as_str()))
+        })
+}
+
+/// Whether the program of some part comes from a variable (`$x -rf ~`):
+/// what would run can't be known until it runs.
+fn program_from_variable(command: &str) -> bool {
+    split_outside_quotes(command).iter().any(|segment| real_program(segment).is_some_and(|(program, _)| program.contains('$')))
+        || split_outside_quotes(command)
+            .iter()
+            .filter_map(|segment| shell_words(segment).into_iter().find(|w| !w.contains('=') || w.starts_with('$')))
+            .any(|first| first.starts_with('$'))
 }
 
 /// Tools that change the system through their own rules, whatever paths
@@ -567,6 +736,10 @@ fn segment_only_reads(segment: &str) -> bool {
         // synced. A list of a few queries left most of them asking first.
         "pacman" | "paru" | "yay" => package_query(verb(program, args)),
         "git" => git_reads(args),
+        // A disk or boot tool's listing; making a snapshot isn't one.
+        _ if DISK_TOOLS.iter().any(|(name, _)| *name == program) => {
+            !changes_disks(segment) && !args.iter().any(|a| ["--create", "--check", "create"].contains(&a.as_str()))
+        }
         _ if READ_ONLY_PROGRAMS.contains(&program) => true,
         _ => READ_ONLY_SUBCOMMANDS.iter().any(|(name, reads)| *name == program && reads.contains(&verb(program, args))),
     }
@@ -780,6 +953,13 @@ fn assess_trash(path: &str, home: &std::path::Path, mounts: &[std::path::PathBuf
             reason: format!("{}; its name starts with a dot, so it's settings or app data. It can be put back from the Trash", holds),
             what,
         },
+        // A whole project, history and all: asked, though it can be put back.
+        super::files::Kind::Ordinary if super::files::holds_repository(&target) => Assessment {
+            score: 6,
+            verdict: Verdict::Confirm,
+            reason: format!("{}, including a project's history (git). It can be put back from the Trash", holds),
+            what,
+        },
         _ => Assessment { score: 2, verdict: Verdict::Allow, reason: format!("{}, and can be put back from the Trash", holds), what },
     }
 }
@@ -828,7 +1008,7 @@ fn assess_app(action: &serde_json::Value) -> Assessment {
     let program = first.rsplit('/').next().unwrap_or(first).to_lowercase();
     let runs_code = args.iter().any(|a| INLINE_CODE_FLAGS.contains(a));
 
-    if is_command_word(&program) || runs_code {
+    if is_command_word(&program) || runs_code || RUNS_CODE.contains(&program.as_str()) {
         let line = std::iter::once(target).chain(args).collect::<Vec<_>>().join(" ");
         return assess_shell(&line);
     }
@@ -868,6 +1048,15 @@ fn assess_shell(command: &str) -> Assessment {
         };
     }
 
+    // Partitions, filesystems, boot and snapshots are only looked at; the
+    // drive MAVIS deleted a home folder from was a snapshot's mount.
+    if split_outside_quotes(command).iter().any(|segment| changes_disks(segment)) {
+        return deny(
+            "it would change partitions, filesystems, boot or snapshots; MAVIS only looks at those, and changing them is for them to do themselves",
+            what,
+        );
+    }
+
     // Deleting is never a command: it's the trash action, which can be undone.
     if deletes(command) {
         return deny(
@@ -876,7 +1065,18 @@ fn assess_shell(command: &str) -> Assessment {
         );
     }
 
-    let elevated = ELEVATED_TOKENS.iter().any(|t| collapsed.contains(t));
+    if split_outside_quotes(command).iter().any(|segment| breaks_packages(segment)) {
+        return deny("it would get past the package manager's own checks (dependencies, other packages' files), which can leave the system unable to start", what);
+    }
+
+    if program_from_variable(command) {
+        return deny("the program it runs comes from a variable, so what would run can't be checked", what);
+    }
+
+    let elevated = needs_root(command);
+    // Code that can't be read from the words: a script, an interpreter, or
+    // code inside the command.
+    let code = runs_code(command);
     // Tokens match whole words: "dd " is not the end of "git add ".
     let spaced = format!(" {} ", collapsed.replace(|c: char| ";|&()`".contains(c), " "));
     let spaced = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -901,12 +1101,22 @@ fn assess_shell(command: &str) -> Assessment {
     if elevated && destructive {
         return deny("it needs root and changes or deletes data; that's for them to do themselves", what);
     }
+    // Nor root running code nobody can read first.
+    if elevated && code {
+        return deny("it would run code as root, and what that code does can't be checked first; that's for them to do themselves", what);
+    }
 
     // Anything going online is asked in code's words, naming the command:
     // nothing is uploaded on the model's say-so.
     if let Some(online) = goes_online(command) {
-        let score = if elevated || destructive { 8 } else { 6 };
+        let score = if elevated || destructive || code { 8 } else { 6 };
         return Assessment { score, verdict: Verdict::Confirm, reason: online.into(), what };
+    }
+
+    // Asked in code's words, with a click: a script's name says nothing of
+    // what it does.
+    if code {
+        return Assessment { score: 8, verdict: Verdict::Confirm, reason: "runs code, and what it does can't be read from the command".into(), what };
     }
 
     // Looking something up changes nothing.
@@ -992,6 +1202,10 @@ mod tests {
         assert_eq!((a.score, &a.verdict), (6, &Verdict::Confirm), "dot files are asked about");
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         assert!(matches!(assess_trash("~/.ssh", &home, &mounts).verdict, Verdict::Deny(_)), "keys are never trashed");
+        // A folder holding a project's history is asked about.
+        std::fs::create_dir_all(home.join("work/alpha/.git")).unwrap();
+        let a = assess_trash("~/work", &home, &mounts);
+        assert_eq!((a.score, &a.verdict), (6, &Verdict::Confirm), "a project with its history is asked about");
         for refused in ["/run/timeshift/1/backup/@", "~", "/etc/hosts", "~/missing"] {
             assert!(matches!(assess_trash(refused, &home, &mounts).verdict, Verdict::Deny(_)), "{}", refused);
         }
@@ -1024,6 +1238,110 @@ mod tests {
         }
         // "rm" as part of another word isn't a deletion.
         assert_ne!(shell("docker run --rm alpha").score, 10);
+    }
+
+    /// Deleting stays refused however it's written: escaped, quoted, behind
+    /// a variable, or through a tool's own delete.
+    #[test]
+    fn root_is_found_anywhere_in_a_command() {
+        for root in ["sudo pacman -Syu", "cd /tmp && sudo make install", "doas pacman -Syu", "run0 systemctl restart alphad", "pkexec alpha"] {
+            assert!(needs_root(root), "{}", root);
+        }
+        for plain in ["ls ~/sudoers-notes", "echo pseudo alpha", "git status", "alpha-sudo beta"] {
+            assert!(!needs_root(plain), "{}", plain);
+        }
+    }
+
+    #[test]
+    fn deleting_in_disguise_is_refused() {
+        for deletes in [
+            "\\rm -rf ~/alpha",
+            "r''m -rf alpha",
+            "\"r\"m alpha",
+            "r=rm; $r -rf ~",
+            "rsync -a --delete empty/ ~/alpha/",
+            "rsync -a --remove-source-files alpha/ beta/",
+            "gio remove ~/alpha",
+            "gio trash ~/.ssh",
+            "crontab -r",
+            "sudo btrfs subvolume delete /run/timeshift/1/backup/@",
+            "timeout 5 rm alpha",
+            "env X=1 unlink alpha",
+        ] {
+            assert!(matches!(shell(deletes).verdict, Verdict::Deny(_)), "{}", deletes);
+        }
+        // A program put together from variables can't be checked at all.
+        assert!(matches!(shell("x=r; y=m; $x$y -rf ~").verdict, Verdict::Deny(_)));
+        assert!(matches!(shell("$HOME/bin/alpha").verdict, Verdict::Deny(_)));
+        // Not deletions.
+        for fine in ["docker run --rm alpha", "echo trash", "ls ~/.local/share/Trash", "git status"] {
+            assert_ne!(shell(fine).score, 10, "{}", fine);
+        }
+    }
+
+    /// Partitions, filesystems, boot and snapshots are looked at, never
+    /// changed: Timeshift's snapshots and the drive under them included.
+    #[test]
+    fn disks_boot_and_snapshots_are_only_looked_at() {
+        for changes in [
+            "sudo timeshift --delete --snapshot 2026-01-02_03-04-05",
+            "sudo timeshift --delete-all",
+            "sudo timeshift --restore",
+            "sudo snapper rollback 3",
+            "sudo snapper delete 3",
+            "sudo grub-install /dev/sda",
+            "sudo grub-mkconfig -o /boot/grub/grub.cfg",
+            "sudo efibootmgr -B -b 0001",
+            "sudo parted /dev/sda rm 1",
+            "sudo wipefs -a /dev/sda",
+            "sudo umount /home",
+            "sudo mount /dev/sda2 /mnt",
+            "fsck.ext4 /dev/sda1",
+            "sudo cryptsetup luksFormat /dev/sda2",
+            "sudo btrfs subvolume set-default 256 /",
+            "sudo mkinitcpio -P",
+        ] {
+            assert!(matches!(shell(changes).verdict, Verdict::Deny(_)), "{}", changes);
+        }
+        for looks in ["lsblk", "sudo fdisk -l", "btrfs subvolume list /", "timeshift --list", "mount", "efibootmgr", "findmnt", "bootctl status", "sudo timeshift --create --comments alpha"] {
+            assert!(!matches!(shell(looks).verdict, Verdict::Deny(_)), "{}", looks);
+        }
+    }
+
+    /// Package tools may install and remove, but never past their own
+    /// checks: skipping dependencies or overwriting can stop the system booting.
+    #[test]
+    fn package_checks_are_never_skipped() {
+        for breaks in ["sudo pacman -Rdd glibc", "sudo pacman -Sdd alpha", "sudo pacman -S --overwrite '*' alpha", "sudo apt remove --allow-remove-essential alpha", "sudo dpkg --force-all -r alpha", "sudo rpm -e --nodeps alpha"] {
+            assert!(matches!(shell(breaks).verdict, Verdict::Deny(_)), "{}", breaks);
+        }
+        for fine in ["sudo pacman -Rns alpha", "sudo pacman -Syu", "pacman -Qdt", "sudo apt install alpha"] {
+            assert!(!matches!(shell(fine).verdict, Verdict::Deny(_)), "{}", fine);
+        }
+    }
+
+    /// A script or code inside a command can do anything: asked in code's
+    /// words with a click, and never as root.
+    #[test]
+    fn code_that_cant_be_read_is_asked_and_never_root() {
+        for code in [
+            "python3 -c \"import shutil; shutil.rmtree('alpha')\"",
+            "bash build.sh",
+            "./build.sh",
+            "cd ~/Projects/alpha && ./gradlew build",
+            "cat alpha.sh | sh",
+            "nohup python3 alpha.py",
+            "systemd-run --user touch alpha",
+            "eval \"$(cat alpha)\"",
+        ] {
+            let a = shell(code);
+            assert_eq!((a.score, &a.verdict), (8, &Verdict::Confirm), "{}", code);
+        }
+        for root in ["sudo sh -c 'echo x > /etc/alpha'", "sudo python3 alpha.py", "sudo bash ./setup.sh", "pkexec env X=1 bash alpha.sh", "run0 sh -c 'id'"] {
+            assert!(matches!(shell(root).verdict, Verdict::Deny(_)), "{}", root);
+        }
+        // An interpreter "app" is the command it is.
+        assert_eq!(app("bash", &["alpha.sh"]).score, 8);
     }
 
     /// Commands change things only in the home folder: never under /run
@@ -1065,7 +1383,7 @@ mod tests {
         }
         assert_eq!(shell("sudo pacman -Syu 2>&1").score, 8);
         // The system's own tools still ask, out loud.
-        for tool in ["sudo pacman -Syu", "sudo timeshift --delete --snapshot 2026-01-02_03-04-05", "pkexec systemctl restart alphad"] {
+        for tool in ["sudo pacman -Syu", "sudo timeshift --create --comments alpha", "pkexec systemctl restart alphad"] {
             let a = shell(tool);
             assert_eq!((a.score, &a.verdict), (8, &Verdict::Confirm), "{}", tool);
         }
