@@ -593,23 +593,53 @@ fn strip_field_codes(exec: &str) -> String {
 /// launchable application: hidden entries, non-Application types, and
 /// sub-actions (the `[Desktop Action ...]` sections that give a browser
 /// its "New Incognito Window" entries — those aren't separate apps).
-fn parse_desktop_file(content: &str) -> Option<AppEntry> {
+///
+/// `id` is the file's desktop id; `installed` says whether a program is
+/// there, for TryExec: an entry left behind by an uninstalled app is skipped.
+fn parse_desktop_file(content: &str, id: &str, installed: impl Fn(&str) -> bool) -> Option<AppEntry> {
     let mut name: Option<String> = None;
     let mut exec: Option<String> = None;
     let mut opens: Vec<String> = Vec::new();
     let mut kinds: Vec<String> = Vec::new();
+    let mut window_class = String::new();
+    let mut listed: Vec<String> = Vec::new();
+    // Each [Desktop Action x] section: (its key, name, command).
+    let mut actions: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     let mut in_entry = false;
+    let mut in_action = false;
 
     for line in content.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             in_entry = line == "[Desktop Entry]";
+            in_action = false;
+            if let Some(key) = line.strip_prefix("[Desktop Action ").and_then(|l| l.strip_suffix(']')) {
+                actions.push((key.to_string(), None, None));
+                in_action = true;
+            }
             continue;
         }
         if !in_entry {
+            if let Some((_, action_name, action_exec)) = actions.last_mut().filter(|_| in_action) {
+                if let Some(v) = line.strip_prefix("Name=") {
+                    action_name.get_or_insert_with(|| v.to_string());
+                } else if let Some(v) = line.strip_prefix("Exec=") {
+                    action_exec.get_or_insert_with(|| strip_field_codes(v));
+                }
+            }
             continue;
         }
-        if let Some(v) = line.strip_prefix("Name=") {
+        if let Some(v) = line.strip_prefix("TryExec=") {
+            if !installed(v.trim()) {
+                return None;
+            }
+        } else if let Some(v) = line.strip_prefix("StartupWMClass=") {
+            window_class = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("Actions=") {
+            listed = v.split(';').filter(|a| !a.is_empty()).map(String::from).collect();
+        } else if let Some(v) = line.strip_prefix("Keywords=") {
+            kinds.extend(v.split(';').flat_map(|k| k.split_whitespace()).map(str::to_lowercase));
+        } else if let Some(v) = line.strip_prefix("Name=") {
             if name.is_none() {
                 name = Some(v.to_string());
             }
@@ -645,9 +675,25 @@ fn parse_desktop_file(content: &str) -> Option<AppEntry> {
             opens_links: opens.iter().any(|m| m == "x-scheme-handler/http" || m == "x-scheme-handler/https"),
             opens,
             kinds,
+            id: id.to_string(),
+            window_class,
+            // Only the actions the entry lists, in its order.
+            actions: listed
+                .iter()
+                .filter_map(|key| actions.iter().find(|(k, _, _)| k == key))
+                .filter_map(|(_, n, e)| Some((n.clone()?, e.clone().filter(|e| !e.is_empty())?)))
+                .collect(),
         }),
         _ => None,
     }
+}
+
+/// Whether a program is installed: a path that exists, or a name on PATH.
+fn on_path(program: &str) -> bool {
+    if program.contains('/') {
+        return std::path::Path::new(program).exists();
+    }
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 fn scan_linux_apps() -> Vec<AppEntry> {
@@ -703,11 +749,12 @@ fn scan_linux_apps() -> Vec<AppEntry> {
                 Some(s) => s.to_string(),
                 None => continue,
             };
+            let stem_id = stem.clone();
             if !seen.insert(stem) {
                 continue;
             }
             if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Some(app) = parse_desktop_file(&content) {
+                if let Some(app) = parse_desktop_file(&content, &stem_id, on_path) {
                     apps.push(app);
                 }
             }
@@ -763,6 +810,23 @@ mod tests {
     use super::*;
 
     /// mmsg says whether it worked in its answer, not its exit code.
+    /// A desktop entry says which app it is (its id and window class), what
+    /// it can do (its own actions), and whether it's still installed.
+    #[test]
+    fn desktop_entries_name_their_app_its_actions_and_windows() {
+        let entry = "[Desktop Entry]\nType=Application\nName=Surfy\nExec=surfy %u\nTryExec=surfy\nStartupWMClass=SurfyMain\nKeywords=Internet;WWW;\nActions=new-window;private;\n\n[Desktop Action private]\nName=New Private Window\nName[de]=Neues privates Fenster\nExec=surfy --private %u\n\n[Desktop Action new-window]\nName=New Window\nExec=surfy --new-window\n\n[X-Other]\nName=Not an action\n";
+        let app = parse_desktop_file(entry, "org.example.Surfy", |p| p == "surfy").unwrap();
+        assert_eq!((app.id.as_str(), app.window_class.as_str()), ("org.example.Surfy", "SurfyMain"));
+        assert_eq!(
+            app.actions,
+            [("New Window".to_string(), "surfy --new-window".to_string()), ("New Private Window".to_string(), "surfy --private".to_string())],
+            "listed order, field codes gone, other sections left out"
+        );
+        assert!(app.kinds.contains(&"internet".to_string()), "keywords say what kind of app");
+        // Its program gone: an entry left behind isn't an app any more.
+        assert!(parse_desktop_file(entry, "org.example.Surfy", |_| false).is_none());
+    }
+
     #[test]
     fn a_mango_failure_is_read_from_its_answer() {
         assert!(mango_succeeded(br#"{"success":true}"#));
@@ -795,7 +859,7 @@ mod tests {
         assert_eq!(category_words("WebBrowser"), vec!["web", "browser"]);
         assert!(category_words("GTK").is_empty());
         let entry = "[Desktop Entry]\nType=Application\nName=termy\nGenericName=Terminal emulator\nExec=termy\nCategories=System;TerminalEmulator;\n";
-        let app = parse_desktop_file(entry).unwrap();
+        let app = parse_desktop_file(entry, "termy", |_| true).unwrap();
         assert!(app.kinds.contains(&"terminal".to_string()));
     }
 
@@ -816,7 +880,7 @@ mod tests {
     fn apps_that_handle_web_links_are_marked() {
         let browser = "[Desktop Entry]\nType=Application\nName=Some Browser\nExec=sb %u\nMimeType=text/html;x-scheme-handler/https;\n";
         let viewer = "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer %f\nMimeType=image/png;\n";
-        assert!(parse_desktop_file(browser).unwrap().opens_links);
-        assert!(!parse_desktop_file(viewer).unwrap().opens_links);
+        assert!(parse_desktop_file(browser, "b", |_| true).unwrap().opens_links);
+        assert!(!parse_desktop_file(viewer, "v", |_| true).unwrap().opens_links);
     }
 }
