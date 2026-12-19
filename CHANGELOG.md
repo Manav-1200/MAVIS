@@ -302,6 +302,8 @@ The yes/no word lists were replaced by the model.
 
 **Now:**
 - **Apps are discovered from what's installed**, matched loosely for speech, and by kind ("the browser", "the terminal"). MAVIS asks which when several fit, and never closes its own terminal.
+- **Each app is known by its desktop entry:** its id and window class say which open window is whose, even for an app started through `flatpak run`; its own actions ("New Private Window") open by name; its search words count toward its kind. An entry left behind by an uninstalled app (its `TryExec` program gone) isn't offered.
+- **Which package an app comes from, and what a package is,** is looked up with the package manager's own commands (`pacman -Qo` and `-Qi`, `dpkg -S`, `rpm -qf`).
 - **Window managers:**
   - niri and MangoWC: workspaces, full screen, moving and closing windows, and opening an app on a workspace.
   - Sway and Hyprland: workspaces.
@@ -317,6 +319,7 @@ The yes/no word lists were replaced by the model.
   - "Open tuner" didn't find Thunar.
   - "Close Timeshift" said it wasn't open.
 - Launchers with quoted paths not starting.
+- "Close <app>" for an app run through `flatpak run`, or whose window class differs from its program, said it wasn't open: windows were matched only by the program's name.
 - On MangoWC, a failed action reported as done, because `mmsg` exits 0 on errors.
 - MangoWC not detected, because its window list is an object, not an array.
 - Window lists read out ids like "org.kde.haruna", and wrong counts of windows and workspaces.
