@@ -297,13 +297,18 @@ impl PermissionGate {
                     let say = format!("Here's what I'll do: {} Shall I go ahead?", text);
                     let ready = self.bubble.load(Ordering::Relaxed);
                     self.tell_exact(fact, say, text, ready.then(|| ask.to_json()));
-                } else if assessment.score >= 6 {
-                    let show = self.pending.as_ref().map(|p| p.detail.clone()).unwrap_or_default();
+                } else if assessment.score >= 6 || runs_a_command(&self.pending.as_ref().map(|p| p.plan.clone()).unwrap_or_default()) {
+                    // Every command is asked about in code's words, shown
+                    // whole: a model's description of one hid what it did.
+                    // Below 6 a spoken yes still does, the bubble only shows it.
+                    let plan = self.pending.as_ref().map(|p| p.plan.clone()).unwrap_or_default();
+                    let show = commands_in(&plan).unwrap_or_else(|| self.pending.as_ref().map(|p| p.detail.clone()).unwrap_or_default());
                     let mut say = exact_question(&assessment);
                     if needs_click {
                         say = format!("{} It's all in the bubble: click {} if it's right.", say, ask.yes);
                     }
-                    self.tell_exact(fact, say, show, needs_click.then(|| ask.to_json()));
+                    let shown = needs_click || self.bubble.load(Ordering::Relaxed);
+                    self.tell_exact(fact, say, show, shown.then(|| ask.to_json()));
                 } else {
                     self.tell(fact);
                 }
@@ -501,6 +506,8 @@ pub fn exact_question(a: &risk::Assessment) -> String {
     match a.what.strip_prefix("run ") {
         Some(command) => match ["pkexec ", "sudo "].iter().find_map(|p| command.strip_prefix(p)) {
             Some(command) => format!("Shall I run this as root: {}? It needs your password.", command),
+            // "It runs a shell command" says nothing: the command itself does.
+            None if a.reason == "runs a shell command" => format!("Shall I run {}?", command),
             None => format!("Shall I run this: {}? It {}.", command, a.reason),
         },
         None => format!("Shall I {}? It {}.", a.what, a.reason),
@@ -553,6 +560,18 @@ pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> cr
         yes: yes.into(),
         no: no.into(),
     }
+}
+
+/// Whether a plan runs a shell command.
+fn runs_a_command(plan: &serde_json::Value) -> bool {
+    risk::actions(plan).iter().any(|a| a["type"] == "shell")
+}
+
+/// Every command a plan would run, whole, one per line: what's shown when
+/// there's no bubble, where the spoken question cuts a long one short.
+fn commands_in(plan: &serde_json::Value) -> Option<String> {
+    let commands: Vec<String> = risk::actions(plan).iter().filter_map(|a| a["command"].as_str().map(String::from)).collect();
+    (!commands.is_empty()).then(|| commands.join("\n"))
 }
 
 /// The plan said back, if this is one.
@@ -857,6 +876,23 @@ mod tests {
         published(&mut r.rx);
         r.gate.answered(false).await;
         assert!(!r.awaiting.lock().unwrap().is_open(), "a spoken no closes it");
+    }
+
+    /// Every command is asked about in code's words and shown whole, even
+    /// one a spoken yes is enough for; never in the model's own words.
+    #[tokio::test]
+    async fn every_command_is_asked_in_its_own_words() {
+        let mut r = rig("plain");
+        r.gate.bubble = Arc::new(AtomicBool::new(true));
+        let long = format!("alpha --tidy {}", "--beta ".repeat(30));
+        r.gate.review(plan_ready(&long)).await;
+        let asked = std::iter::from_fn(|| r.rx.try_recv().ok()).find(|e| e.event_type == EventType::Tell).unwrap();
+        assert!(asked.payload["say"].as_str().unwrap().starts_with("Shall I run alpha --tidy"), "code's words, not the model's");
+        assert_eq!(asked.payload["show"].as_str().unwrap(), long, "shown whole");
+        let ask = crate::ui::bubble::Question::from_json(&asked.payload["ask"]).unwrap();
+        assert_eq!(ask.items, [(long.clone(), String::new())]);
+        r.gate.answered(true).await;
+        assert_eq!(published(&mut r.rx).1, [long], "a spoken yes is enough below 6");
     }
 
     /// The bubble names what kind of risk it is, and lists what would go.
