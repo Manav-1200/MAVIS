@@ -47,6 +47,17 @@ pub struct AppEntry {
     /// ("terminal", "emulator", "web", "browser"). "The terminal" finds it.
     #[serde(default)]
     pub kinds: Vec<String>,
+    /// Its desktop file's id ("org.example.Filey"). A Wayland window's app
+    /// id is this, so it says which app a window belongs to.
+    #[serde(default)]
+    pub id: String,
+    /// StartupWMClass: the class it gives its windows when that isn't its id.
+    #[serde(default)]
+    pub window_class: String,
+    /// Its own actions from the desktop file ("New Private Window"), each
+    /// with the command that does it.
+    #[serde(default)]
+    pub actions: Vec<(String, String)>,
 }
 
 /// Next upcoming calendar event, read from Evolution's local .ics.
