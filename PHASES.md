@@ -32,7 +32,7 @@
 | 8.6 | Understanding & Trust | The model decides what you mean (tool calls); sensitive actions warn and ask; your voice and face authorise them; it learns how you talk; it reads files and builds projects. | Understands, not scripted | :construction: In progress |
 | 8.7 | Work Engine | Long tasks and building projects step by step. | Gets work done | :construction: In progress |
 | 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: Built — awaits the installer on Arch and Fedora, and the older laptop |
-| 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility undecided) |
+| 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility to come) |
 | 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :construction: Built — exact targets for every file-changing step to come |
 | 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | Not started |
 | 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
@@ -1089,7 +1089,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 - [x] **Learning a program's commands** *(2026-12-19)* from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--create`, not its folders): a program used wrongly has its help read before the next try, once a task. Not yet heard on hardware.
 - [x] **Media in any app** *(2026-12-20)* through MPRIS: what's playing (title, site or artist, how far in and how long), play, pause, next, previous, and moving forward or back by seconds ("skip ahead a minute", "go back 10 seconds"). Not yet heard on hardware.
 - ~~**Browser bridge**~~ *(2026-12-20, dropped)*: an extension letting MAVIS see and switch or close tabs. Built, then taken out: a browser holds every signed-in account, so tabs stay manual. See [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
-- [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus; inside an app, sending, buying, posting or deleting goes to the bubble.
+- [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus. Chat and email apps (found by their desktop entry's categories: `Chat`, `InstantMessaging`, `Email`) are read-only: MAVIS reads and tells you about messages, after asking first like any private place, and never writes, sends or posts in them. In other apps, buying, posting or deleting goes to the bubble.
 
 ## Phase 8.10 — Execution Integrity
 
