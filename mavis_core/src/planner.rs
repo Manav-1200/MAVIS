@@ -1091,6 +1091,18 @@ fn app_action(target: &str, apps: &[AppEntry]) -> Option<String> {
     app.actions.iter().find(|(name, _)| normalize(name) == wanted).map(|(_, exec)| exec.clone())
 }
 
+/// Whether a failure says the program was used wrongly: an option or
+/// argument it doesn't know, or its usage printed back.
+fn misused(printed: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "unrecognized option", "unrecognised option", "unknown option", "invalid option", "illegal option",
+        "unknown argument", "unexpected argument", "invalid argument", "no such option", "unknown command",
+        "invalid command", "usage:", "--help' for more", "--help for more",
+    ];
+    let printed = printed.to_lowercase();
+    SIGNS.iter().any(|s| printed.contains(s))
+}
+
 /// A program of that name on PATH ("Steam" -> "steam"), for an app the
 /// list from startup doesn't know yet. One plain word only.
 fn program_on_path(name: &str) -> Option<String> {
@@ -1427,6 +1439,10 @@ pub struct Planner {
     /// This task runs a command that isn't a small job: its steps are the
     /// work model's.
     heavy: std::sync::atomic::AtomicBool,
+    /// Programs whose own help this task has read, and the failure waiting
+    /// for the help being read now.
+    helped: std::sync::Mutex<std::collections::HashSet<String>>,
+    helping: std::sync::Mutex<Option<String>>,
     /// The request as last sent to the model, to ask the work model the
     /// same when the quick one picked commands too big for it.
     asked: std::sync::Mutex<Option<serde_json::Value>>,
@@ -1530,6 +1546,8 @@ impl Planner {
             failed: std::sync::atomic::AtomicBool::new(false),
             failures: std::sync::atomic::AtomicUsize::new(0),
             heavy: std::sync::atomic::AtomicBool::new(false),
+            helped: std::sync::Mutex::new(std::collections::HashSet::new()),
+            helping: std::sync::Mutex::new(None),
             asked: std::sync::Mutex::new(None),
             agreed: std::sync::atomic::AtomicBool::new(false),
             launched: std::sync::Mutex::new(None),
@@ -2408,13 +2426,36 @@ impl Planner {
                 } else {
                     fact
                 };
+                // The help read for a failure goes with that failure.
+                let fact = match self.helping.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                    Some(failure) => format!("{}\nIts own help, `{}`:\n{}", failure, command, printed),
+                    None => fact,
+                };
                 // A root command that failed may have been a password box
                 // they closed: it isn't tried again another way.
-                let as_root = command.starts_with("sudo ") || command.starts_with("pkexec ");
+                let as_root = crate::safety::risk::needs_root(command);
                 if !ok && !found_nothing {
                     self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
                     self.failures.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
+                // Used wrongly: the program's own help is read before the
+                // next try, once a task, so options aren't guessed again.
+                if !ok && self.in_task() && misused(printed) {
+                    if let Some(help) = self.help_for(command) {
+                        *self.helping.lock().unwrap_or_else(|p| p.into_inner()) = Some(fact);
+                        info!("Planner: `{}` was used wrongly — reading `{}`", command, help);
+                        self.bus.publish(Event {
+                            id: uuid::Uuid::new_v4(),
+                            timestamp: chrono::Utc::now(),
+                            source: "planner".to_string(),
+                            event_type: EventType::PlanReady,
+                            payload: serde_json::json!({ "plan": [{"type": "shell", "command": help}] }),
+                        });
+                        return;
+                    }
+                }
+                // A password box was answered when it says how it was used.
+                let as_root = as_root && !misused(printed);
                 if self.in_task() && !self.has_steps_left() && (ok || !as_root) {
                     self.task_next(&said, fact).await;
                     return;
@@ -2443,6 +2484,16 @@ impl Planner {
         }
         let fact = self.done_so_far(Some(&fact));
         self.report(&said, &fact).await;
+    }
+
+    /// `<program> --help` for a command's program, if this task hasn't
+    /// read it yet.
+    fn help_for(&self, command: &str) -> Option<String> {
+        let program = crate::safety::risk::first_program(command)?;
+        if !program.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c)) {
+            return None;
+        }
+        self.helped.lock().unwrap_or_else(|p| p.into_inner()).insert(program.clone()).then(|| format!("{} --help", program))
     }
 
     /// Once enough of the conversation has left the recent turns, have the
@@ -3116,6 +3167,7 @@ impl Planner {
                 if !commands.is_empty() {
                     if !self.in_task() {
                         self.heavy.store(false, std::sync::atomic::Ordering::SeqCst);
+                        self.helped.lock().unwrap_or_else(|p| p.into_inner()).clear();
                     }
                     self.task.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -4292,6 +4344,37 @@ mod tests {
             }),
             ..model_did("", "")
         }
+    }
+
+    /// A program used wrongly has its own help read before the next try,
+    /// once a task: the next step sees the failure and the help together.
+    #[tokio::test]
+    async fn a_misused_program_has_its_help_read() {
+        let (planner, mut rx, dir) = planner_with_pending_change("help");
+        let said = "list my snapshots";
+        planner.handle_event(utterance(said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(model_did("run_command alphatool --lst", said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(command_ran("alphatool --lst", false, "alphatool: unrecognized option '--lst'")).await.unwrap();
+        let sent = drain(&mut rx);
+        let help = sent.iter().find(|e| e.event_type == EventType::PlanReady).expect("the help is read");
+        assert_eq!(help.payload["plan"][0]["command"], "alphatool --help");
+        assert!(sent.iter().all(|e| e.event_type != EventType::WorkerRequest), "not before the help is read");
+
+        planner.handle_event(command_ran("alphatool --help", true, "--list  show the snapshots")).await.unwrap();
+        let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).expect("the next step");
+        let note = asked.payload["messages"][0]["content"].as_str().unwrap();
+        assert!(note.contains("unrecognized option '--lst'") && note.contains("--list  show the snapshots"), "{}", note);
+
+        // Read once a task: a second misuse goes straight to the next step.
+        planner.handle_event(model_did("run_command alphatool --lisst", said)).await.unwrap();
+        drain(&mut rx);
+        planner.handle_event(command_ran("alphatool --lisst", false, "alphatool: unrecognized option '--lisst'")).await.unwrap();
+        let sent = drain(&mut rx);
+        assert!(sent.iter().any(|e| e.event_type == EventType::WorkerRequest));
+        assert!(sent.iter().all(|e| e.event_type != EventType::PlanReady));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Small jobs (look-ups, logs, updates, installs) stay with the quick
