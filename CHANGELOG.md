@@ -26,6 +26,7 @@ What changed in MAVIS, and why, in plain words.
 - **MAVIS says everything in its own words,** including failures, refusals, questions and system news. Actions report facts; the model tells them.
 - **No claims without actions:** a reply saying it did or tried something, when nothing ran, is worded again.
 - **Bigger jobs are worked through step by step.** A request that needs commands is a task, like "install Steam and open it" or "move yesterday's PDF to Documents". After each step, the model sees everything so far and picks the next step, tries another way if one failed, or answers when it's done or stuck: the quick model for small jobs, the work model for the rest. That's up to 12 steps. Every step goes through the safety gate, a yes to its question carries the task on, and a closed password box ends it.
+- **A program used wrongly has its own help read** (`<program> --help`) before the next try, once a task: the next step sees the failure and the help together, so options aren't guessed twice. A program's help on its own only reads, and runs without asking.
 - **Apps MAVIS opens stay open** when MAVIS or its terminal is closed.
 - **"Stop" is heard at once,** without the model: said on its own ("stop", "would you stop?", "shut up", "that's enough"), it stops MAVIS talking, drops every reply and step still being worked on, and lets a waiting question go. Anything more ("stop the music") goes to the model as before.
 - **Answers you can check:** numbers (battery time left, temperatures, prices, counts) come only from the facts, a command or a look-up. The battery's time left is now measured, so "how long will it last?" has a real answer.
@@ -319,6 +320,7 @@ The yes/no word lists were replaced by the model.
   - "Open tuner" didn't find Thunar.
   - "Close Timeshift" said it wasn't open.
 - Launchers with quoted paths not starting.
+- After a root command failed because of a wrong option, the task stopped as if a password box had been closed. A failure that says how the program is used now carries on, still never as root again. That check also only noticed `sudo` or `pkexec` at the very start.
 - "Close <app>" for an app run through `flatpak run`, or whose window class differs from its program, said it wasn't open: windows were matched only by the program's name.
 - On MangoWC, a failed action reported as done, because `mmsg` exits 0 on errors.
 - MangoWC not detected, because its window list is an object, not an array.
