@@ -1085,7 +1085,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 - [x] **Identifying software** *(2026-12-19)*: desktop entries (name, kind of app and its search words, its own actions, `TryExec` for entries left behind), the package manager (which package owns a program, what a package is, through its own commands), and the compositor's open windows (which window is which, by desktop id and window class). Not yet heard on hardware.
 - [x] **Learning a program's commands** *(2026-12-19)* from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--create`, not its folders): a program used wrongly has its help read before the next try, once a task. Not yet heard on hardware.
-- [ ] **Media in any app** through MPRIS: what's playing (title, site or artist, length), play, pause, next, seek ("skip the intro").
+- [x] **Media in any app** *(2026-12-20)* through MPRIS: what's playing (title, site or artist, how far in and how long), play, pause, next, previous, and moving forward or back by seconds ("skip ahead a minute", "go back 10 seconds"). Not yet heard on hardware.
 - [ ] **Browser bridge**: a small extension and native-messaging host, for Firefox-type and Chromium-type browsers, found by their files, not names. Exact tabs by title and address: open, close, switch, mute; asks which when several match. The Firefox extension is signed once with a Mozilla account.
 - [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus; inside an app, sending, buying, posting or deleting goes to the bubble.
 
