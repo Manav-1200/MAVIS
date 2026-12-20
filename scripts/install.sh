@@ -42,7 +42,6 @@ uninstall() {
         systemctl --user daemon-reload 2>/dev/null || true
     fi
     rm -f "$LAUNCHER" "$DESKTOP"
-    bash "$REPO/scripts/browser-bridge.sh" --remove >/dev/null 2>&1 || true
     echo "Done. Models (~/.local/share/mavis), settings (~/.config/mavis) and"
     echo "MAVIS's memory ($REPO/memory) are kept; remove them yourself if you want."
     exit 0
@@ -281,9 +280,6 @@ PY
         tail -n 30 "$REPO/logs/build.log" >&2
         die "The build failed; the whole output is in $REPO/logs/build.log."
     fi
-
-    # Browsers may start the bridge for MAVIS's extension (added in the browser).
-    bash "$REPO/scripts/browser-bridge.sh" || warn "Browsers couldn't be connected; scripts/browser-bridge.sh does it later."
 
     # --- The mavis command, menu entry and autostart -------------------------------
 
