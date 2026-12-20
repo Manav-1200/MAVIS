@@ -83,6 +83,10 @@ pub struct Executor {
     platform: Option<Arc<Box<dyn crate::platform::PlatformProvider>>>,
     /// Plans that do something run one at a time, off the event loop.
     acting: Arc<tokio::sync::Mutex<()>>,
+    /// What the gate approved: only those plans run, each once.
+    seals: Arc<crate::safety::seal::Seals>,
+    /// Where what ran is recorded, beside its approval.
+    audit: Option<Arc<tokio::sync::Mutex<crate::safety::audit::AuditLog>>>,
 }
 
 impl Executor {
@@ -93,7 +97,19 @@ impl Executor {
         let rollback = Rollback::new(backup_root);
         // Copies left by an earlier run are past their window by now.
         rollback.prune();
-        Self { bus, tts_queue, rollback, trashed: Arc::default(), platform: None, acting: Arc::default() }
+        Self { bus, tts_queue, rollback, trashed: Arc::default(), platform: None, acting: Arc::default(), seals: Arc::default(), audit: None }
+    }
+
+    /// The gate's seals: a plan runs only with one for exactly that plan.
+    pub fn with_seals(mut self, seals: Arc<crate::safety::seal::Seals>) -> Self {
+        self.seals = seals;
+        self
+    }
+
+    /// Record what ran in the audit log.
+    pub fn with_audit(mut self, audit: Arc<tokio::sync::Mutex<crate::safety::audit::AuditLog>>) -> Self {
+        self.audit = Some(audit);
+        self
     }
 
     /// Share what MAVIS says, for the echo check in the STT task.
@@ -113,6 +129,13 @@ impl Executor {
         loop {
             match rx.recv().await {
                 Ok(event) => {
+                    // Only what the gate approved, exactly as approved.
+                    if event.event_type == EventType::PlanApproved {
+                        if let Err(why) = self.check_approval(&event) {
+                            self.refuse(&event, &why).await;
+                            continue;
+                        }
+                    }
                     if let Err(e) = self.handle_event(event).await {
                         warn!("Executor error: {}", e);
                     }
@@ -124,6 +147,51 @@ impl Executor {
             }
         }
         info!("Executor: shutting down");
+    }
+
+    /// Whether this plan is exactly one the gate approved, not yet run, and
+    /// still as safe as when it was: the check is made again here, at the
+    /// last moment, so a path that became a link or a mount since is caught.
+    fn check_approval(&self, event: &Event) -> std::result::Result<(), String> {
+        let plan = event.payload.get("plan").cloned().unwrap_or_default();
+        let seal = event.payload["seal"].as_str().unwrap_or_default();
+        let Some(approved) = self.seals.take(&plan, seal) else {
+            return Err("it isn't exactly what was approved".into());
+        };
+        let now = crate::safety::risk::assess_plan(&plan);
+        match now.verdict {
+            crate::safety::risk::Verdict::Deny(why) => Err(format!("it's refused now: {}", why)),
+            _ if now.score > approved => Err(format!("it's riskier now than when it was approved ({})", now.reason)),
+            _ => Ok(()),
+        }
+    }
+
+    /// A plan that can't run: recorded, and told as a failure, so MAVIS says
+    /// nothing ran.
+    async fn refuse(&self, event: &Event, why: &str) {
+        let plan = event.payload.get("plan").cloned().unwrap_or_default();
+        let detail = crate::safety::summarise(&plan);
+        warn!("Executor: not running \"{}\": {}", detail, why);
+        if let Some(audit) = &self.audit {
+            if let Err(e) = audit.lock().await.record("plan", &detail, 0, "refused_at_run", why) {
+                warn!("Executor: failed to write audit entry: {}", e);
+            }
+        }
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "executor".to_string(),
+            event_type: EventType::ActionComplete,
+            payload: serde_json::json!({
+                "action_index": 0,
+                "action_type": "plan",
+                "description": detail,
+                "success": false,
+                "output": "",
+                "error": format!("Nothing ran: {}.", why),
+            }),
+        });
+        self.emit_ui_state("error").await;
     }
 
     /// Pausing, resuming and stopping speech are handled by the speech
@@ -201,6 +269,7 @@ impl Executor {
             let success = result.is_ok();
             let output = result.as_ref().ok().cloned().unwrap_or_default();
             let error_msg = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
+            self.record_result(action, success, if success { &output } else { &error_msg }).await;
 
             // A search or list that found nothing ends with 1 and prints
             // nothing: an answer, not a failure (it turned the orb red).
@@ -241,6 +310,24 @@ impl Executor {
         }
 
         Ok(())
+    }
+
+    /// What ran and how it went, in the audit log beside its approval:
+    /// the step, its outcome and what it printed (for a move to the Trash,
+    /// what went where). Speech isn't recorded.
+    async fn record_result(&self, action: &serde_json::Value, success: bool, said: &str) {
+        let Some(audit) = &self.audit else { return };
+        let kind = action["type"].as_str().unwrap_or("unknown");
+        // A move to the Trash records its own paths.
+        if ["say", "tell", "notify"].contains(&kind) || (kind == "trash" && success) {
+            return;
+        }
+        let detail = crate::safety::summarise(&serde_json::json!([action]));
+        let outcome = if success { "ran" } else { "failed" };
+        let said = crate::util::truncate_bytes(said.trim(), 500);
+        if let Err(e) = audit.lock().await.record(kind, &detail, 0, outcome, said) {
+            warn!("Executor: failed to write audit entry: {}", e);
+        }
     }
 
     /// Same reading of a plan as the permission gate, so what was scored
@@ -470,6 +557,13 @@ impl Executor {
         })
         .await??;
         info!("Executor: moved {} to the Trash", item.from.display());
+        // Exactly what went where, beside the approval.
+        if let Some(audit) = &self.audit {
+            let to = format!("to {}", item.file.display());
+            if let Err(e) = audit.lock().await.record("trash", &item.from.display().to_string(), 0, "moved", &to) {
+                warn!("Executor: failed to write audit entry: {}", e);
+            }
+        }
         let name = item.from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let mut trashed = self.trashed.lock().unwrap_or_else(|p| p.into_inner());
         trashed.retain(|(_, at)| at.elapsed() < UNDO_WINDOW);
@@ -1658,6 +1752,36 @@ mod tests {
         log.lock().unwrap().push_back(("Today's update removed abcdefgh and upgraded 10 packages.".into(), std::time::Instant::now(), false));
         assert!(is_echo("Update removed a lot.", &log));
         assert!(!is_echo("Which packages were upgraded today?", &log));
+    }
+
+    /// A plan runs only with the gate's seal for exactly that plan, once,
+    /// and only if it's still as safe as when it was approved.
+    #[tokio::test]
+    async fn only_the_approved_plan_runs_once() {
+        let seals = Arc::new(crate::safety::seal::Seals::default());
+        let executor = Executor::new(Arc::new(EventBus::new()), Arc::new(AtomicBool::new(false)), std::env::temp_dir().join("mavis_exec_seal"))
+            .with_seals(seals.clone());
+        let approved = |plan: serde_json::Value, seal: String| Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "permission_gate".into(),
+            event_type: EventType::PlanApproved,
+            payload: serde_json::json!({ "plan": plan, "seal": seal }),
+        };
+        let plan = serde_json::json!([{"type": "shell", "command": "alphatool --go"}]);
+        assert!(executor.check_approval(&approved(plan.clone(), String::new())).is_err(), "never through the gate");
+        let seal = seals.seal(&plan, 4);
+        let changed = serde_json::json!([{"type": "shell", "command": "alphatool --go --wipe"}]);
+        assert!(executor.check_approval(&approved(changed, seal.clone())).is_err(), "changed after the yes");
+        assert!(executor.check_approval(&approved(plan.clone(), seal.clone())).is_ok());
+        assert!(executor.check_approval(&approved(plan.clone(), seal)).is_err(), "once only");
+
+        // Checked again at the last moment: refused now, or riskier than approved.
+        let deletes = serde_json::json!([{"type": "shell", "command": "rm -rf ~/alpha"}]);
+        let seal = seals.seal(&deletes, 4);
+        assert!(executor.check_approval(&approved(deletes, seal)).unwrap_err().contains("refused now"));
+        let seal = seals.seal(&plan, 1);
+        assert!(executor.check_approval(&approved(plan, seal)).unwrap_err().contains("riskier now"));
     }
 
     /// A slow command doesn't hold back what's said meanwhile.
