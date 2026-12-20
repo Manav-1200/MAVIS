@@ -308,7 +308,7 @@ The yes/no word lists were replaced by the model.
 - **Window managers:**
   - niri and MangoWC: workspaces, full screen, moving and closing windows, and opening an app on a workspace.
   - Sway and Hyprland: workspaces.
-- **Media through MPRIS,** with no `playerctl` needed. "Play X" works in any app, using sites from `[media]`.
+- **Media through MPRIS,** with no `playerctl` needed. "Play X" works in any app, using sites from `[media]`. MAVIS knows what's playing (title, artist or site, how far in and how long) and can skip forward or back by seconds ("go back 10 seconds").
 - **Bluetooth:** connecting, disconnecting and forgetting paired devices by name, misheard names included.
 - **Small fixes for small models:** "open Brave" opens the app even if the model picks the website, and "close what you just opened" works.
 
