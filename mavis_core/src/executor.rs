@@ -277,6 +277,12 @@ impl Executor {
                 self.tts_queue.release_media();
                 self.run_app(target, args).await
             }
+            "tab" => {
+                let browser = action.get("browser").and_then(|v| v.as_str()).unwrap_or_default();
+                let tab = action.get("tab").and_then(|v| v.as_i64()).ok_or_else(|| anyhow::anyhow!("no tab given"))?;
+                let op = action.get("op").and_then(|v| v.as_str()).unwrap_or_default();
+                crate::system::browser::act(browser, tab, op).await
+            }
             "close" => {
                 let ids: Vec<u64> = action
                     .get("windows")
