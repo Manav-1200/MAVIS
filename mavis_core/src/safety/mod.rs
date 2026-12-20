@@ -9,6 +9,7 @@ pub mod audit;
 pub mod files;
 pub mod risk;
 pub mod rollback;
+pub mod seal;
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
@@ -113,11 +114,19 @@ pub struct PermissionGate {
     awaiting: SharedAwaiting,
     /// Whether the bubble beside the orb can show a question.
     bubble: Arc<AtomicBool>,
+    /// What's been approved, for the executor to check before running.
+    seals: Arc<seal::Seals>,
 }
 
 impl PermissionGate {
     pub fn new(bus: Arc<EventBus>, audit: Arc<Mutex<AuditLog>>, awaiting: SharedAwaiting) -> Self {
-        Self { bus, audit, pending: None, awaiting, bubble: Arc::default() }
+        Self { bus, audit, pending: None, awaiting, bubble: Arc::default(), seals: Arc::default() }
+    }
+
+    /// Approvals are sealed here and checked by the executor holding the same.
+    pub fn with_seals(mut self, seals: Arc<seal::Seals>) -> Self {
+        self.seals = seals;
+        self
     }
 
     /// Risky questions go to the bubble while `ready` is set.
@@ -157,7 +166,9 @@ impl PermissionGate {
                         if event.payload["quiet"] == true && !approved {
                             self.dropped().await
                         } else {
-                            self.answer(approved, event.payload["via"] == "bubble").await
+                            // A click carries the question it was on.
+                            let click = (event.payload["via"] == "bubble").then(|| event.payload["question"].as_str().unwrap_or_default().to_string());
+                            self.answer(approved, click.as_deref()).await
                         }
                     }
                     EventType::OrbTap => self.tapped(&event).await,
@@ -235,6 +246,7 @@ impl PermissionGate {
             // the speech queue took every aside for an answer.
             Verdict::Allow => {
                 let mut payload = event.payload.clone();
+                payload["seal"] = self.seals.seal(&plan, assessment.score).into();
                 payload["plan"] = plan;
                 self.bus.publish(Event {
                     id: uuid::Uuid::new_v4(),
@@ -340,17 +352,26 @@ impl PermissionGate {
 
     /// The user answered the open question; the model judged yes or no.
     async fn answered(&mut self, approved: bool) {
-        self.answer(approved, false).await
+        self.answer(approved, None).await
     }
 
     /// One yes is enough, even for root: the owner is asked once. A question
     /// in the bubble takes its yes only as a click there; a no counts however
     /// it's given.
-    async fn answer(&mut self, approved: bool, clicked: bool) {
+    async fn answer(&mut self, approved: bool, click: Option<&str>) {
         if !self.awaiting.lock().unwrap_or_else(|p| p.into_inner()).is_open() {
             self.expire().await;
             return;
         }
+        // A click counts only for the question it was on: one on a bubble
+        // that a newer question replaced does nothing.
+        if let (Some(on), Some(pending)) = (click, self.pending.as_ref()) {
+            if on != seal::fingerprint(&pending.plan) {
+                info!("PermissionGate: a click on a question that's no longer open — ignored");
+                return;
+            }
+        }
+        let clicked = click.is_some();
         if let Some(pending) = self.pending.as_ref().filter(|p| approved && p.needs_click && !clicked) {
             info!("PermissionGate: a spoken yes to a question in the bubble — waiting for the click");
             let say = format!("Have a look in the bubble first, and click {} if it's right. Or say no.", pending.yes);
@@ -377,12 +398,13 @@ impl PermissionGate {
             Some(text) => serde_json::json!([{ "type": "tell", "fact": format!("{}{}", crate::planner::AGREED, text) }]),
             None => pending.plan,
         };
+        let seal = self.seals.seal(&plan, pending.score);
         self.bus.publish(Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "permission_gate".to_string(),
             event_type: EventType::PlanApproved,
-            payload: serde_json::json!({ "plan": plan }),
+            payload: serde_json::json!({ "plan": plan, "seal": seal }),
         });
     }
 
@@ -559,6 +581,8 @@ pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> cr
         note,
         yes: yes.into(),
         no: no.into(),
+        // Which question a click on it answers.
+        id: seal::fingerprint(plan),
     }
 }
 
@@ -580,7 +604,7 @@ fn plan_text(plan: &serde_json::Value) -> Option<String> {
 }
 
 /// One-line description of a plan, for the audit log.
-fn summarise(plan: &serde_json::Value) -> String {
+pub fn summarise(plan: &serde_json::Value) -> String {
     risk::actions(plan)
         .iter()
         .map(|a| {
@@ -869,7 +893,10 @@ mod tests {
         r.gate.tapped(&event(EventType::OrbTap, serde_json::json!({}))).await;
         assert!(published(&mut r.rx).1.is_empty(), "nor is a tap on the orb");
 
-        r.gate.answer(true, true).await;
+        let on = seal::fingerprint(&r.gate.pending.as_ref().unwrap().plan);
+        r.gate.answer(true, Some("an older question")).await;
+        assert!(published(&mut r.rx).1.is_empty(), "a click on a bubble that was replaced does nothing");
+        r.gate.answer(true, Some(&on)).await;
         assert_eq!(published(&mut r.rx).1, ["mv notes.txt old.txt"]);
 
         r.gate.review(plan_ready("mv a.txt b.txt")).await;
@@ -1022,11 +1049,14 @@ mod tests {
 
         let Rig { mut gate, audit, .. } = rig("e2e");
         let bus = Arc::clone(&gate.bus);
+        // The executor holds the gate's seals, and records what ran.
         let mut executor = crate::executor::Executor::new(
             Arc::clone(&bus),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             dir.join(".mavis-backup"),
-        );
+        )
+        .with_seals(Arc::clone(&gate.seals))
+        .with_audit(Arc::clone(&audit));
         let gate_task = tokio::spawn(async move { gate.run().await });
         let executor_task = tokio::spawn(async move { executor.run().await });
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1042,7 +1072,8 @@ mod tests {
         until("the file is back", || file.exists()).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "important");
 
-        assert_eq!(outcomes(&audit).await, ["held_for_confirmation", "confirmed", "allowed"]);
+        until("both are recorded", || audit.try_lock().is_ok_and(|a| a.count().unwrap_or(0) >= 5)).await;
+        assert_eq!(outcomes(&audit).await, ["held_for_confirmation", "confirmed", "ran", "allowed", "ran"]);
         gate_task.abort();
         executor_task.abort();
         let _ = std::fs::remove_dir_all(&dir);
