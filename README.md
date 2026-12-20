@@ -67,6 +67,8 @@ To update, run the same line again: it fetches the latest MAVIS and rebuilds, an
 bash ~/.local/share/mavis/MAVIS/scripts/install.sh --uninstall
 ```
 
+MAVIS is for Linux today; Windows and macOS are planned.
+
 MAVIS runs on older computers too: on a laptop with 8 GB of memory and no usable graphics card, it uses a small model and a light voice on the processor. A graphics card with 6 GB or more gives the quickest replies.
 
 ## Everyday use
@@ -76,10 +78,12 @@ Say it however you like. These are only examples.
 | You say | MAVIS |
 |---------|-------|
 | "Mavis, open the browser" | Opens it, found by name or by what it is |
-| "Play some lofi", "pause", "skip this" | Plays and controls music and videos |
+| "Play some lofi", "pause", "skip this", "go back 10 seconds" | Plays and controls music and videos, in any app |
+| "What's playing?" | Says the title, artist or site, and how far in it is |
 | "Volume to 50%", "dim the screen", "connect my earbuds" | Changes settings |
 | "Put Firefox on workspace 3 and make it full screen" | Arranges windows, several steps at once |
 | "What's eating my RAM?", "how hot is the CPU?" | Checks and tells you |
+| "Any updates?", "what's in my error logs?" | Looks, and sums it up |
 | "What's the weather tomorrow?" | Looks it up online |
 | "Install Steam and open it" | Works through it, telling you the plan first |
 | "Clear out my old logs", "free up some space" | Tidies up, to the Trash |
@@ -120,17 +124,20 @@ The orb floats above your windows on every workspace and never takes focus. Drag
 
 MAVIS can act on your computer, so its limits are built into its code. The language model can't argue its way past them.
 
-- **You see it first.** Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
+- **You see it first.** Every command is asked about in its own words, shown whole, never described for it. Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
 - **Nothing is ever deleted.** Deleting means moving to the Trash, where it can be restored, and only what you named. Settings and app data are asked about first. Keys, passwords, browser profiles, project history and MAVIS's own memory are never touched.
-- **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator access is only for installing, updating and system services, and never deletes or overwrites anything.
+- **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator access is only for installing, updating and system services, and never deletes, overwrites or runs a script.
+- **Disks, boot and backups are only looked at.** Partitions, filesystems, the boot loader and snapshots are never changed by MAVIS; it can make a new snapshot, never delete or restore one.
 - **A plan before a job.** For anything of several steps, MAVIS tells you what it will change and waits for your OK.
-- **Everything is recorded.** Every decision goes into an audit log that MAVIS can add to but never change.
+- **Exactly what you approved.** What runs is sealed to what you said yes to and checked again just before it runs; anything changed in between doesn't run.
+- **Everything is recorded.** Every decision, and what ran and how it went, goes into an audit log that MAVIS can add to but never change.
 
 ## Privacy
 
 - **Everything runs locally:** speech recognition, the language models and the voice.
 - **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. Nothing about your computer is ever included.
 - **Private places stay private.** Keys, passwords, history and browser profiles are only read when you agree. The clipboard is never read.
+- **Your browser stays yours.** MAVIS opens it and controls what's playing in it, but never sees your tabs, pages or accounts.
 - **Speech not meant for MAVIS is forgotten** as soon as it's heard.
 - **Your memory is yours:** stored in SQLite on your machine, in the `memory` folder.
 
@@ -172,6 +179,8 @@ To change the models or the voice, run the installer again, or `python -m mavis.
 **Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the install line again so it builds for the card, and see `[card]` in the configuration.
 
 **A video opens but doesn't play.** Allow autoplay for that site in your browser.
+
+**The log says commands run without a sandbox.** Install `bubblewrap` from your distribution (on Arch it can go with Flatpak): `sudo pacman -S bubblewrap`, `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
 
 ## How it's built
 
