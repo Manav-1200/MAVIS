@@ -963,6 +963,13 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
             ),
         },
 
+        // A tab: switching changes only what's on screen; a closed tab is
+        // reopened from the browser's history.
+        "tab" => match action.get("op").and_then(|v| v.as_str()) {
+            Some("activate") => allow(1, "changes only what's on screen"),
+            _ => allow(2, "a closed tab can be reopened from the browser's history"),
+        },
+
         "shell" => assess_shell(
             action.get("command").and_then(|v| v.as_str()).unwrap_or(""),
         ),
