@@ -1086,9 +1086,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 - [x] **Identifying software** *(2026-12-19)*: desktop entries (name, kind of app and its search words, its own actions, `TryExec` for entries left behind), the package manager (which package owns a program, what a package is, through its own commands), and the compositor's open windows (which window is which, by desktop id and window class). Not yet heard on hardware.
 - [x] **Learning a program's commands** *(2026-12-19)* from its own `--help`, so a tool is used through its commands (Timeshift's `--list` and `--create`, not its folders): a program used wrongly has its help read before the next try, once a task. Not yet heard on hardware.
 - [x] **Media in any app** *(2026-12-20)* through MPRIS: what's playing (title, site or artist, how far in and how long), play, pause, next, previous, and moving forward or back by seconds ("skip ahead a minute", "go back 10 seconds"). Not yet heard on hardware.
-- [x] **Browser bridge** *(2026-12-20)*: MAVIS's own extension (`browser/extension`) and native-messaging host (`mavis-bridge`), for Chromium-type and Firefox-type browsers, connected by `scripts/browser-bridge.sh` where their settings folders exist (Linux and macOS). Tabs by title and site: list, switch, close, mute; asks which when several match. Not yet heard on hardware.
-- [ ] The Firefox extension signed once with a Mozilla account, so Firefox keeps it.
-- [ ] The bridge on Windows: a named pipe in place of the socket, and the host registered in the registry.
+- ~~**Browser bridge**~~ *(2026-12-20, dropped)*: an extension letting MAVIS see and switch or close tabs. Built, then taken out: a browser holds every signed-in account, so tabs stay manual. See [DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media).
 - [ ] **Other apps** through the accessibility interface (AT-SPI): their buttons and menus; inside an app, sending, buying, posting or deleting goes to the bubble.
 
 ## Phase 8.10 — Execution Integrity
