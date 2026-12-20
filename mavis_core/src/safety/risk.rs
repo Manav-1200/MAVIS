@@ -164,6 +164,11 @@ fn changes_disks(segment: &str) -> bool {
     }
     let Some((_, shows)) = DISK_TOOLS.iter().find(|(name, _)| *name == program) else { return false };
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with("/dev/")).collect();
+    if let [only] = words[..] {
+        if HELP_FLAGS.contains(&only) || only == "--version" {
+            return false;
+        }
+    }
     // No arguments at all is the plain listing for some ("mount", "efibootmgr").
     if words.is_empty() {
         return !shows.contains(&"");
@@ -262,6 +267,15 @@ const SYSTEM_TOOLS: &[&str] = &[
     "pacman", "paru", "yay", "apt", "apt-get", "dnf", "yum", "zypper", "flatpak", "snap", "systemctl", "timeshift",
     "snapper",
 ];
+
+/// How a program is asked for its own help.
+const HELP_FLAGS: &[&str] = &["--help", "-h", "--usage"];
+
+/// The program a command runs first, past wrappers (`sudo`, `env`): whose
+/// help explains a failure.
+pub fn first_program(command: &str) -> Option<String> {
+    split_outside_quotes(command).first().and_then(|s| real_program(s)).map(|(program, _)| program)
+}
 
 /// Package managers: what installs, updates and looks up software.
 const PACKAGE_MANAGERS: &[&str] = &["pacman", "paru", "yay", "apt", "apt-get", "dnf", "yum", "zypper", "flatpak", "snap"];
@@ -742,6 +756,12 @@ fn segment_only_reads(segment: &str) -> bool {
     let program = program.as_str();
     let args = &args[..];
     let has = |flag: &str| args.iter().any(|a| a == flag || a.starts_with(&format!("{}=", flag)));
+    // A program's own help, alone, prints how to use it.
+    if let [only] = args {
+        if HELP_FLAGS.contains(&only.as_str()) {
+            return true;
+        }
+    }
     match program {
         // These read, unless told to edit, run, set or clear something.
         "sed" => !args.iter().any(|a| a.starts_with("-i") || a == "--in-place"),
@@ -1283,6 +1303,17 @@ mod tests {
         for heavy in ["pkexec pacman -Rns --noconfirm alpha", "sudo apt remove alpha", "cargo build --release", "git commit -m alpha", "mv ~/alpha ~/beta"] {
             assert!(!small_job(heavy), "{}", heavy);
         }
+    }
+
+    /// A program's help, alone, only reads; with anything else, or from a
+    /// script, it's whatever the rest is.
+    #[test]
+    fn a_programs_own_help_only_reads() {
+        assert_eq!(shell("timeshift --help").verdict, Verdict::Allow);
+        assert_eq!(shell("alphatool -h").verdict, Verdict::Allow);
+        assert_ne!(shell("alphatool --help --wipe").verdict, Verdict::Allow);
+        assert_eq!(shell("./alpha.sh --help").score, 8, "a script may ignore --help");
+        assert_eq!(first_program("sudo env X=1 timeshift --badflag").as_deref(), Some("timeshift"));
     }
 
     #[test]
