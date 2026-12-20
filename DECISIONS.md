@@ -164,6 +164,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **After a step fails, a task never goes on as root by itself.** Trying it as root is the user's to ask for.
   - **Commands without root run in a sandbox** (bubblewrap): the whole system is read-only, except the home folder, `/tmp` and the session's runtime folder, and there's no network unless the command needs it. Without bubblewrap, commands still run and a warning says so; the rules above still hold.
   - **Nothing goes online on the model's word.** In the sandbox, commands get no network unless they run a program that needs it, and every such command is asked about in code's words, uploads named as sending data. Search words and the location look-up, which MAVIS sends itself, are scrubbed in code as before.
+  - **What runs is exactly what was approved** (Phase 8.10). The gate seals every plan it lets through with a SHA-256 fingerprint of what would run; the executor runs only a plan carrying the seal for exactly that plan, once, after checking it again at the last moment, and refuses one that's refused now or riskier than when approved. A click in the bubble counts only for the question it was on. What ran, failed or was refused is recorded beside the approval.
   - **Partitions, filesystems, boot and snapshots are only looked at.** Listing them is fine and so is making a new snapshot; deleting or restoring a snapshot, partitioning, formatting, mounting, checking a filesystem, and changing the boot loader or initramfs are refused, as the user's own to do. Never through Timeshift's folders under `/run` either.
 - **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan.
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
@@ -263,7 +264,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 ## 14. Direction
 
 - **MAVIS should feel like part of the system:** it can do anything the owner asks, notices what matters, and lives in the desktop. It's not a chatbot.
-- **Next:** tasks of any number of steps that MAVIS works out itself, then noticing system events, then learning from use. Voice and face confirmation for the owner comes after that, and an install script last.
+- **Next:** making sure what runs is exactly what was approved (Phase 8.10), then knowing the machine's own history and compatibility, a root service that takes only typed operations, and explaining updates before they run (8.11–8.13). Then skills, being proactive, seeing the screen, and Windows and macOS (Phases 9–12).
+- **Reach stays narrow where the internet is near.** MAVIS doesn't reach into browsers or signed-in accounts; what's useful there (what's playing, and its controls) comes through the desktop's own means.
 - **The work engine** (Phase 8.7) builds projects over hours or days in small checked steps, with the project's state on disk and evidence for every claim of completion.
 - **Every machine:** models are chosen to fit the hardware, and it runs local by default.
 
