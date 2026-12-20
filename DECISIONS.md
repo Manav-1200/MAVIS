@@ -209,6 +209,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - On MangoWC, an action worked only when `mmsg` answers `"success": true`, because it exits 0 even on failure.
 - **Media over MPRIS** (`busctl`), with no dependency on `playerctl`. "Play X" uses the sites in config and the app that registers for them.
 - **Browsers are left to the user** (December 2026). MAVIS opens a browser, controls what plays in it through MPRIS and closes its windows, but doesn't reach inside it. An extension that let MAVIS see and switch or close tabs was built and taken out again: a browser is where people are signed in to everything, and even tab titles can carry an email's subject or an account's name. Tabs stay manual.
+- **Chat and email apps are read-only** (December 2026). Controlling other apps through the accessibility interface is still planned, but in chat and email apps (known by their desktop entry's categories) MAVIS only reads and tells: after asking first, like any private place, it can say what came in, and it never writes, sends or posts there. Unlike the browser, an app exposes only itself, so it's kept, with no way to speak for the user.
 
 ---
 
