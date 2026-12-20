@@ -7,7 +7,7 @@ What changed in MAVIS, and why, in plain words.
 - **Each area below** first says how MAVIS works now, then how it got there (each change with the reason for it), then the bugs that were fixed.
 - **A bug that came back** is listed once, by its latest fix.
 
-> **Versions:** only `v0.3.0-ai-worker` (August 2026) was ever tagged; `0.1.0` and `0.2.0` mark phases. The two halves also disagree: `mavis_core` says `0.1.0`, `mavis_worker` says `0.3.0`. Everything since the tag (over 1,000 commits, Phases 4 to 8.6) is under Unreleased.
+> **Versions:** only `v0.3.0-ai-worker` (August 2026) was ever tagged; `0.1.0` and `0.2.0` mark phases. The two halves also disagree: `mavis_core` says `0.1.0`, `mavis_worker` says `0.3.0`. Everything since the tag (over 1,000 commits, Phases 4 to 8.9) is under Unreleased.
 
 ---
 
@@ -212,6 +212,7 @@ What changed in MAVIS, and why, in plain words.
 - **Commands only change the home folder** (and `/tmp`). Paths are resolved, links included; a drive mounted inside the home folder, `/run`, `/mnt`, `/media` and the system's folders are refused. The package managers, `systemctl` and `timeshift` are exempt.
 - **Root never comes with deleting or overwriting,** nor with code nobody can read first, and after a failed step a task never goes on as root by itself.
 - **Scripts and code inside a command are asked in code's words, with a click.** A command whose program comes from a variable is refused.
+- **What runs is exactly what was approved:** every plan the gate lets through is sealed with a fingerprint of what would run, and runs only with that seal, once, after the safety check is made again at the last moment. A click in the bubble counts only for the question it was on. What ran, and what moved to the Trash and where, is recorded beside the approval.
 - **Partitions, filesystems, boot and snapshots are only looked at;** a new snapshot can still be made. Package tools are never told to skip their own checks.
 - **Commands without root run in a sandbox** (bubblewrap) where only the home folder, `/tmp` and the session's runtime folder can be written to. Without bubblewrap, a warning says so at the first command.
 - **Risky questions open a chat bubble beside the orb,** its tail pointing at the orb: what you said, then every file that would go with its size, or the whole command, why it's asked, and two buttons. It's sized from the orb and its list scrolls. The yes is a click; a no still counts by voice. Without the overlay or a font, it's speech, a notification and a spoken yes as before.
@@ -242,6 +243,8 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- A click in the bubble counted for whatever question was open when it arrived: one on a bubble that a newer question was replacing could approve the newer one. It now counts only for the question it was on.
+- The executor ran any approved-plan event on the bus, trusting it had passed the gate, and ran it as it was then. Now only a plan sealed by the gate runs, exactly as approved and once.
 - Deleting by command could still get through written another way: escaped (`\rm`), quoted (`r''m`), behind a variable (`r=rm; $r -rf ~`), or through a tool's own delete (`rsync --delete`, `gio remove`, `crontab -r`, `btrfs subvolume delete`). All are refused now, and so is any command whose program comes from a variable.
 - `sudo timeshift --delete`, `--delete-all` and `--restore` were asked about like an update, and a yes ran them: root deleting backups, or restoring over the running system. Partitions, filesystems, boot and snapshots are now only looked at; making a new snapshot is still fine.
 - Scripts and code inside a command (`python3 -c …`, `bash build.sh`, `./build.sh`, `cat x | sh`) were asked in the model's words, like any plain command, and could run as root. They're asked in code's words with a click now, and never as root.
@@ -410,10 +413,10 @@ The yes/no word lists were replaced by the model.
 - **App and site names in code,** and run history in comments and test data.
 - **Hand-written look-ups,** replaced by commands the model writes.
 - **Dead code:** `episodic.db` (an existing `memory/episodic.db` can be deleted), `PermanentStore`, `SessionStore`, duplicate Python VAD and microphone code, and unused platform traits.
-- **The browser-extension approach to tab awareness.**
+- **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener. MAVIS knows what's playing in a browser, not its tabs or pages.
 
 ### Known issues
-- **Not yet run on hardware:** the shared graphics card, the steady instructions with the notes before each message, the stand-alone checks, "stop" without the model, requests to the worker side by side, and the faster shutdown.
+- **Not yet run on hardware:** the shared graphics card, the steady instructions with the notes before each message, the stand-alone checks, "stop" without the model, requests to the worker side by side, the faster shutdown, small jobs on the quick model, reading a program's help, apps known by their desktop entries, seeking in media, and the December safety rules (every command in its own words, disks and boot only looked at).
 - **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
 - **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, step 7).
 - **Built and run only on Arch so far;** Ubuntu, Mint, Debian, Fedora and openSUSE are planned (PHASES, step 8).
