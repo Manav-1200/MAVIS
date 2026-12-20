@@ -7,7 +7,9 @@
 >
 > **Repo:** `github.com/Manav-1200/MAVIS`
 >
-> **Stack:** Rust 1.85+ (tokio, minifb, serde, rusqlite, notify, cpal), Python 3.10+ (llama-cpp-python, faster-whisper, kokoro, piper as fallback)
+> **Stack:** Rust 1.85+ (tokio, smithay-client-toolkit with minifb as fallback, fontdue, serde, rusqlite, notify, cpal), Python 3.11–3.12 (llama-cpp-python, sherpa-onnx for Parakeet, faster-whisper, Kokoro, Piper)
+>
+> **Platforms:** Linux now; Windows and macOS in Phase 12. Linux first, never Linux only: each feature goes behind an interface the other two can fill in.
 >
 > **Why things are the way they are:** see [`DECISIONS.md`](DECISIONS.md) — every decision, the problem behind it, and the evidence for each fix.
 
@@ -29,9 +31,9 @@
 | 8.5 | System Sentinel | Notices what changed on the machine: packages, privileges, file integrity, advisories. | Machine awareness | :construction: Built — steps 2b–4 await a hardware run, step 5 unverified |
 | 8.6 | Understanding & Trust | The model decides what you mean (tool calls); sensitive actions warn and ask; your voice and face authorise them; it learns how you talk; it reads files and builds projects. | Understands, not scripted | :construction: In progress |
 | 8.7 | Work Engine | Long tasks and building projects step by step. | Gets work done | :construction: In progress |
-| 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: In progress |
-| 8.9 | Software Control | Knows what each app is and controls it: media, browser tabs, app commands learned from the apps. | Controls apps | Not started |
-| 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | Not started |
+| 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: Built — awaits the installer on Arch and Fedora, and the older laptop |
+| 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility undecided) |
+| 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :construction: Built — exact targets for every file-changing step to come |
 | 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | Not started |
 | 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
 | 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
@@ -398,7 +400,7 @@ Real bugs found through live voice testing on target hardware — not simulated,
 | Terminal awareness | :white_check_mark: | A terminal's title is its running command; leading `VAR=value` assignments are stripped from every title, so the command survives. *(No list of terminal apps since 2026-10-13.)* |
 | Workspace / Project | :white_check_mark: | Walks the focused window's `/proc` process tree for a cwd outside `$HOME`, then up to the nearest `.git`; reports repo name, path and branch |
 | Calendar / Time context | :warning: | Date/time always injected. Calendar reads Evolution's `~/.local/share/evolution/calendar/system/calendar.ics`. Parser verified against the real file format; the has-events path is **untested** — the local calendar is empty. Recurring events (`RRULE`) are skipped by design. |
-| Browser awareness | :x: | **Dropped.** Getting real tab URLs requires a browser extension + native messaging host. Decided against shipping a browser extension as part of MAVIS. The `mavis_core` receiving end (`BrowserUpdate` event, `/tmp/mavis_browser.sock` listener) is built and verified, so a future non-extension source could feed it. |
+| Browser awareness | :x: | **Dropped.** Getting real tab URLs requires a browser extension + native messaging host. Decided against shipping a browser extension as part of MAVIS. The receiving end in `mavis_core` (a listener on `/tmp/mavis_browser.sock`) was removed too in December 2026, after an extension was built and taken out again: browsers are left to the user ([DECISIONS §9](DECISIONS.md#9-the-desktop-apps-windows-and-media)). |
 
 - [x] **Context snapshot** — `ContextSnapshot` published every 2 s from the platform polling loop
 - [x] **Privacy gate** — per-source opt-in, default off: `MAVIS_CONTEXT_ACTIVE_WINDOW`, `MAVIS_CONTEXT_CLIPBOARD`, `MAVIS_CONTEXT_CALENDAR`, `MAVIS_CONTEXT_BROWSER`. Date/time is always on (not private). The fuller 5-tier permission system remains Phase 8.
@@ -1093,9 +1095,9 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 **Goal:** what runs is exactly what you approved, checked at the last moment, with a record of what happened. Builds on the Timeshift-incident fixes (Phase 8, December 2026).
 
-- [ ] **Approval bound to the plan**: a fingerprint of the exact plan (commands, targets, parameters) is approved, and the executor refuses a plan whose fingerprint differs. A changed plan needs a new approval.
-- [ ] **Re-checked before running**: the executor runs the safety check again itself, and re-resolves every path (links, mounts, protected places), refusing if anything changed since the approval.
-- [ ] **Results recorded**: what ran, its exit code, and for files exactly what moved where, stored in the audit log beside the approval.
+- [x] **Approval bound to the plan** *(2026-12-20)*: the gate seals each plan it lets through with a SHA-256 fingerprint of exactly what would run (`safety::seal`), and the executor runs a plan only with the seal for that plan, once. A changed plan, or one that never passed the gate, is refused. A click in the bubble counts only for the question it was on. Not yet heard on hardware.
+- [x] **Re-checked before running** *(2026-12-20)*: the executor runs the same safety check again at the last moment, paths re-resolved (links, mounts, protected places), and refuses a plan that's refused now or riskier than when it was approved.
+- [x] **Results recorded** *(2026-12-20)*: each step that ran, failed or was refused at the last moment goes in the audit log beside its approval, with what it printed (a failure's exit code included); a move to the Trash records exactly what went where.
 - [ ] **Filesystem safety, the rest**: exact target lists for every file-changing step, not just the Trash; reversible wherever practical.
 - [x] **The incident as a regression test**: the incident's own commands are refused, in tests that run with every build (done in Phase 8).
 
