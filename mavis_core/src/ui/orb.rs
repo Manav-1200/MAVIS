@@ -83,7 +83,7 @@ pub struct Orb {
 impl Orb {
     /// `on_tap` runs (on the orb's thread) when the orb is clicked
     /// without being dragged; `on_answer` when a bubble button is.
-    pub fn new(on_tap: impl Fn() + Send + 'static, on_answer: impl Fn(bool) + Send + 'static) -> Self {
+    pub fn new(on_tap: impl Fn() + Send + 'static, on_answer: impl Fn(bool, String) + Send + 'static) -> Self {
         let (state_tx, state_rx) = channel::<OrbState>();
         let (shutdown_tx, shutdown_rx) = channel::<()>();
         let (energy_tx, energy_rx) = channel::<f32>();
@@ -357,6 +357,8 @@ mod overlay {
         bubble: Bubble,
         configured: bool,
         pressed: bool,
+        /// The question shown, for the click to name.
+        question: String,
     }
 
     /// A Wayland connection that has everything an overlay needs.
@@ -429,7 +431,7 @@ mod overlay {
         from_left: bool,
         press: Option<Press>,
         on_tap: Box<dyn Fn() + Send>,
-        on_answer: Box<dyn Fn(bool) + Send>,
+        on_answer: Box<dyn Fn(bool, String) + Send>,
         state_rx: Receiver<OrbState>,
         energy_rx: Receiver<f32>,
         shutdown_rx: Receiver<()>,
@@ -446,7 +448,7 @@ mod overlay {
         pixels: Vec<u32>,
     }
 
-    pub fn run(connected: Connected, channels: Channels, on_tap: Box<dyn Fn() + Send>, on_answer: Box<dyn Fn(bool) + Send>) {
+    pub fn run(connected: Connected, channels: Channels, on_tap: Box<dyn Fn() + Send>, on_answer: Box<dyn Fn(bool, String) + Send>) {
         let Channels { state_rx, energy_rx, shutdown_rx, question_rx } = channels;
         let Connected { conn, globals, mut queue, compositor, layer_shell, shm } = connected;
         let qh = queue.handle();
@@ -568,6 +570,7 @@ mod overlay {
         /// Open the bubble for `question`, replacing any open one.
         fn open_bubble(&mut self, question: Question, qh: &QueueHandle<Self>) {
             self.bubble = None;
+            let id = question.id.clone();
             let bubble = Bubble::new(question, ORB_SIZE, bubble::font());
             let (w, h) = (bubble.width(), bubble.height);
             let Ok(pool) = SlotPool::new((w * h * 4 * 2) as usize, &self.shm) else {
@@ -579,7 +582,7 @@ mod overlay {
             layer.set_anchor(self.anchor);
             layer.set_size(w as u32, h as u32);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-            self.bubble = Some(BubbleLayer { layer, pool, bubble, configured: false, pressed: false });
+            self.bubble = Some(BubbleLayer { layer, pool, bubble, configured: false, pressed: false, question: id });
             self.place_bubble();
         }
 
@@ -607,8 +610,9 @@ mod overlay {
                 PointerEventKind::Release { button: BTN_LEFT, .. } if b.pressed => {
                     b.pressed = false;
                     if let Some(yes) = b.bubble.hit(event.position.0, event.position.1) {
+                        let question = std::mem::take(&mut b.question);
                         self.bubble = None;
-                        (self.on_answer)(yes);
+                        (self.on_answer)(yes, question);
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
