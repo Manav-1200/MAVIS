@@ -50,6 +50,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **Leaving never waits.** On Ctrl+C the worker ends first (a model mid-reply or unloading kept MAVIS up), everything is out within three seconds, and a second Ctrl+C leaves at once. `scripts/stop_mavis.sh` ends it from outside, for a key binding.
 - **Every subsystem is supervised.** A panic in a spawned task used to silently end that subsystem while the orb kept animating. Now it's logged and the subsystem rebuilt, up to five times.
 - **Strings are cut at character boundaries** (`util::truncate_bytes`). Byte slicing panicked on curly apostrophes and accents in transcripts.
+- **Linux first, never Linux only** (December 2026). MAVIS is for Linux, Windows and macOS. Linux is built and tested first; every new feature goes behind an interface the other two can fill in (Phase 12), rather than being built around something only Linux has.
 
 ---
 
@@ -206,6 +207,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Sway and Hyprland: workspaces.
   - On MangoWC, an action worked only when `mmsg` answers `"success": true`, because it exits 0 even on failure.
 - **Media over MPRIS** (`busctl`), with no dependency on `playerctl`. "Play X" uses the sites in config and the app that registers for them.
+- **Browser tabs through MAVIS's own extension** (December 2026). Browsers show their tabs only to code running inside them, so the extension is MAVIS's, shipped with it, and talks to it through the browser's native messaging (`mavis-bridge`), the same on Linux, Windows and macOS. One extension covers Chromium browsers and Firefox's family. It sends only each tab's title, site and whether it plays sound, never a page or a whole address, and does nothing but switch to, close or mute a tab; titles are cut short, being a page's own text. Reading the tab strip through the desktop's accessibility system was considered and not taken: three different systems to build for, and it breaks when a browser's layout changes. Safari would need an app built with Xcode and a paid Apple account, so it's left out for now.
 
 ---
 
