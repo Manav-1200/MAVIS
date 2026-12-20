@@ -207,7 +207,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - Sway and Hyprland: workspaces.
   - On MangoWC, an action worked only when `mmsg` answers `"success": true`, because it exits 0 even on failure.
 - **Media over MPRIS** (`busctl`), with no dependency on `playerctl`. "Play X" uses the sites in config and the app that registers for them.
-- **Browser tabs through MAVIS's own extension** (December 2026). Browsers show their tabs only to code running inside them, so the extension is MAVIS's, shipped with it, and talks to it through the browser's native messaging (`mavis-bridge`), the same on Linux, Windows and macOS. One extension covers Chromium browsers and Firefox's family. It sends only each tab's title, site and whether it plays sound, never a page or a whole address, and does nothing but switch to, close or mute a tab; titles are cut short, being a page's own text. Reading the tab strip through the desktop's accessibility system was considered and not taken: three different systems to build for, and it breaks when a browser's layout changes. Safari would need an app built with Xcode and a paid Apple account, so it's left out for now.
+- **Browsers are left to the user** (December 2026). MAVIS opens a browser, controls what plays in it through MPRIS and closes its windows, but doesn't reach inside it. An extension that let MAVIS see and switch or close tabs was built and taken out again: a browser is where people are signed in to everything, and even tab titles can carry an email's subject or an account's name. Tabs stay manual.
 
 ---
 
