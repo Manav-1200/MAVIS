@@ -939,9 +939,6 @@ const ACTIONS: &[Action] = &[
     act("search", "<what> [on <site or app>]", "open a search in a site or app for the user to look at, without playing anything; you don't see the results", None, false),
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
     act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
-    act("tabs", "", "look up the browser tabs open (title, site, which plays sound, which is in front), to answer about them", None, false),
-    act("switch_tab", "<tab>", "bring a browser tab to the front, named by its title or site, or \"playing\" for the one playing sound", None, false),
-    act("close_tab", "<tab>", "close one browser tab, named by its title or site, or \"playing\" for the one playing sound", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
     act("next", "", "skip to the next track", Some("media_next"), false),
@@ -1093,35 +1090,6 @@ fn app_action(target: &str, apps: &[AppEntry]) -> Option<String> {
     let app = find_named_app(app.trim(), apps)?;
     let wanted = normalize(action.trim());
     app.actions.iter().find(|(name, _)| normalize(name) == wanted).map(|(_, exec)| exec.clone())
-}
-
-/// Said when no browser has MAVIS's extension.
-const NO_BRIDGE: &str = "Nothing was done: no browser has MAVIS's extension running, so its tabs can't be seen. Tell them it can be added from the browser folder that comes with MAVIS.";
-
-/// Switching to or closing one tab: the one a description fits, which they
-/// named themselves (or "playing", or "this").
-fn tab_plan(name: &str, wanted: &str, said: &str, tabs: &[crate::system::browser::Tab]) -> Step {
-    let said_words = said.to_lowercase();
-    let named = wanted
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() >= 3 && !["tab", "the"].contains(w))
-        .any(|w| said_words.contains(w));
-    if !named {
-        return Err(format!("Nothing was done: they didn't name the tab \"{}\". Ask which tab.", wanted));
-    }
-    let found = crate::system::browser::find(wanted, tabs);
-    let op = if name == "close_tab" { "close" } else { "activate" };
-    match found.as_slice() {
-        [] => Err(format!("Nothing was done: no open tab fits \"{}\". {}", wanted, crate::system::browser::describe(tabs))),
-        [tab] => Ok(serde_json::json!([{"type": "tab", "op": op, "browser": tab.browser, "tab": tab.id, "title": tab.title}])),
-        several => Err(format!(
-            "Nothing was done: {} tabs fit \"{}\": {}. Ask which one.",
-            several.len(),
-            wanted,
-            several.iter().map(|t| format!("\"{}\" ({})", t.title, t.site)).collect::<Vec<_>>().join(", ")
-        )),
-    }
 }
 
 /// Whether a failure says the program was used wrongly: an option or
@@ -2351,19 +2319,6 @@ impl Planner {
                 },
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
-            "tabs" => {
-                if !crate::system::browser::connected().await {
-                    return Err(NO_BRIDGE.into());
-                }
-                record(crate::system::browser::describe(&crate::system::browser::tabs().await))
-            }
-            "switch_tab" | "close_tab" => {
-                if !crate::system::browser::connected().await {
-                    return Err(NO_BRIDGE.into());
-                }
-                let tabs = crate::system::browser::tabs().await;
-                tab_plan(name, arg, said, &tabs)
-            }
             "update_details" => match self.sentinel_answer(None).await {
                 Some(text) => record(text),
                 None => Err("Nothing to tell: you aren't watching the system right now.".into()),
@@ -5431,27 +5386,6 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), ACTIONS.len(), "names are unique");
-    }
-
-    /// A tab is switched to or closed only when it's the one they named:
-    /// one that fits, or a question when none or several do.
-    #[test]
-    fn tabs_are_acted_on_only_when_named() {
-        let tab = |id: i64, title: &str, site: &str, audible: bool| crate::system::browser::Tab {
-            browser: "Brave".into(),
-            id,
-            title: title.into(),
-            site: site.into(),
-            active: false,
-            audible,
-        };
-        let tabs = [tab(1, "Alpha Episode 3", "x.test", true), tab(2, "Beta notes", "y.test", false), tab(3, "Beta draft", "y.test", false)];
-        let plan = tab_plan("close_tab", "alpha", "close the alpha tab", &tabs).unwrap();
-        assert_eq!((plan[0]["op"].as_str(), plan[0]["tab"].as_i64()), (Some("close"), Some(1)));
-        assert_eq!(tab_plan("switch_tab", "playing", "go to the tab that's playing", &tabs).unwrap()[0]["tab"], 1);
-        assert!(tab_plan("close_tab", "beta", "close the beta tab", &tabs).unwrap_err().contains("Ask which one"));
-        assert!(tab_plan("close_tab", "alpha", "close that", &tabs).unwrap_err().contains("didn't name"), "the model's guess isn't enough");
-        assert!(tab_plan("close_tab", "gamma", "close the gamma tab", &tabs).unwrap_err().contains("no open tab fits"));
     }
 
     /// Apps are known by the desktop's own means: a window by its app id or
