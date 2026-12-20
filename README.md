@@ -77,6 +77,7 @@ Say it however you like. These are only examples.
 |---------|-------|
 | "Mavis, open the browser" | Opens it, found by name or by what it is |
 | "Play some lofi", "pause", "skip this" | Plays and controls music and videos |
+| "Go to the tab that's playing", "close the YouTube tab" | Handles browser tabs, with [MAVIS's extension](browser/README.md) |
 | "Volume to 50%", "dim the screen", "connect my earbuds" | Changes settings |
 | "Put Firefox on workspace 3 and make it full screen" | Arranges windows, several steps at once |
 | "What's eating my RAM?", "how hot is the CPU?" | Checks and tells you |
