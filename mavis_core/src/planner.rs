@@ -943,6 +943,7 @@ const ACTIONS: &[Action] = &[
     act("resume", "", "resume what was playing", Some("media_play"), false),
     act("next", "", "skip to the next track", Some("media_next"), false),
     act("previous", "", "go back a track", Some("media_previous"), false),
+    act("seek", "<seconds>", "skip forward in what's playing by that many seconds, or back with a minus (-10)", Some("media_seek"), false),
     act("undo", "", "undo your last action", None, false),
     act("stop", "", "stop talking, or pause what's playing if you're quiet", None, false),
     act("confirm", "", "yes to the question you just asked", None, false),
@@ -2114,6 +2115,10 @@ impl Planner {
             return match (arg.parse::<u64>(), action.args) {
                 (Ok(n), "<0-100>") if n <= 100 => Ok(serde_json::json!([{"type": "system", "op": op, "value": n}])),
                 (_, "<0-100>") => Err("Nothing changed: a level has to be between 0 and 100.".into()),
+                (_, "<seconds>") => match arg.trim().trim_start_matches('+').trim_end_matches('s').trim().parse::<i64>() {
+                    Ok(seconds) if seconds != 0 => Ok(serde_json::json!([{"type": "system", "op": op, "seconds": seconds}])),
+                    _ => Err("Nothing moved: say how many seconds, with a minus to go back.".into()),
+                },
                 _ => Ok(serde_json::json!([{"type": "system", "op": op}])),
             };
         }
