@@ -169,9 +169,15 @@ async fn main() -> Result<()> {
     // only ever sees plans that have passed through here.
     let bus_for_gate = Arc::clone(&bus);
     let audit_for_gate = audit.clone();
+    // What the gate approves, sealed: the executor runs only those, once.
+    let seals = Arc::new(safety::seal::Seals::default());
+    let seals_for_gate = Arc::clone(&seals);
+    let seals_for_exec = Arc::clone(&seals);
+    let audit_for_exec = audit.clone();
     let gate_handle = supervise("PermissionGate", Arc::clone(&bus), move || {
         let mut gate = safety::PermissionGate::new(Arc::clone(&bus_for_gate), audit_for_gate.clone(), awaiting.clone())
-            .with_bubble(ui::bubble::ready_flag());
+            .with_bubble(ui::bubble::ready_flag())
+            .with_seals(Arc::clone(&seals_for_gate));
         async move {
             gate.run().await;
         }
@@ -192,7 +198,9 @@ async fn main() -> Result<()> {
             backup_root.clone(),
         )
         .with_platform(Arc::clone(&platform_for_exec))
-        .with_spoken_log(spoken_for_exec.clone());
+        .with_spoken_log(spoken_for_exec.clone())
+        .with_seals(Arc::clone(&seals_for_exec))
+        .with_audit(audit_for_exec.clone());
         async move {
             executor.run().await;
         }
@@ -270,13 +278,13 @@ async fn main() -> Result<()> {
             });
         },
         // A button in the question bubble: the yes risky questions need.
-        move |approved| {
+        move |approved, question| {
             bus_for_answer.publish(Event {
                 id: uuid::Uuid::new_v4(),
                 timestamp: chrono::Utc::now(),
                 source: "orb".to_string(),
                 event_type: EventType::Confirmation,
-                payload: serde_json::json!({ "approved": approved, "via": "bubble" }),
+                payload: serde_json::json!({ "approved": approved, "via": "bubble", "question": question }),
             });
         },
     );
