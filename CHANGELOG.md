@@ -308,6 +308,7 @@ The yes/no word lists were replaced by the model.
 - **Window managers:**
   - niri and MangoWC: workspaces, full screen, moving and closing windows, and opening an app on a workspace.
   - Sway and Hyprland: workspaces.
+- **Browser tabs, through MAVIS's own extension** (see `browser/README.md`): "what tabs do I have open?", "go to the tab that's playing", "close the YouTube tab". It works in Brave, Chrome, Chromium, Vivaldi and Edge, and in Firefox for a session until it's signed. Only each tab's title and site reach MAVIS, never a page.
 - **Media through MPRIS,** with no `playerctl` needed. "Play X" works in any app, using sites from `[media]`. MAVIS knows what's playing (title, artist or site, how far in and how long) and can skip forward or back by seconds ("go back 10 seconds").
 - **Bluetooth:** connecting, disconnecting and forgetting paired devices by name, misheard names included.
 - **Small fixes for small models:** "open Brave" opens the app even if the model picks the website, and "close what you just opened" works.
@@ -321,6 +322,7 @@ The yes/no word lists were replaced by the model.
   - "Close Timeshift" said it wasn't open.
 - Launchers with quoted paths not starting.
 - After a root command failed because of a wrong option, the task stopped as if a password box had been closed. A failure that says how the program is used now carries on, still never as root again. That check also only noticed `sudo` or `pkexec` at the very start.
+- The browser socket was in `/tmp`, where any user on the computer could connect and feed MAVIS tabs. It's now in the user's own runtime folder, reachable only by them; nothing used it before the extension.
 - "Close <app>" for an app run through `flatpak run`, or whose window class differs from its program, said it wasn't open: windows were matched only by the program's name.
 - On MangoWC, a failed action reported as done, because `mmsg` exits 0 on errors.
 - MangoWC not detected, because its window list is an object, not an array.
