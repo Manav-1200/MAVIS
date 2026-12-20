@@ -20,12 +20,14 @@ pub struct Question {
     pub note: String,
     pub yes: String,
     pub no: String,
+    /// Which question this is: a click answers only it.
+    pub id: String,
 }
 
 impl Question {
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "title": self.title, "said": self.said, "note": self.note, "yes": self.yes, "no": self.no,
+            "title": self.title, "said": self.said, "note": self.note, "yes": self.yes, "no": self.no, "id": self.id,
             "items": self.items.iter().map(|(a, b)| serde_json::json!([a, b])).collect::<Vec<_>>(),
         })
     }
@@ -37,7 +39,7 @@ impl Question {
             .iter()
             .map(|i| (i[0].as_str().unwrap_or("").to_string(), i[1].as_str().unwrap_or("").to_string()))
             .collect();
-        Some(Self { title: text("title")?, said: text("said")?, items, note: text("note")?, yes: text("yes")?, no: text("no")? })
+        Some(Self { title: text("title")?, said: text("said")?, items, note: text("note")?, yes: text("yes")?, no: text("no")?, id: text("id").unwrap_or_default() })
     }
 }
 
@@ -452,6 +454,7 @@ mod tests {
             note: "Holds 7 files, 31 KB, and can be put back from the Trash.".into(),
             yes: "Move to Trash".into(),
             no: "Keep".into(),
+            id: "alpha".into(),
         }
     }
 
