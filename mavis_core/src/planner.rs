@@ -741,6 +741,20 @@ pub const AGREED: &str = "They agreed to this plan, so carry it out step by step
 /// Why a root command isn't run after a step of the same request failed.
 const NO_ROOT_SERVICE: &str = "Nothing ran: changing packages and snapshots needs MAVIS's root service, which isn't installed. Tell them `bash scripts/install.sh --root-service` installs it.";
 
+/// Timeshift's own app, opened after a snapshot is made or deleted. Snapper
+/// has no app of its own: the terminal is where it's seen.
+fn snapshot_app(tool: Option<crate::privileged::snapshots::Tool>, apps: &[AppEntry]) -> Option<serde_json::Value> {
+    if tool != Some(crate::privileged::snapshots::Tool::Timeshift) {
+        return None;
+    }
+    let app = apps.iter().find(|a| {
+        let exec = crate::util::split_command_line(&a.exec);
+        exec.first().is_some_and(|p| p.rsplit('/').next().unwrap_or(p).starts_with("timeshift"))
+    })?;
+    let mut parts = crate::util::split_command_line(&app.exec).into_iter();
+    Some(serde_json::json!({"type": "app", "target": parts.next()?, "args": parts.collect::<Vec<_>>()}))
+}
+
 /// The terminal a change is shown in: one that's open, then the desktop's
 /// own choice (xdg-terminal-exec), then any installed terminal.
 fn terminal_for(apps: &[AppEntry], windows: &[WindowInfo]) -> Option<Vec<String>> {
@@ -993,7 +1007,7 @@ const ACTIONS: &[Action] = &[
     act("remove_packages", "<names>", "remove installed packages, names separated by spaces; they're asked about first, with everything else that would go", None, false),
     act("list_snapshots", "", "list the system's snapshots (Timeshift or Snapper), oldest first", None, false),
     act("make_snapshot", "<comment>", "make a new system snapshot with that comment", None, false),
-    act("delete_snapshot", "<name>", "delete one snapshot by its exact name from list_snapshots; never the newest or the only one, and never several at once", None, false),
+    act("delete_snapshot", "<name>", "delete one snapshot by its exact name (in brackets) from list_snapshots; never the newest or the only one, and never several at once. To replace a snapshot, make the new one first, then delete the old one", None, false),
     act("check_system", "", "check how the machine fits together (running kernel against installed, modules and headers, DKMS, the NVIDIA module against its driver, CUDA, failed services) and what changed between boots, to answer why something like the graphics card or Wi-Fi isn't working", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
@@ -2414,7 +2428,12 @@ impl Planner {
                         None => return Err("Nothing ran: changes to packages and snapshots are shown in a terminal, and no terminal app was found.".into()),
                     }
                 }
-                Ok(serde_json::json!([step]))
+                // Timeshift's own app opens afterwards, showing what changed.
+                let shows_snapshots = matches!(action.name, "make_snapshot" | "delete_snapshot");
+                match snapshot_app(crate::privileged::snapshots::Tool::detect(), &self.apps).filter(|_| shows_snapshots) {
+                    Some(app) => Ok(serde_json::json!([step, app])),
+                    None => Ok(serde_json::json!([step])),
+                }
             }
             "update_details" => match self.sentinel_answer(None).await {
                 Some(text) => record(text),
@@ -4488,6 +4507,21 @@ mod tests {
         assert!(sent.iter().any(|e| e.event_type == EventType::WorkerRequest));
         assert!(sent.iter().all(|e| e.event_type != EventType::PlanReady));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After a Timeshift snapshot is made or deleted, its own app opens.
+    #[test]
+    fn timeshift_opens_its_app_afterwards() {
+        use crate::privileged::snapshots::Tool;
+        let apps = vec![
+            AppEntry { name: "Alpha".into(), exec: "alpha".into(), ..Default::default() },
+            AppEntry { name: "Timeshift".into(), exec: "timeshift-launcher".into(), ..Default::default() },
+        ];
+        let app = snapshot_app(Some(Tool::Timeshift), &apps).unwrap();
+        assert_eq!((app["type"].as_str(), app["target"].as_str()), (Some("app"), Some("timeshift-launcher")));
+        assert!(matches!(crate::safety::risk::assess(&app).verdict, crate::safety::risk::Verdict::Allow));
+        assert_eq!(snapshot_app(Some(Tool::Snapper), &apps), None);
+        assert_eq!(snapshot_app(Some(Tool::Timeshift), &apps[..1]), None);
     }
 
     /// Changes are shown in the terminal that's open, else an installed one.
