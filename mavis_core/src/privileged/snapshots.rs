@@ -98,6 +98,18 @@ impl Tool {
     }
 }
 
+/// A snapshot as it's said: Timeshift's names are its date and time
+/// ("21 December 2026, 22:30"); Snapper's are numbers ("snapshot 12").
+pub fn spoken(snapshot: &Snapshot) -> String {
+    let when = chrono::NaiveDateTime::parse_from_str(&snapshot.name, "%Y-%m-%d_%H-%M-%S")
+        .map(|t| format!("from {}", t.format("%-d %B %Y, %H:%M")))
+        .unwrap_or_else(|_| format!("number {}", snapshot.name));
+    match snapshot.description.is_empty() {
+        true => when,
+        false => format!("{} (\"{}\")", when, snapshot.description),
+    }
+}
+
 /// Why a snapshot can't be deleted, if it can't.
 pub fn refuse_delete(list: &[Snapshot], name: &str) -> Option<String> {
     if !list.iter().any(|s| s.name == name) {
@@ -171,5 +183,12 @@ mod tests {
         after.push(shot("2026-01-04_09-00-00", "Before gamma"));
         assert_eq!(created(&before, &after, "Before gamma").map(|s| s.name), Some("2026-01-04_09-00-00".into()));
         assert_eq!(created(&before, &before, "Before gamma"), None);
+    }
+
+    /// Snapshots are said by their date and time.
+    #[test]
+    fn snapshots_are_said_by_their_date() {
+        assert_eq!(spoken(&shot("2026-01-01_09-00-00", "Before alpha")), "from 1 January 2026, 09:00 (\"Before alpha\")");
+        assert_eq!(spoken(&shot("12", "")), "number 12");
     }
 }
