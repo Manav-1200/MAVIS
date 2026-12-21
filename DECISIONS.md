@@ -195,6 +195,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **The first run is silent:** history is imported, not announced. After that, it's one sentence per update, not per package. A backlog is counted, not read out.
 - **Also watched:** users, groups, SSH keys, sudoers, services and setuid programs (as snapshots), plus file integrity and advisories from the system's own tools. A tool that fails is reported as unchecked, never as clean.
 - **Pure parsers**, so every distribution's format is tested on any machine.
+- **How the machine fits together is checked when asked, never fixed.** Kernel, modules, headers, DKMS, the NVIDIA module, its driver and CUDA are compared, and each boot's kernel and driver are kept, so an answer can say what changed and what last worked. Only what was found counts: a tool that's missing proves nothing. Fixing is left to the user, or to typed operations later (8.12).
 
 ---
 
