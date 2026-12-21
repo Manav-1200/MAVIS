@@ -181,6 +181,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - A removal never takes the packages that own the files the system needs to update, start or log in. It takes nothing beyond what the user approved.
   - A snapshot is deleted only by its exact name, never the newest or the only one, and afterwards only that one may be gone.
   - Restoring has no operation.
+  - **Every change is shown in a terminal as it runs** (the user's choice, for security): the exact command and all it prints, so anything other than what was asked would be seen. MAVIS waits for the terminal to open before asking the service. Output from root is shown without control characters, so it can't hide a line or move the cursor. Looking (counts, lists, package details) is answered without one.
   - **The cost:** anything running as the user can ask for these operations without a password. That's accepted because they're limited to the repositories and the rules above. Disks and boot stay out of it entirely.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
