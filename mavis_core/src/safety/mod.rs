@@ -570,7 +570,28 @@ pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> cr
                 _ => "Run this?",
             };
             let yes = if title == "Send this online?" { "Send" } else { "Run" };
-            (title, vec![(command.to_string(), String::new())], yes, "Cancel")
+            // A command that changes files lists exactly which, with sizes,
+            // and says whether it can be undone.
+            let mut items = vec![(command.to_string(), String::new())];
+            if a.reason == "destructive or irreversible" && !root {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+                match rollback::reach(command, &home) {
+                    Some((paths, fits)) if !paths.is_empty() => {
+                        items.extend(paths.iter().map(|p| (shown_path(p, &home), files::describe(p))));
+                        note = if fits {
+                            "It changes or replaces what's listed. It can be undone for five minutes."
+                        } else {
+                            "It changes or replaces what's listed, too much to keep a copy of: it can't be undone."
+                        }
+                        .into();
+                    }
+                    Some(_) => note = "It changes files, but nothing it names exists yet.".into(),
+                    None => {
+                        note = "It changes files, and which ones can't be told from the command, so it can't be undone.".into()
+                    }
+                }
+            }
+            (title, items, yes, "Cancel")
         }
         _ => ("Go ahead?", vec![(a.what.clone(), String::new())], "Go ahead", "Cancel"),
     };
@@ -583,6 +604,14 @@ pub fn ask_for(a: &risk::Assessment, plan: &serde_json::Value, said: &str) -> cr
         no: no.into(),
         // Which question a click on it answers.
         id: seal::fingerprint(plan),
+    }
+}
+
+/// A path as they'd say it: under the home folder as "~/…".
+fn shown_path(path: &std::path::Path, home: &std::path::Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
     }
 }
 
@@ -920,6 +949,20 @@ mod tests {
         assert_eq!(ask.items, [(long.clone(), String::new())]);
         r.gate.answered(true).await;
         assert_eq!(published(&mut r.rx).1, [long], "a spoken yes is enough below 6");
+    }
+
+    /// A command that changes files lists exactly which, with their sizes,
+    /// and says whether it can be undone.
+    #[test]
+    fn a_file_command_lists_what_it_changes() {
+        let home = std::env::temp_dir().join(format!("mavis_reach_{}", std::process::id()));
+        std::fs::create_dir_all(home.join("alpha")).unwrap();
+        std::fs::write(home.join("alpha/notes.txt"), "beta").unwrap();
+        let reach = rollback::reach("chmod -R 700 alpha", &home).unwrap();
+        assert_eq!(reach, (vec![home.join("alpha")], true), "the mode isn't a file; the folder fits a copy");
+        assert_eq!(files::describe(&reach.0[0]), "holds 1 file, 4 bytes");
+        assert_eq!(rollback::reach("mv alpha/*.txt beta/", &home), None, "a glob: which files can't be told");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The bubble names what kind of risk it is, and lists what would go.
