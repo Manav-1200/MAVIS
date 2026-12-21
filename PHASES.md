@@ -33,7 +33,7 @@
 | 8.7 | Work Engine | Long tasks and building projects step by step. | Gets work done | :construction: In progress |
 | 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: Built — awaits the installer on Arch and Fedora, and the older laptop |
 | 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility to come) |
-| 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :construction: Built — exact targets for every file-changing step to come |
+| 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :white_check_mark: Built |
 | 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | Not started |
 | 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
 | 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
@@ -1098,7 +1098,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 - [x] **Approval bound to the plan** *(2026-12-20)*: the gate seals each plan it lets through with a SHA-256 fingerprint of exactly what would run (`safety::seal`), and the executor runs a plan only with the seal for that plan, once. A changed plan, or one that never passed the gate, is refused. A click in the bubble counts only for the question it was on. Not yet heard on hardware.
 - [x] **Re-checked before running** *(2026-12-20)*: the executor runs the same safety check again at the last moment, paths re-resolved (links, mounts, protected places), and refuses a plan that's refused now or riskier than when it was approved.
 - [x] **Results recorded** *(2026-12-20)*: each step that ran, failed or was refused at the last moment goes in the audit log beside its approval, with what it printed (a failure's exit code included); a move to the Trash records exactly what went where.
-- [ ] **Filesystem safety, the rest**: exact target lists for every file-changing step, not just the Trash; reversible wherever practical.
+- [x] **Filesystem safety, the rest** *(2026-12-20)*: a command that changes files lists exactly which, with their sizes, and says whether it can be undone; one whose files can't be told from the command (a glob, a variable) says so. Copies for undo now cover `cp`, `chmod`, `chown`, `sed -i`, `tee` and `ln` too, not only moves. Not yet heard on hardware.
 - [x] **The incident as a regression test**: the incident's own commands are refused, in tests that run with every build (done in Phase 8).
 
 ## Phase 8.11 — System Knowledge
@@ -1334,4 +1334,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-20*
+*Last updated: 2026-12-21*
