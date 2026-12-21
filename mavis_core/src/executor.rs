@@ -351,6 +351,15 @@ impl Executor {
                 let path = action.get("path").and_then(|v| v.as_str()).unwrap_or_default();
                 self.run_trash(path).await
             }
+            // Updates, packages and snapshots, through the root service.
+            "root" => {
+                let request = crate::privileged::request_for(action).map_err(|e| anyhow::anyhow!(e))?;
+                match crate::privileged::ask(&request).await {
+                    Ok(reply) if reply.ok => Ok(reply.said),
+                    Ok(reply) => Err(anyhow::anyhow!(reply.said)),
+                    Err(e) => Err(anyhow::anyhow!(e)),
+                }
+            }
             "app" => {
                 let target = action
                     .get("target")
