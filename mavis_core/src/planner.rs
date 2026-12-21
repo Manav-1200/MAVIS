@@ -939,6 +939,7 @@ const ACTIONS: &[Action] = &[
     act("search", "<what> [on <site or app>]", "open a search in a site or app for the user to look at, without playing anything; you don't see the results", None, false),
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
     act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
+    act("check_system", "", "check how the machine fits together (running kernel against installed, modules and headers, DKMS, the NVIDIA module against its driver, CUDA, failed services) and what changed between boots, to answer why something like the graphics card or Wi-Fi isn't working", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
     act("next", "", "skip to the next track", Some("media_next"), false),
@@ -2319,6 +2320,7 @@ impl Planner {
                 },
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
+            "check_system" => record(crate::system::machine::check().await),
             "update_details" => match self.sentinel_answer(None).await {
                 Some(text) => record(text),
                 None => Err("Nothing to tell: you aren't watching the system right now.".into()),
