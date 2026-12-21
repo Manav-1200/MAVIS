@@ -182,7 +182,7 @@ fn changes_disks(segment: &str) -> bool {
 /// Whether one part of a command installs or removes packages past the
 /// package manager's own checks: skipping dependencies (`-Rdd`, `--nodeps`),
 /// overwriting other packages' files, or forcing through essential ones.
-fn breaks_packages(segment: &str) -> bool {
+pub(crate) fn breaks_packages(segment: &str) -> bool {
     let Some((program, args)) = real_program(segment) else { return false };
     let has = |flags: &[&str]| args.iter().any(|a| flags.iter().any(|f| a == f || a.starts_with(&format!("{}=", f))));
     match program.as_str() {
@@ -967,12 +967,40 @@ pub fn assess(action: &serde_json::Value) -> Assessment {
             action.get("command").and_then(|v| v.as_str()).unwrap_or(""),
         ),
 
+        "root" => assess_root(action),
+
         other => Assessment {
             score: 5,
             verdict: Verdict::Confirm,
             reason: "is an unrecognised kind of action".into(),
             what: format!("do a '{}' action", other),
         },
+    }
+}
+
+/// Operations of the root service: updating and installing are what was
+/// asked; removing and deleting a snapshot are asked first.
+fn assess_root(action: &serde_json::Value) -> Assessment {
+    let names = |key: &str| -> String {
+        action[key].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+    };
+    match action["op"].as_str().unwrap_or_default() {
+        "update" => allow(3, "updates the system from its own repositories, every package check kept"),
+        "install" => allow(3, "installs from the system's own repositories, every package check kept"),
+        "snapshot_create" => allow(2, "makes a new snapshot and changes none"),
+        "remove" => Assessment {
+            score: 6,
+            verdict: Verdict::Confirm,
+            reason: format!("takes away {}. They can be installed again", names("approved")),
+            what: format!("remove {}", names("packages")),
+        },
+        "snapshot_delete" => Assessment {
+            score: 8,
+            verdict: Verdict::Confirm,
+            reason: "deletes it for good, and it can't be undone".into(),
+            what: format!("delete the snapshot {}", action["name"].as_str().unwrap_or_default()),
+        },
+        other => deny("the root service has no such operation", format!("do '{}' as root", other)),
     }
 }
 
@@ -1705,5 +1733,21 @@ mod tests {
     fn long_and_non_ascii_commands_are_cut_safely() {
         let a = shell(&format!("echo {}", "é".repeat(300)));
         assert!(a.what.len() <= 110, "{}", a.what.len());
+    }
+
+    /// The root service's operations: updating, installing and making a
+    /// snapshot run as asked; removing and deleting are asked first; an
+    /// operation it doesn't have, such as a restore, is refused.
+    #[test]
+    fn root_operations_are_scored() {
+        let op = |v: serde_json::Value| assess(&v);
+        assert!(matches!(op(serde_json::json!({"type": "root", "op": "update"})).verdict, Verdict::Allow));
+        assert!(matches!(op(serde_json::json!({"type": "root", "op": "install", "packages": ["alpha"]})).verdict, Verdict::Allow));
+        assert!(matches!(op(serde_json::json!({"type": "root", "op": "snapshot_create", "comment": "beta"})).verdict, Verdict::Allow));
+        let remove = op(serde_json::json!({"type": "root", "op": "remove", "packages": ["alpha"], "approved": ["alpha", "libbeta"]}));
+        assert!(matches!(remove.verdict, Verdict::Confirm) && remove.score >= 6 && remove.reason.contains("libbeta"));
+        let delete = op(serde_json::json!({"type": "root", "op": "snapshot_delete", "name": "2026-01-01_09-00-00"}));
+        assert!(matches!(delete.verdict, Verdict::Confirm) && delete.score >= 8);
+        assert!(matches!(op(serde_json::json!({"type": "root", "op": "snapshot_restore"})).verdict, Verdict::Deny(_)));
     }
 }
