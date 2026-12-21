@@ -739,6 +739,40 @@ const PLAN_FIRST: &str = "Nothing ran: before changing anything in this job, cal
 pub const AGREED: &str = "They agreed to this plan, so carry it out step by step: ";
 
 /// Why a root command isn't run after a step of the same request failed.
+const NO_ROOT_SERVICE: &str = "Nothing ran: the root service isn't installed, so this needs run_command with sudo and their password. Running scripts/install.sh again installs it.";
+
+/// A root command one of the root service's actions does instead: changing
+/// packages, or anything with snapshots.
+fn root_job(command: &str) -> Option<&'static str> {
+    if !crate::safety::risk::needs_root(command) {
+        return None;
+    }
+    let program = crate::safety::risk::first_program(command)?;
+    let words: Vec<&str> = command.split_whitespace().skip_while(|w| w.rsplit('/').next() != Some(program.as_str())).skip(1).collect();
+    let any = |verbs: &[&str]| words.iter().any(|w| verbs.contains(w));
+    match program.as_str() {
+        "timeshift" | "snapper" => Some("list_snapshots, make_snapshot or delete_snapshot"),
+        "pacman" => {
+            let op = words.iter().find(|w| w.starts_with('-') && !w.starts_with("--"))?;
+            match op.chars().nth(1)? {
+                'S' if !op.contains('c') && !op.contains('s') && !op.contains('i') => Some("update_system or install_packages"),
+                'R' => Some("remove_packages"),
+                _ => None,
+            }
+        }
+        "apt" | "apt-get" | "dnf" | "yum" | "zypper" => {
+            if any(&["remove", "purge", "autoremove", "erase", "rm"]) {
+                Some("remove_packages")
+            } else if any(&["install", "upgrade", "full-upgrade", "dist-upgrade", "update", "up", "in", "dup"]) {
+                Some("update_system or install_packages")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 const AFTER_FAILURE: &str = "Nothing ran: a step of this already failed, and you never try again as root on your own. Tell them what failed; trying it as root is theirs to ask for.";
 
 fn with_root(command: &str) -> String {
@@ -939,6 +973,12 @@ const ACTIONS: &[Action] = &[
     act("search", "<what> [on <site or app>]", "open a search in a site or app for the user to look at, without playing anything; you don't see the results", None, false),
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
     act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
+    act("update_system", "", "update the whole system through its package manager; no password is needed", None, false),
+    act("install_packages", "<names>", "install packages from the system's repositories, names separated by spaces; no password is needed", None, false),
+    act("remove_packages", "<names>", "remove installed packages, names separated by spaces; they're asked about first, with everything else that would go", None, false),
+    act("list_snapshots", "", "list the system's snapshots (Timeshift or Snapper), oldest first", None, false),
+    act("make_snapshot", "<comment>", "make a new system snapshot with that comment", None, false),
+    act("delete_snapshot", "<name>", "delete one snapshot by its exact name from list_snapshots; never the newest or the only one, and never several at once", None, false),
     act("check_system", "", "check how the machine fits together (running kernel against installed, modules and headers, DKMS, the NVIDIA module against its driver, CUDA, failed services) and what changed between boots, to answer why something like the graphics card or Wi-Fi isn't working", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
@@ -2321,6 +2361,38 @@ impl Planner {
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
             "check_system" => record(crate::system::machine::check().await),
+            "list_snapshots" => match crate::privileged::ask(&crate::privileged::Request::SnapshotList).await {
+                Ok(reply) => record(reply.said),
+                Err(e) => Err(format!("Nothing was listed: {}.", e)),
+            },
+            "update_system" | "install_packages" | "remove_packages" | "make_snapshot" | "delete_snapshot" => {
+                if !crate::privileged::available() {
+                    return Err(NO_ROOT_SERVICE.to_string());
+                }
+                let names: Vec<String> = arg.split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(String::from).collect();
+                // Taking things away after a failed step is never the model's own idea.
+                let takes_away = matches!(action.name, "remove_packages" | "delete_snapshot");
+                if takes_away && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(AFTER_FAILURE.to_string());
+                }
+                let step = match action.name {
+                    "update_system" => serde_json::json!({"type": "root", "op": "update"}),
+                    "install_packages" => serde_json::json!({"type": "root", "op": "install", "packages": names}),
+                    "make_snapshot" => serde_json::json!({"type": "root", "op": "snapshot_create", "comment": arg.trim()}),
+                    "delete_snapshot" => serde_json::json!({"type": "root", "op": "snapshot_delete", "name": arg.trim()}),
+                    // Asked with everything that would go, as the package manager says.
+                    _ => {
+                        let preview = crate::privileged::Request::PreviewRemove { packages: names.clone() };
+                        match crate::privileged::ask(&preview).await {
+                            Ok(reply) if reply.ok => serde_json::json!({"type": "root", "op": "remove", "packages": names, "approved": reply.names}),
+                            Ok(reply) => return Err(reply.said),
+                            Err(e) => return Err(format!("Nothing was removed: {}.", e)),
+                        }
+                    }
+                };
+                crate::privileged::request_for(&step).map_err(|e| format!("Nothing ran: {}.", e))?;
+                Ok(serde_json::json!([step]))
+            }
             "update_details" => match self.sentinel_answer(None).await {
                 Some(text) => record(text),
                 None => Err("Nothing to tell: you aren't watching the system right now.".into()),
@@ -2344,6 +2416,9 @@ impl Planner {
             // Its output is told once it has run.
             "run_command" => {
                 let command = with_root(arg);
+                if let Some(instead) = root_job(&command).filter(|_| crate::privileged::available()) {
+                    return Err(format!("Nothing ran: use {} instead. It needs no password and is checked after it runs.", instead));
+                }
                 if !crate::safety::risk::small_job(&command) {
                     self.heavy.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -2479,6 +2554,14 @@ impl Planner {
                 let step = self.steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 self.report_with(&said, &fact, step < MAX_STEPS && (ok || !as_root)).await;
                 return;
+            }
+            // What the root service did, or why not, in its own words.
+            ("root", _) => {
+                let said = if ok { p["output"].as_str() } else { p["error"].as_str() }.unwrap_or_default();
+                if !ok {
+                    self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                format!("The root service: {}", said)
             }
             (_, true) => return,
             (_, false) => {
@@ -4382,6 +4465,22 @@ mod tests {
         assert!(sent.iter().any(|e| e.event_type == EventType::WorkerRequest));
         assert!(sent.iter().all(|e| e.event_type != EventType::PlanReady));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Root package and snapshot commands go through the root service's
+    /// actions; reading and cleaning commands don't.
+    #[test]
+    fn root_package_work_goes_through_the_service() {
+        assert_eq!(root_job("sudo pacman -Syu"), Some("update_system or install_packages"));
+        assert_eq!(root_job("sudo pacman -S --needed alpha"), Some("update_system or install_packages"));
+        assert_eq!(root_job("sudo pacman -Rns alpha"), Some("remove_packages"));
+        assert_eq!(root_job("sudo apt-get install -y alpha"), Some("update_system or install_packages"));
+        assert_eq!(root_job("sudo dnf remove alpha"), Some("remove_packages"));
+        assert!(root_job("sudo timeshift --list").is_some());
+        assert_eq!(root_job("sudo pacman -Sc"), None);
+        assert_eq!(root_job("sudo pacman -Qkk alpha"), None);
+        assert_eq!(root_job("pacman -Ss alpha"), None, "not root");
+        assert_eq!(root_job("sudo journalctl -b -p err"), None);
     }
 
     /// Small jobs (look-ups, logs, updates, installs) stay with the quick
