@@ -85,8 +85,9 @@ Say it however you like. These are only examples.
 | "What's eating my RAM?", "how hot is the CPU?" | Checks and tells you |
 | "Any updates?", "what's in my error logs?" | Looks, and sums it up |
 | "What's the weather tomorrow?" | Looks it up online |
-| "Update my system", "install htop", "remove htop" | Does it without your password; removing is asked first, with everything else that would go |
-| "Make a snapshot", "list my snapshots" | Through Timeshift or Snapper |
+| "Update my system", "install htop", "remove htop" | Opens a terminal and does it there, so you see exactly what changes. No password; removing is asked first, with everything else that would go |
+| "How many updates are there?", "what's waiting to update?" | Just answers |
+| "Make a snapshot", "list my snapshots" | Through Timeshift or Snapper; making one is shown in a terminal |
 | "Install Steam and open it" | Works through it, telling you the plan first |
 | "Clear out my old logs", "free up some space" | Tidies up, to the Trash |
 | "Lock the screen", "restart the computer" | Session actions |
@@ -131,7 +132,7 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 - **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator access is only for installing, updating and system services, and never deletes, overwrites or runs a script.
 - **Disks and boot are only looked at.** Partitions, filesystems and the boot loader are never changed by MAVIS.
 - **Snapshots are kept safe.** MAVIS can list them and make new ones. It deletes one only by its exact name, never the newest or the only one, after you say yes, and checks afterwards that nothing else went. It never restores one.
-- **Updates and packages without your password.** The installer can add a small service run as root that does only these: update the system, install and remove packages, and snapshots. It takes no commands, never skips the package manager's checks, never removes what the system needs to start or log in, and checks each job after it's done.
+- **Updates and packages without your password.** The installer can add a small service run as root that does only these: update the system, install and remove packages, and snapshots. It takes no commands, never skips the package manager's checks, never removes what the system needs to start or log in, and checks each job after it's done. Every change opens in a terminal, showing the exact command and everything it prints. If the terminal doesn't open, nothing runs. `bash scripts/install.sh --root-service` installs just this service.
 - **A plan before a job.** For anything of several steps, MAVIS tells you what it will change and waits for your OK.
 - **Exactly what you approved.** What runs is sealed to what you said yes to and checked again just before it runs; anything changed in between doesn't run.
 - **Everything is recorded.** Every decision, and what ran and how it went, goes into an audit log that MAVIS can add to but never change.
