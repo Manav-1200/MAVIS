@@ -1,7 +1,8 @@
 // mavis_core/src/bin/mavis-root.rs
 //! The root service MAVIS asks for updates, packages and snapshots. It runs
 //! as root under systemd, answers only the user in /etc/mavis/root.conf, and
-//! takes only its own operations, never a command.
+//! takes only its own operations, never a command. `--show <file>` is what
+//! MAVIS opens in a terminal to show an operation as it runs.
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -9,6 +10,14 @@ async fn main() -> anyhow::Result<()> {
     use anyhow::Context;
     use mavis_core::privileged::{service, CONFIG};
     use std::os::unix::fs::MetadataExt;
+    // Run by MAVIS in a terminal, as the user: show one operation's output.
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, log] = args.as_slice() {
+        if flag == "--show" {
+            mavis_core::privileged::show::view(std::path::Path::new(log))?;
+            return Ok(());
+        }
+    }
     if std::fs::metadata("/proc/self")?.uid() != 0 {
         anyhow::bail!("mavis-root runs as root, from its system service");
     }
