@@ -739,7 +739,22 @@ const PLAN_FIRST: &str = "Nothing ran: before changing anything in this job, cal
 pub const AGREED: &str = "They agreed to this plan, so carry it out step by step: ";
 
 /// Why a root command isn't run after a step of the same request failed.
-const NO_ROOT_SERVICE: &str = "Nothing ran: the root service isn't installed, so this needs run_command with sudo and their password. Running scripts/install.sh again installs it.";
+const NO_ROOT_SERVICE: &str = "Nothing ran: changing packages and snapshots needs MAVIS's root service, which isn't installed. Tell them `bash scripts/install.sh --root-service` installs it.";
+
+/// The terminal a change is shown in: one that's open, then the desktop's
+/// own choice (xdg-terminal-exec), then any installed terminal.
+fn terminal_for(apps: &[AppEntry], windows: &[WindowInfo]) -> Option<Vec<String>> {
+    let terminals: Vec<&AppEntry> = apps.iter().filter(|a| a.kinds.iter().any(|k| k == "terminal") && a.kinds.iter().any(|k| k == "emulator")).collect();
+    let open = terminals.iter().find(|a| windows.iter().any(|w| app_owns(Some(a), "", w)));
+    let command = |a: &AppEntry| Some(crate::util::split_command_line(&a.exec)).filter(|c| !c.is_empty());
+    if let Some(app) = open {
+        return command(app);
+    }
+    if crate::privileged::on_path("xdg-terminal-exec") {
+        return Some(vec!["xdg-terminal-exec".to_string()]);
+    }
+    terminals.first().and_then(|a| command(a))
+}
 
 /// A root command one of the root service's actions does instead: changing
 /// packages, or anything with snapshots.
@@ -2390,7 +2405,15 @@ impl Planner {
                         }
                     }
                 };
-                crate::privileged::request_for(&step).map_err(|e| format!("Nothing ran: {}.", e))?;
+                let request = crate::privileged::request_for(&step).map_err(|e| format!("Nothing ran: {}.", e))?;
+                // Changes are shown in a terminal as they run, so it's plain what changed.
+                let mut step = step;
+                if request.shown() {
+                    match terminal_for(&self.apps, &windows) {
+                        Some(terminal) => step["terminal"] = serde_json::json!(terminal),
+                        None => return Err("Nothing ran: changes to packages and snapshots are shown in a terminal, and no terminal app was found.".into()),
+                    }
+                }
                 Ok(serde_json::json!([step]))
             }
             "update_details" => match self.sentinel_answer(None).await {
@@ -2416,9 +2439,6 @@ impl Planner {
             // Its output is told once it has run.
             "run_command" => {
                 let command = with_root(arg);
-                if let Some(instead) = root_job(&command).filter(|_| crate::privileged::available()) {
-                    return Err(format!("Nothing ran: use {} instead. It needs no password and is checked after it runs.", instead));
-                }
                 if !crate::safety::risk::small_job(&command) {
                     self.heavy.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -2426,6 +2446,9 @@ impl Planner {
                 let root = crate::safety::risk::needs_root(&command);
                 if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AFTER_FAILURE.to_string());
+                }
+                if let Some(instead) = root_job(&command) {
+                    return Err(format!("Nothing ran: use {} instead. It needs no password and is shown in a terminal as it runs.", instead));
                 }
                 // Partway through a job, nothing is changed until they've
                 // heard the plan and agreed: in the job that wiped a home
@@ -4467,6 +4490,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Changes are shown in the terminal that's open, else an installed one.
+    #[test]
+    fn changes_are_shown_in_a_terminal() {
+        let kinds = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let apps = vec![
+            AppEntry { name: "Alpha IDE".into(), exec: "alpha-ide".into(), kinds: kinds(&["development", "terminal"]), ..Default::default() },
+            AppEntry { name: "Beta Term".into(), exec: "betaterm".into(), kinds: kinds(&["terminal", "emulator"]), ..Default::default() },
+            AppEntry { name: "Gamma Term".into(), exec: "gammaterm --single".into(), kinds: kinds(&["terminal", "emulator"]), ..Default::default() },
+        ];
+        let window = window("gammaterm", "~", 1, false);
+        assert_eq!(terminal_for(&apps, &[window]), Some(vec!["gammaterm".to_string(), "--single".to_string()]));
+        assert_eq!(terminal_for(&apps[..1], &[]), None, "an editor with a terminal inside isn't one");
+    }
+
     /// Root package and snapshot commands go through the root service's
     /// actions; reading and cleaning commands don't.
     #[test]
@@ -4556,12 +4593,12 @@ mod tests {
 
         // Asked for by them, it runs; a root command that failed (a
         // closed password box) then ends the task.
-        let said = "install alphawm with sudo";
+        let said = "restart alphad with sudo";
         planner.handle_event(utterance(said)).await.unwrap();
         drain(&mut rx);
-        planner.handle_event(model_did("run_command pkexec pacman -S alphawm", said)).await.unwrap();
+        planner.handle_event(model_did("run_command pkexec systemctl restart alphad", said)).await.unwrap();
         assert_eq!(plans(&mut rx).len(), 1, "theirs to ask for");
-        planner.handle_event(command_ran("pkexec pacman -S alphawm", false, "exit 126: dismissed")).await.unwrap();
+        planner.handle_event(command_ran("pkexec systemctl restart alphad", false, "exit 126: dismissed")).await.unwrap();
         let asked = next(&mut rx);
         assert!(asked.payload.get("task").is_none(), "told, not carried on");
         assert_eq!(asked.payload["actions"], serde_json::json!([]));
