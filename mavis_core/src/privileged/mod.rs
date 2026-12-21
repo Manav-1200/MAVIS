@@ -6,9 +6,11 @@
 //! no operation at all.
 
 pub mod packages;
-pub mod snapshots;
 #[cfg(target_os = "linux")]
 pub mod service;
+#[cfg(unix)]
+pub mod show;
+pub mod snapshots;
 
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +90,24 @@ impl Request {
         }
     }
 
+    /// A change, shown in a terminal as it runs; looking is just answered.
+    pub fn shown(&self) -> bool {
+        !matches!(self, Request::PreviewRemove { .. } | Request::SnapshotList)
+    }
+
+    /// What it does, as the terminal's first line says.
+    pub fn describe(&self) -> String {
+        match self {
+            Request::Update => "update the system".into(),
+            Request::Install { packages } => format!("install {}", packages.join(" ")),
+            Request::PreviewRemove { packages } => format!("see what removing {} takes", packages.join(" ")),
+            Request::Remove { packages, approved } => format!("remove {} (approved: {})", packages.join(" "), approved.join(" ")),
+            Request::SnapshotList => "list snapshots".into(),
+            Request::SnapshotCreate { comment } => format!("make a snapshot: {}", comment),
+            Request::SnapshotDelete { name } => format!("delete the snapshot {}", name),
+        }
+    }
+
     /// How long it may take.
     pub fn limit(&self) -> std::time::Duration {
         match self {
@@ -128,7 +148,7 @@ fn valid_comment(comment: &str) -> bool {
     !comment.trim().is_empty() && comment.chars().count() <= 100 && !comment.chars().any(char::is_control)
 }
 
-pub(crate) fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
@@ -138,8 +158,14 @@ pub fn available() -> bool {
 }
 
 /// Ask the service, and wait for its answer.
-#[cfg(unix)]
 pub async fn ask(request: &Request) -> Result<Reply, String> {
+    ask_showing(request, |_| {}).await
+}
+
+/// Ask the service, given each line its commands print as they print it.
+/// The service sends `{"out": line}` for those, then the reply.
+#[cfg(unix)]
+pub async fn ask_showing(request: &Request, mut each: impl FnMut(&str)) -> Result<Reply, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     if !available() {
         return Err("the root service isn't installed: running scripts/install.sh again installs it".into());
@@ -149,9 +175,15 @@ pub async fn ask(request: &Request) -> Result<Reply, String> {
         let mut line = serde_json::to_string(request).map_err(|e| e.to_string())?;
         line.push('\n');
         stream.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer).await.map_err(|e| e.to_string())?;
-        serde_json::from_str::<Reply>(&answer).map_err(|_| "the root service gave no answer".to_string())
+        let mut lines = BufReader::new(stream).lines();
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            let message: serde_json::Value = serde_json::from_str(&line).map_err(|_| "the root service's answer couldn't be read".to_string())?;
+            match message["out"].as_str() {
+                Some(out) => each(out),
+                None => return serde_json::from_value::<Reply>(message).map_err(|_| "the root service's answer couldn't be read".to_string()),
+            }
+        }
+        Err("the root service gave no answer".to_string())
     };
     tokio::time::timeout(request.limit() + std::time::Duration::from_secs(30), talk)
         .await
@@ -159,7 +191,7 @@ pub async fn ask(request: &Request) -> Result<Reply, String> {
 }
 
 #[cfg(not(unix))]
-pub async fn ask(_request: &Request) -> Result<Reply, String> {
+pub async fn ask_showing(_request: &Request, _each: impl FnMut(&str)) -> Result<Reply, String> {
     Err("root operations work on Linux so far".into())
 }
 
