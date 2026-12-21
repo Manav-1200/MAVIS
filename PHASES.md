@@ -1126,7 +1126,7 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
   - pacman, apt, dnf and zypper.
 
   Restarting services and rebuilding the initramfs were left out: no need for them yet.
-- [x] **Shown in a terminal** *(2026-12-21)*: every change opens a terminal showing the exact command and its output as it runs, then what was checked. Nothing runs if the terminal doesn't open. Looking stays a spoken answer.
+- [x] **Shown in a terminal** *(2026-12-21)*: every change opens a terminal showing the exact command and its output as it runs, then what was checked. Nothing runs if the terminal doesn't open. Looking stays a spoken answer. After a Timeshift change, its own app opens and the snapshots are said by date.
 - [x] **Verified after running** *(2026-12-21)*: installed packages are there and removed ones gone, nothing waits after an update, and the machine's checks (8.11) say if a restart is needed. A new snapshot is found; after a delete, only that one is gone. A removal that would now take more than was approved doesn't run. Not yet heard on hardware; tried on Ubuntu (install, preview, remove, a refused essential package, a refused other user).
 - [x] **Installed by the installer** *(2026-12-21)* as a system service, root-owned in `/usr/local/lib/mavis`; removed by `--uninstall`.
 - [x] **Inspect and explain only**: partitions, filesystems and bootloader edits. MAVIS checks them, explains them and gives the exact commands, but doesn't run them (Phase 8 and 8.11).
