@@ -5,7 +5,7 @@
 # and a `mavis` command. Works from a clone, or on its own:
 #   curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
 # Run again to update; --uninstall removes the command, menu entry, root service and
-# autostart (models and memory stay).
+# autostart (models and memory stay); --root-service installs only the root service.
 set -euo pipefail
 
 REPO_URL="${MAVIS_REPO_URL:-https://github.com/Manav-1200/MAVIS.git}"
@@ -68,7 +68,8 @@ install_root_service() {
     if [ ! -f "$ROOT_UNIT" ]; then
         echo "MAVIS can update the system, install and remove packages, and make snapshots"
         echo "without asking for your password, through a small service that does only those."
-        echo "Removing packages and deleting a snapshot are still asked about first."
+        echo "Each change is shown in a terminal as it runs. Removing packages and deleting a"
+        echo "snapshot are still asked about first."
         ask_yes "Install it?" y || return 0
     fi
     say "Installing the root service (you may be asked for your password)"
@@ -93,6 +94,16 @@ EOF
     sudo systemctl enable mavis-root.service >/dev/null 2>&1
     # Restarted, so an update's new program is the one running.
     sudo systemctl restart mavis-root.service
+}
+
+# --root-service: only build and install the root service, for running
+# MAVIS from a clone without installing the rest.
+root_service_only() {
+    have cargo || die "Rust (cargo) is needed to build it."
+    say "Building the root service"
+    (cd "$REPO/mavis_core" && cargo build --release --bin mavis-root) || die "The build failed."
+    install_root_service
+    exit 0
 }
 
 # What this distribution calls the packages MAVIS needs.
@@ -168,6 +179,7 @@ main() {
     fi
     VENV="$REPO/.venv"
     [ "${1:-}" = "--uninstall" ] && uninstall
+    [ "${1:-}" = "--root-service" ] && root_service_only
     detect_packages
     # --- System packages --------------------------------------------------------
 
