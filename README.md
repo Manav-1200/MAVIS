@@ -87,7 +87,7 @@ Say it however you like. These are only examples.
 | "What's the weather tomorrow?" | Looks it up online |
 | "Update my system", "install htop", "remove htop" | Opens a terminal and does it there, so you see exactly what changes. No password; removing is asked first, with everything else that would go |
 | "How many updates are there?", "what's waiting to update?" | Just answers |
-| "Make a snapshot", "list my snapshots" | Through Timeshift or Snapper; making one is shown in a terminal |
+| "Make a snapshot", "replace my old snapshot", "list my snapshots" | Through Timeshift or Snapper. A change is shown in a terminal, then Timeshift's own app opens, and MAVIS says which snapshot is new and which was removed, by date |
 | "Install Steam and open it" | Works through it, telling you the plan first |
 | "Clear out my old logs", "free up some space" | Tidies up, to the Trash |
 | "Lock the screen", "restart the computer" | Session actions |
