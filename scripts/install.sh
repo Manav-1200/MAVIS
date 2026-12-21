@@ -4,7 +4,7 @@
 # with a model runtime built for this computer's graphics card, the models,
 # and a `mavis` command. Works from a clone, or on its own:
 #   curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
-# Run again to update; --uninstall removes the command, menu entry and
+# Run again to update; --uninstall removes the command, menu entry, root service and
 # autostart (models and memory stay).
 set -euo pipefail
 
@@ -20,6 +20,10 @@ RUST_MIN="1.85"
 # The voice (Kokoro) is published for Python 3.10 to 3.12 only.
 PYTHON_VERSIONS=(3.12 3.11)
 UV_HOME="$HOME/.cache/mavis/uv-tool"
+# The root service: root-owned, so it can't be swapped for another program.
+ROOT_BIN="/usr/local/lib/mavis/mavis-root"
+ROOT_CONF="/etc/mavis/root.conf"
+ROOT_UNIT="/etc/systemd/system/mavis-root.service"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
@@ -42,9 +46,53 @@ uninstall() {
         systemctl --user daemon-reload 2>/dev/null || true
     fi
     rm -f "$LAUNCHER" "$DESKTOP"
+    if [ -f "$ROOT_UNIT" ] || [ -f "$ROOT_BIN" ]; then
+        say "Removing the root service (you may be asked for your password)"
+        sudo systemctl disable --now mavis-root.service 2>/dev/null || true
+        sudo rm -f "$ROOT_UNIT" "$ROOT_BIN" "$ROOT_CONF"
+        sudo rmdir "$(dirname "$ROOT_BIN")" "$(dirname "$ROOT_CONF")" 2>/dev/null || true
+        sudo systemctl daemon-reload 2>/dev/null || true
+    fi
     echo "Done. Models (~/.local/share/mavis), settings (~/.config/mavis) and"
     echo "MAVIS's memory ($REPO/memory) are kept; remove them yourself if you want."
     exit 0
+}
+
+# A small service run as root that does only these: update the system,
+# install and remove packages, list, make and delete snapshots. Each is
+# checked before and after it runs; it never takes a command.
+install_root_service() {
+    { [ "$(uname -s)" = Linux ] && have systemctl && [ -d /run/systemd/system ]; } || return 0
+    local binary="$REPO/mavis_core/target/release/mavis-root"
+    [ -x "$binary" ] || { warn "The root service wasn't built; skipping it."; return 0; }
+    if [ ! -f "$ROOT_UNIT" ]; then
+        echo "MAVIS can update the system, install and remove packages, and make snapshots"
+        echo "without asking for your password, through a small service that does only those."
+        echo "Removing packages and deleting a snapshot are still asked about first."
+        ask_yes "Install it?" y || return 0
+    fi
+    say "Installing the root service (you may be asked for your password)"
+    sudo install -D -m 0755 -o root -g root "$binary" "$ROOT_BIN"
+    sudo mkdir -p "$(dirname "$ROOT_CONF")"
+    printf '# Who mavis-root answers. Written by scripts/install.sh.\nowner = %s\n' "$(id -u)" | sudo tee "$ROOT_CONF" >/dev/null
+    sudo tee "$ROOT_UNIT" >/dev/null <<EOF
+[Unit]
+Description=MAVIS root service (updates, packages, snapshots)
+
+[Service]
+ExecStart=$ROOT_BIN
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=mavis
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl enable mavis-root.service >/dev/null 2>&1
+    # Restarted, so an update's new program is the one running.
+    sudo systemctl restart mavis-root.service
 }
 
 # What this distribution calls the packages MAVIS needs.
@@ -280,6 +328,8 @@ PY
         tail -n 30 "$REPO/logs/build.log" >&2
         die "The build failed; the whole output is in $REPO/logs/build.log."
     fi
+
+    install_root_service
 
     # --- The mavis command, menu entry and autostart -------------------------------
 
