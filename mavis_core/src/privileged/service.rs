@@ -339,10 +339,8 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
     match request {
         Request::SnapshotList => {
             let names: Vec<String> = before.iter().map(|s| s.name.clone()).collect();
-            let shown: Vec<String> = before
-                .iter()
-                .map(|s| if s.description.is_empty() { s.name.clone() } else { format!("{} ({})", s.name, s.description) })
-                .collect();
+            // Said by date; the exact name, in brackets, is what deleting takes.
+            let shown: Vec<String> = before.iter().map(|s| format!("{} [{}]", snapshots::spoken(s), s.name)).collect();
             let said = match shown.is_empty() {
                 true => format!("{} has no snapshots.", tool.name()),
                 false => format!("{} has {} snapshots, oldest first: {}.", tool.name(), shown.len(), shown.join("; ")),
@@ -353,7 +351,7 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
             let out = run_shown(&tool.create(comment), limit, shown).await;
             let after = listing(tool).await.unwrap_or_default();
             match snapshots::created(&before, &after, comment) {
-                Some(made) => Reply { ok: true, said: format!("Made a {} snapshot: {}.", tool.name(), made.name), names: vec![made.name] },
+                Some(made) => Reply { ok: true, said: format!("Made a new {} snapshot, {}.", tool.name(), snapshots::spoken(&made)), names: vec![made.name] },
                 None => Reply::failed(format!("No new snapshot was found afterwards: {}", tail(&out.text))),
             }
         }
@@ -367,7 +365,11 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
                 Err(why) => return Reply::failed(format!("The delete ran, but what's left couldn't be checked: {}", why)),
             };
             match snapshots::deleted_only(&before, &after, name) {
-                Ok(()) => Reply::done(format!("Deleted the snapshot {}. {} are left.", name, after.len())),
+                Ok(()) => {
+                    let gone = before.iter().find(|s| &s.name == name).map(snapshots::spoken).unwrap_or_else(|| name.clone());
+                    let newest = after.last().map(|s| format!(" The newest is {}.", snapshots::spoken(s))).unwrap_or_default();
+                    Reply::done(format!("Deleted the snapshot {}. {} are left.{}", gone, after.len(), newest))
+                }
                 Err(why) => Reply::failed(format!("The delete didn't go as asked: {}. {}", why, tail(&out.text))),
             }
         }
