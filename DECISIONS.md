@@ -165,7 +165,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **Commands without root run in a sandbox** (bubblewrap): the whole system is read-only, except the home folder, `/tmp` and the session's runtime folder, and there's no network unless the command needs it. Without bubblewrap, commands still run and a warning says so; the rules above still hold.
   - **Nothing goes online on the model's word.** In the sandbox, commands get no network unless they run a program that needs it, and every such command is asked about in code's words, uploads named as sending data. Search words and the location look-up, which MAVIS sends itself, are scrubbed in code as before.
   - **What runs is exactly what was approved** (Phase 8.10). The gate seals every plan it lets through with a SHA-256 fingerprint of what would run; the executor runs only a plan carrying the seal for exactly that plan, once, after checking it again at the last moment, and refuses one that's refused now or riskier than when approved. A click in the bubble counts only for the question it was on. What ran, failed or was refused is recorded beside the approval.
-  - **Partitions, filesystems, boot and snapshots are only looked at.** Listing them is fine and so is making a new snapshot; deleting or restoring a snapshot, partitioning, formatting, mounting, checking a filesystem, and changing the boot loader or initramfs are refused, as the user's own to do. Never through Timeshift's folders under `/run` either.
+  - **Partitions, filesystems, boot and snapshots are only looked at by command.** Listing them is fine and so is making a new snapshot; deleting or restoring a snapshot, partitioning, formatting, mounting, checking a filesystem, and changing the boot loader or initramfs are refused, as the user's own to do. Never through Timeshift's folders under `/run` either. Deleting one snapshot is possible only through the root service (below).
 - **Risk is scored by static rules** (`safety/risk.rs`), and the worst step decides for a whole plan.
   - **0–2 run without asking:** commands that only read, and settings that are easily undone in the user's own session (volume, brightness, Bluetooth, Wi-Fi, media, window actions).
   - **3–5 ask in the model's words, except commands:** every command is asked in code's words and shown whole, in the bubble or the notification, because a description is where the incident's command hid. **6 and above are asked in code's words**, naming exactly what would run ("Shall I run this: …?"), or what would go to the Trash and how much it holds, and the same is shown as a notification. The model's own wording hid what a command did.
@@ -174,6 +174,14 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - **A root command may run 45 minutes;** others stop at 30 seconds. An update stopped halfway can break the system.
 - **Asking for the same thing again while MAVIS waits is the yes only for the plainest things** (score 4 or less). Taking it as a new request asked the same question in a loop; for anything risky, the question is asked again instead.
 - **The model hears the question and judges the answer.** The gate keeps no word lists. The answer window is 45 seconds from when the question was said.
+- **The root service (December 2026): updates, packages and snapshots without a password,** because the user asked for that. Root still never comes from the model's commands. `mavis-root` runs as root and has a fixed set of operations, never "run this":
+  - Each operation runs the system's own tool with fixed arguments, no shell and a clean environment.
+  - Each is checked by the service itself before it runs, and verified after.
+  - Package checks are never skipped.
+  - A removal never takes the packages that own the files the system needs to update, start or log in. It takes nothing beyond what the user approved.
+  - A snapshot is deleted only by its exact name, never the newest or the only one, and afterwards only that one may be gone.
+  - Restoring has no operation.
+  - **The cost:** anything running as the user can ask for these operations without a password. That's accepted because they're limited to the repositories and the rules above. Disks and boot stay out of it entirely.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
 - **Undo:** the last thing moved to the Trash, or the files a command named (copied for five minutes), are put back.
