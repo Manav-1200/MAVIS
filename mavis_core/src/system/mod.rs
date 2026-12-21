@@ -3,6 +3,7 @@
 
 pub mod dbus;
 pub mod hotkeys;
+pub mod machine;
 pub mod state;
 pub mod usage;
 pub mod watcher;
