@@ -34,7 +34,7 @@
 | 8.8 | Daily Use | One-command install, older hardware, the 2B/4B split. | Daily-drivable | :construction: Built — awaits the installer on Arch and Fedora, and the older laptop |
 | 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility to come) |
 | 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :white_check_mark: Built |
-| 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | Not started |
+| 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | :white_check_mark: Built |
 | 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
 | 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
 | 9 | Skills Platform | Plugin API with manifest, lifecycle hooks, sandboxing, core skills. | Extensible companion | Not started |
@@ -1105,9 +1105,15 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 **Goal:** MAVIS knows how the machine fits together and how it has changed. Read-only, so it comes before anything that acts on the system.
 
-- [ ] **Change history** (building on the Sentinel): kernel and driver versions at each boot, package updates, failed DKMS builds, boot and driver failures, recoveries, and which kernel and driver combinations last worked, kept in SQLite.
-- [ ] **Compatibility checks**: running and installed kernels, kernel headers, DKMS and other modules, NVIDIA module against driver, the CUDA the driver supports, the initramfs generator (mkinitcpio, dracut) and the bootloader in use. Found from the system, not hard-coded.
-- [ ] **Answers from it**: "why is my GPU not working?", "what changed since yesterday?", with what was checked.
+- [x] **Change history** *(2026-12-21)*: each boot is kept once: its kernel, its NVIDIA driver, whether the graphics card answered and how many services failed. Package updates already come from the Sentinel's record. Asked about a boot that isn't working, MAVIS names the last kernel and driver pair that worked.
+- [x] **Compatibility checks** *(2026-12-21)*, found from the system rather than known in advance:
+  - the running kernel against what's installed, and its modules and headers;
+  - DKMS for this kernel;
+  - the NVIDIA module loaded against the one installed and its driver libraries;
+  - the CUDA toolkit against what the driver supports;
+  - failed services, and which initramfs tool and bootloader are in use.
+  Linux for now; elsewhere MAVIS says it can't check yet. Not yet heard on hardware.
+- [x] **Answers from it** *(2026-12-21)*: "why is my GPU not working?" runs the checks and says what was checked, what doesn't fit and what changed since the boot before. "What changed since yesterday?" is answered from the Sentinel's record.
 
 ## Phase 8.12 — Privileged Service
 
