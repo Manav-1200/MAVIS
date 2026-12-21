@@ -15,6 +15,8 @@ mod executor;
 mod memory;
 mod models;
 mod planner;
+// From the library: the root service's side is there too.
+use mavis_core::privileged;
 mod safety;
 mod sentinel;
 mod platform;
