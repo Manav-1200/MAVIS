@@ -294,6 +294,11 @@ The yes/no word lists were replaced by the model.
 - **"What changed?"** is answered from its record.
 - **Update counts use `checkupdates`** when it's installed.
 - **Windows and macOS sources** are written but untested.
+- **"Why is my GPU not working?"** checks how the machine fits together and says what it checked:
+  - the running kernel against what's installed, its modules, headers and DKMS;
+  - the NVIDIA module against its driver, and CUDA against what the driver supports;
+  - services that failed.
+- **Each boot is kept:** its kernel and driver, and whether the graphics card answered. Answers say what changed since the boot before, and which pair last worked.
 
 **Fixed:**
 - A false downgrade alarm that would have fired on every Ubuntu machine.
