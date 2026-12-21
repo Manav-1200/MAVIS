@@ -354,7 +354,13 @@ impl Executor {
             // Updates, packages and snapshots, through the root service.
             "root" => {
                 let request = crate::privileged::request_for(action).map_err(|e| anyhow::anyhow!(e))?;
-                match crate::privileged::ask(&request).await {
+                let reply = if request.shown() {
+                    let terminal: Vec<String> = action["terminal"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+                    self.run_root_shown(&request, &terminal).await?
+                } else {
+                    crate::privileged::ask(&request).await
+                };
+                match reply {
                     Ok(reply) if reply.ok => Ok(reply.said),
                     Ok(reply) => Err(anyhow::anyhow!(reply.said)),
                     Err(e) => Err(anyhow::anyhow!(e)),
@@ -646,6 +652,47 @@ impl Executor {
                 }
             }
         }
+    }
+
+    /// A change to packages or snapshots, shown in a terminal as it runs.
+    /// Nothing is asked of the service until the terminal has opened.
+    #[cfg(unix)]
+    async fn run_root_shown(&self, request: &crate::privileged::Request, terminal: &[String]) -> Result<Result<crate::privileged::Reply, String>> {
+        use crate::privileged::show;
+        use std::io::Write;
+        if terminal.is_empty() {
+            anyhow::bail!("Nothing ran: no terminal was found to show it in");
+        }
+        let log = show::new_log()?;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log)?;
+        writeln!(file, "MAVIS, as root: {}\n", request.describe())?;
+        let argv = show::terminal_command(terminal, &[show::PROGRAM.to_string(), "--show".to_string(), log.display().to_string()]);
+        info!("Executor: showing in {:?}", argv);
+        let opened = launcher(&argv[0]).args(&argv[1..]).spawn();
+        let started = std::time::Instant::now();
+        while opened.is_ok() && !show::seen_path(&log).exists() && started.elapsed() < show::OPEN_WAIT {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if !show::seen_path(&log).exists() {
+            let _ = std::fs::remove_file(&log);
+            anyhow::bail!("Nothing ran: the terminal ({}) didn't open to show it", terminal.join(" "));
+        }
+        let reply = crate::privileged::ask_showing(request, |line| {
+            let _ = writeln!(file, "{}", line);
+        })
+        .await;
+        let ending = match &reply {
+            Ok(reply) => format!("\n{} {}", if reply.ok { "Done:" } else { "Not done:" }, reply.said),
+            Err(e) => format!("\nNot done: {}", e),
+        };
+        let _ = writeln!(file, "{}", ending);
+        let _ = std::fs::write(show::done_path(&log), b"");
+        Ok(reply)
+    }
+
+    #[cfg(not(unix))]
+    async fn run_root_shown(&self, request: &crate::privileged::Request, _terminal: &[String]) -> Result<Result<crate::privileged::Reply, String>> {
+        Ok(crate::privileged::ask(request).await)
     }
 
     async fn run_notify(&self, title: &str, message: &str) -> Result<String> {
