@@ -5,6 +5,8 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Manav"]
 description = "MAVIS runtime core"
+# `cargo run` starts MAVIS; the root service is its own program (mavis-root).
+default-run = "mavis_core"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
