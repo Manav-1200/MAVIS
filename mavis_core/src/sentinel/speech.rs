@@ -350,6 +350,12 @@ mod tests {
         DateTime::from_timestamp(Utc::now().timestamp() - secs, 0).unwrap()
     }
 
+    /// Within a second of `secs` ago: the clock may tick between recording
+    /// a change and checking it.
+    fn about(at: Option<DateTime<Utc>>, secs: i64) -> bool {
+        at.is_some_and(|at| (at - ago(secs)).num_seconds().abs() <= 1)
+    }
+
     fn installed(name: &str, requested: bool, secs_ago: i64) -> Change {
         Change::new(
             ChangeKind::PackageInstalled {
@@ -417,7 +423,7 @@ mod tests {
         assert!(a.text.contains("also 2 earlier changes"), "{}", a.text);
         assert_eq!(a.fingerprints.len(), 4, "the counted ones are covered too");
         assert!(a.text.find("newer").unwrap() < a.text.find("newest").unwrap());
-        assert_eq!(a.about, Some(ago(DAY)));
+        assert!(about(a.about, DAY), "{:?}", a.about);
     }
 
     #[test]
@@ -450,7 +456,7 @@ mod tests {
             !spoken.text.contains("webby"),
             "routine is never volunteered"
         );
-        assert_eq!(spoken.about, Some(ago(HOUR)));
+        assert!(about(spoken.about, HOUR), "{:?}", spoken.about);
 
         let second = lead(&store).unwrap();
         assert_eq!(second, None, "told once");
