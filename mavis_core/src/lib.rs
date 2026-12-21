@@ -5,6 +5,7 @@ pub mod executor;
 pub mod memory;
 pub mod models;
 pub mod planner;
+pub mod privileged;
 pub mod system;
 pub mod ui;
 pub mod bridge;
