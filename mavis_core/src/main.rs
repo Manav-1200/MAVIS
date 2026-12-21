@@ -70,6 +70,8 @@ async fn main() -> Result<()> {
     // Memory Manager
     let data_dir = std::path::Path::new("../memory");
     let memory = memory::manager::MemoryManager::new(data_dir)?;
+    // This boot's kernel and drivers, kept to compare boots by.
+    system::machine::start(data_dir);
     let memory_for_shutdown = memory.clone();
     let working_memory = memory.working.clone();
     let recall_for_planner = memory.recall.clone();
