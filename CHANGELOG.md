@@ -208,6 +208,13 @@ What changed in MAVIS, and why, in plain words.
 ### Safety and permissions
 
 **Now:**
+- **Updates, packages and snapshots without your password**, through the root service. It takes only its own operations, never a command:
+  - update the system; install from the repositories; remove packages (asked first, with everything else that would go);
+  - list snapshots, make one, and delete one older snapshot by its exact name (asked first);
+  - nothing that restores a snapshot, or touches disks or boot.
+- **Each job is checked after it runs:** the packages are there or gone, nothing waits after an update (and a restart is said when one is needed), a new snapshot exists, and a deleted one is the only one gone.
+- **A removal never takes what the system needs** to update, start, log in or ask for a password. Those packages are found from the files they own. If it would now take more than was approved, nothing is removed.
+- **Root package commands go through the service** when it's installed, instead of `sudo` and a password.
 - **Nothing is deleted with a command.** `rm`, `rmdir`, `unlink`, `shred`, `find -delete`, `--delete` options and tools' own deletes are refused, however they're written. Deleting is the new `trash` action: one thing in the home folder goes to the Trash, the question says how many files and how much it holds, and "undo" puts it back.
 - **Commands only change the home folder** (and `/tmp`). Paths are resolved, links included; a drive mounted inside the home folder, `/run`, `/mnt`, `/media` and the system's folders are refused. The package managers, `systemctl` and `timeshift` are exempt.
 - **Root never comes with deleting or overwriting,** nor with code nobody can read first, and after a failed step a task never goes on as root by itself.
@@ -408,7 +415,8 @@ The yes/no word lists were replaced by the model.
 ### Installing
 
 **Now:**
-- **One line installs MAVIS:** `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` (run again, it updates it) and runs the installer, asking its questions at the terminal; `bash scripts/install.sh` does the same from a clone. The installer works on Arch, Debian, Ubuntu, Fedora and openSUSE. It installs the system packages and Rust if needed, finds a Python the voice supports, builds the model runtime for the graphics card (CUDA where the toolkit is installed, Vulkan for other and older cards, the processor otherwise), installs the processor-only PyTorch for the voice, which runs on the processor (several GB smaller than the standard one), runs the chooser, builds MAVIS, and adds a `mavis` command, a menu entry and, if wanted, a start at login. Run again, it keeps what's already done and the models already chosen; `--uninstall` removes the command, entry and autostart.
+- **One line installs MAVIS:** `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` (run again, it updates it) and runs the installer, asking its questions at the terminal; `bash scripts/install.sh` does the same from a clone. The installer works on Arch, Debian, Ubuntu, Fedora and openSUSE. It installs the system packages and Rust if needed, finds a Python the voice supports, builds the model runtime for the graphics card (CUDA where the toolkit is installed, Vulkan for other and older cards, the processor otherwise), installs the processor-only PyTorch for the voice, which runs on the processor (several GB smaller than the standard one), runs the chooser, builds MAVIS, and adds a `mavis` command, a menu entry and, if wanted, a start at login. Run again, it keeps what's already done and the models already chosen; `--uninstall` removes the command, entry, autostart and root service.
+- **The root service** is offered by the installer: `mavis-root`, installed root-owned in `/usr/local/lib/mavis` with a system service, answering only your user.
 
 **Fixed:**
 - The voice failing to start with PyTorch 2.16: spacy loads every add-on it finds, and the transformer add-on that Kokoro's pronouncer brings along, used only by spacy's large English model, no longer works with it. The installer removes it, and fetches the English data without spacy's own command, which loaded it too.
