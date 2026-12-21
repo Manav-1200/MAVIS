@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+/// Where a command's lines go as it prints them: to MAVIS, for the terminal.
+pub type Shown = tokio::sync::mpsc::UnboundedSender<String>;
+
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const LOOK: Duration = Duration::from_secs(120);
 const PACMAN_LOCK: &str = "/var/lib/pacman/db.lck";
@@ -69,7 +72,16 @@ async fn answer(stream: tokio::net::UnixStream, allowed: bool, busy: Arc<tokio::
                     Err(_) => Reply::failed("Nothing ran: another operation is still going. Try again when it's done."),
                     Ok(_held) => {
                         eprintln!("mavis-root: {:?}", request);
-                        let reply = perform(&request).await;
+                        // Lines are passed on while it runs; if MAVIS stops
+                        // listening, the operation still finishes.
+                        let (shown, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
+                        let work = tokio::spawn(async move { perform(&request, &shown).await });
+                        while let Some(line) = lines.recv().await {
+                            let mut out = serde_json::json!({ "out": line }).to_string();
+                            out.push('\n');
+                            let _ = write.write_all(out.as_bytes()).await;
+                        }
+                        let reply = work.await.unwrap_or_else(|_| Reply::failed("The operation stopped unexpectedly."));
                         eprintln!("mavis-root: {} — {}", if reply.ok { "done" } else { "not done" }, reply.said);
                         reply
                     }
@@ -107,16 +119,76 @@ pub async fn run(command: &[String], limit: Duration) -> Out {
     }
 }
 
+/// Run a command that changes something, its exact words and each line it
+/// prints passed on as they come.
+pub async fn run_shown(command: &[String], limit: Duration, shown: &Shown) -> Out {
+    use tokio::io::AsyncBufRead;
+    let Some((program, args)) = command.split_first() else {
+        return Out { ok: false, code: None, text: "no command".into() };
+    };
+    let _ = shown.send(format!("$ {}", command.join(" ")));
+    let child = tokio::process::Command::new(program)
+        .args(args)
+        .env_clear()
+        .env("PATH", PATH)
+        .env("LANG", "C")
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(e) => return Out { ok: false, code: None, text: format!("{} couldn't start: {}", program, e) },
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    fn forward(reader: impl AsyncBufRead + Unpin + Send + 'static, tx: tokio::sync::mpsc::UnboundedSender<String>) {
+        tokio::spawn(async move {
+            let mut reader = reader;
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line).await, Ok(n) if n > 0) {
+                // Progress redrawn with \r: only what a terminal would end up showing.
+                let text = String::from_utf8_lossy(&line);
+                let _ = tx.send(text.trim_end().rsplit('\r').next().unwrap_or_default().to_string());
+                line.clear();
+            }
+        });
+    }
+    if let Some(out) = child.stdout.take() {
+        forward(BufReader::new(out), tx.clone());
+    }
+    if let Some(err) = child.stderr.take() {
+        forward(BufReader::new(err), tx.clone());
+    }
+    drop(tx);
+    let mut text = String::new();
+    let finished = tokio::time::timeout(limit, async {
+        while let Some(line) = rx.recv().await {
+            let _ = shown.send(line.clone());
+            text.push_str(&line);
+            text.push('\n');
+        }
+        child.wait().await
+    })
+    .await;
+    match finished {
+        Ok(Ok(status)) => Out { ok: status.success(), code: status.code(), text },
+        Ok(Err(e)) => Out { ok: false, code: None, text: format!("{}{}", text, e) },
+        Err(_) => Out { ok: false, code: None, text: format!("{} took longer than {} minutes and was stopped", program, limit.as_secs() / 60) },
+    }
+}
+
 /// The end of what a command printed, for saying why it failed.
 fn tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines[lines.len().saturating_sub(6)..].join(" / ")
 }
 
-pub async fn perform(request: &Request) -> Reply {
+pub async fn perform(request: &Request, shown: &Shown) -> Reply {
     match request {
         Request::SnapshotList | Request::SnapshotCreate { .. } | Request::SnapshotDelete { .. } => match Tool::detect() {
-            Some(tool) => snapshot(tool, request).await,
+            Some(tool) => snapshot(tool, request, shown).await,
             None => Reply::failed("Neither Timeshift nor Snapper is installed."),
         },
         _ => match Manager::detect() {
@@ -125,7 +197,7 @@ pub async fn perform(request: &Request) -> Reply {
                 if changes && manager == Manager::Pacman && Path::new(PACMAN_LOCK).exists() {
                     return Reply::failed("Nothing ran: the package manager is busy with another update or install.");
                 }
-                package(manager, request).await
+                package(manager, request, shown).await
             }
             None => Reply::failed("No supported package manager was found."),
         },
@@ -155,16 +227,20 @@ async fn protected(manager: Manager) -> Vec<String> {
     names
 }
 
-async fn package(manager: Manager, request: &Request) -> Reply {
+async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
+    let checking = || {
+        let _ = shown.send("\n— checking what changed —".to_string());
+    };
     let limit = request.limit();
     match request {
         Request::Update => {
             for step in manager.update() {
-                let out = run(&step, limit).await;
+                let out = run_shown(&step, limit, shown).await;
                 if !out.ok {
                     return Reply::failed(format!("The update failed: {}", tail(&out.text)));
                 }
             }
+            checking();
             let out = run(&manager.pending(), LOOK).await;
             let mut said = match manager.count_pending(out.code, &out.text) {
                 0 => "The system is up to date.".to_string(),
@@ -186,10 +262,11 @@ async fn package(manager: Manager, request: &Request) -> Reply {
             if !missing.is_empty() {
                 return Reply::failed(format!("Nothing was installed: {} isn't in the system's repositories.", missing.join(", ")));
             }
-            let out = run(&manager.install(names), limit).await;
+            let out = run_shown(&manager.install(names), limit, shown).await;
             if !out.ok {
                 return Reply::failed(format!("The install failed: {}", tail(&out.text)));
             }
+            checking();
             let mut absent = Vec::new();
             for name in names {
                 if !installed(manager, name).await {
@@ -227,7 +304,8 @@ async fn package(manager: Manager, request: &Request) -> Reply {
             if matches!(request, Request::PreviewRemove { .. }) {
                 return Reply { ok: true, said: format!("It would remove {}.", going.join(", ")), names: going };
             }
-            let out = run(&manager.remove(names), limit).await;
+            let out = run_shown(&manager.remove(names), limit, shown).await;
+            checking();
             let mut left = Vec::new();
             for name in &going {
                 if installed(manager, name).await {
@@ -252,7 +330,7 @@ async fn listing(tool: Tool) -> Result<Vec<snapshots::Snapshot>, String> {
     }
 }
 
-async fn snapshot(tool: Tool, request: &Request) -> Reply {
+async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
     let before = match listing(tool).await {
         Ok(list) => list,
         Err(why) => return Reply::failed(why),
@@ -272,7 +350,7 @@ async fn snapshot(tool: Tool, request: &Request) -> Reply {
             Reply { ok: true, said, names }
         }
         Request::SnapshotCreate { comment } => {
-            let out = run(&tool.create(comment), limit).await;
+            let out = run_shown(&tool.create(comment), limit, shown).await;
             let after = listing(tool).await.unwrap_or_default();
             match snapshots::created(&before, &after, comment) {
                 Some(made) => Reply { ok: true, said: format!("Made a {} snapshot: {}.", tool.name(), made.name), names: vec![made.name] },
@@ -283,7 +361,7 @@ async fn snapshot(tool: Tool, request: &Request) -> Reply {
             if let Some(why) = snapshots::refuse_delete(&before, name) {
                 return Reply::failed(format!("Nothing was deleted: {}.", why));
             }
-            let out = run(&tool.delete(name), limit).await;
+            let out = run_shown(&tool.delete(name), limit, shown).await;
             let after = match listing(tool).await {
                 Ok(list) => list,
                 Err(why) => return Reply::failed(format!("The delete ran, but what's left couldn't be checked: {}", why)),
@@ -317,5 +395,22 @@ mod tests {
         let env = run(&["env".to_string()], LOOK).await;
         assert!(!env.text.contains("HOME=") && env.text.contains("LANG=C"), "{}", env.text);
         assert!(!run(&["mavis-no-such-program".to_string()], LOOK).await.ok);
+    }
+
+    /// A change is passed on line by line, after its exact command.
+    #[tokio::test]
+    async fn a_change_is_shown_as_it_runs() {
+        let (shown, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        let command = ["sh".to_string(), "-c".to_string(), "printf 'ten\\rdone\\n'; echo alpha; echo beta >&2; exit 3".to_string()];
+        let out = run_shown(&command, LOOK, &shown).await;
+        drop(shown);
+        let mut seen = Vec::new();
+        while let Some(line) = lines.recv().await {
+            seen.push(line);
+        }
+        assert_eq!(seen[0], "$ sh -c printf 'ten\\rdone\\n'; echo alpha; echo beta >&2; exit 3");
+        assert!(seen.contains(&"done".to_string()), "progress shows its last state: {:?}", seen);
+        assert!(seen.contains(&"alpha".to_string()) && seen.contains(&"beta".to_string()), "{:?}", seen);
+        assert!(!out.ok && out.code == Some(3) && out.text.contains("alpha"));
     }
 }
