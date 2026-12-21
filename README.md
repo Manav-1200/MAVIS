@@ -61,7 +61,7 @@ mavis
 
 The orb appears in the top-right corner. Say **"Mavis, what can you do?"**
 
-To update, run the same line again: it fetches the latest MAVIS and rebuilds, and lets you choose different models. To remove the command, menu entry and autostart (your models and MAVIS's memory stay):
+To update, run the same line again: it fetches the latest MAVIS and rebuilds, and lets you choose different models. To remove the command, menu entry, autostart and root service (your models and MAVIS's memory stay):
 
 ```bash
 bash ~/.local/share/mavis/MAVIS/scripts/install.sh --uninstall
@@ -85,6 +85,8 @@ Say it however you like. These are only examples.
 | "What's eating my RAM?", "how hot is the CPU?" | Checks and tells you |
 | "Any updates?", "what's in my error logs?" | Looks, and sums it up |
 | "What's the weather tomorrow?" | Looks it up online |
+| "Update my system", "install htop", "remove htop" | Does it without your password; removing is asked first, with everything else that would go |
+| "Make a snapshot", "list my snapshots" | Through Timeshift or Snapper |
 | "Install Steam and open it" | Works through it, telling you the plan first |
 | "Clear out my old logs", "free up some space" | Tidies up, to the Trash |
 | "Lock the screen", "restart the computer" | Session actions |
@@ -127,7 +129,9 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 - **You see it first.** Every command is asked about in its own words, shown whole, never described for it. Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
 - **Nothing is ever deleted.** Deleting means moving to the Trash, where it can be restored, and only what you named. Settings and app data are asked about first. Keys, passwords, browser profiles, project history and MAVIS's own memory are never touched.
 - **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator access is only for installing, updating and system services, and never deletes, overwrites or runs a script.
-- **Disks, boot and backups are only looked at.** Partitions, filesystems, the boot loader and snapshots are never changed by MAVIS; it can make a new snapshot, never delete or restore one.
+- **Disks and boot are only looked at.** Partitions, filesystems and the boot loader are never changed by MAVIS.
+- **Snapshots are kept safe.** MAVIS can list them and make new ones. It deletes one only by its exact name, never the newest or the only one, after you say yes, and checks afterwards that nothing else went. It never restores one.
+- **Updates and packages without your password.** The installer can add a small service run as root that does only these: update the system, install and remove packages, and snapshots. It takes no commands, never skips the package manager's checks, never removes what the system needs to start or log in, and checks each job after it's done.
 - **A plan before a job.** For anything of several steps, MAVIS tells you what it will change and waits for your OK.
 - **Exactly what you approved.** What runs is sealed to what you said yes to and checked again just before it runs; anything changed in between doesn't run.
 - **Everything is recorded.** Every decision, and what ran and how it went, goes into an audit log that MAVIS can add to but never change.
