@@ -16,7 +16,7 @@ const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_FILES: usize = 5_000;
 
 /// Commands whose arguments are the files they change.
-const FILE_COMMANDS: &[&str] = &["rm", "rmdir", "mv", "shred", "truncate"];
+const FILE_COMMANDS: &[&str] = &["rm", "rmdir", "mv", "cp", "shred", "truncate", "chmod", "chown", "sed", "tee", "ln"];
 
 #[derive(Clone)]
 pub struct Rollback {
@@ -106,6 +106,24 @@ fn now_millis() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
+}
+
+/// What a file-changing command would touch, for the question: the paths
+/// it names that exist, and whether all of it fits in an undo copy. None
+/// when which files it changes can't be told from the command.
+pub fn reach(command: &str, home: &Path) -> Option<(Vec<PathBuf>, bool)> {
+    let paths = targets(command, home, Some(home))?;
+    let (mut files, mut bytes) = (0u64, 0u64);
+    for path in &paths {
+        let (f, b, capped) = super::files::measure(path);
+        if capped {
+            return Some((paths, false));
+        }
+        files += f;
+        bytes += b;
+    }
+    let fits = bytes <= MAX_BYTES && files as usize <= MAX_FILES;
+    Some((paths, fits))
 }
 
 /// The existing paths a simple file command names. None if the command is
