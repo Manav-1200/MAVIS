@@ -35,7 +35,7 @@
 | 8.9 | Software Control | Knows what each app is and controls it: desktop entries, media in any app, a program's commands learned from its own help. Browser tabs left to the user. | Controls apps | :white_check_mark: Built (other apps through accessibility to come) |
 | 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :white_check_mark: Built |
 | 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | :white_check_mark: Built |
-| 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | Not started |
+| 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | :white_check_mark: Built |
 | 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
 | 9 | Skills Platform | Plugin API with manifest, lifecycle hooks, sandboxing, core skills. | Extensible companion | Not started |
 | 10 | Automation & Proactive Intelligence | Rule engine, predictive suggestions, workflow recording, wellness reminders, daily briefing. | Proactive assistant | Not started |
@@ -1119,11 +1119,16 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 **Goal:** powerful administration without giving the model root. A separate Rust service runs as root and accepts only typed operations, never a command.
 
-- [ ] **The service**: listens on a socket for MAVIS's own user only (checked through the socket, not claimed), validates every request itself, and asks polkit for the user's password per operation. No "run this command" operation exists.
-- [ ] **Typed operations**, first: create, list and delete snapshots (Timeshift, Snapper); update the system; install and remove packages; restart, enable and disable services; rebuild the initramfs.
-- [ ] **Verified after running**: each operation states what it expects (the snapshot is gone, the package is at the new version, the module is built for the new kernel), checks it afterwards, and reports partial failures and recovery options.
-- [ ] **Installed by the installer** as a system service with its polkit policy; removed by `--uninstall`.
-- [ ] **Inspect and explain only**: partitions, filesystems and bootloader edits. MAVIS checks them, explains them and gives the exact commands, but doesn't run them.
+- [x] **The service** *(2026-12-21)*: `mavis-root` listens on `/run/mavis/root.sock` and answers only the user named in `/etc/mavis/root.conf`, read from the socket, not claimed. It checks every request itself, runs one at a time, and has no "run this command" operation. No password, as the user asked: the limits are in the operations instead (DECISIONS.md, Safety).
+- [x] **Typed operations** *(2026-12-21)*:
+  - update the system; install packages; remove packages, after a preview of everything that would go;
+  - list snapshots, make one, and delete one by its exact name, never the newest or the only one (Timeshift or Snapper);
+  - pacman, apt, dnf and zypper.
+
+  Restarting services and rebuilding the initramfs were left out: no need for them yet.
+- [x] **Verified after running** *(2026-12-21)*: installed packages are there and removed ones gone, nothing waits after an update, and the machine's checks (8.11) say if a restart is needed. A new snapshot is found; after a delete, only that one is gone. A removal that would now take more than was approved doesn't run. Not yet heard on hardware; tried on Ubuntu (install, preview, remove, a refused essential package, a refused other user).
+- [x] **Installed by the installer** *(2026-12-21)* as a system service, root-owned in `/usr/local/lib/mavis`; removed by `--uninstall`.
+- [x] **Inspect and explain only**: partitions, filesystems and bootloader edits. MAVIS checks them, explains them and gives the exact commands, but doesn't run them (Phase 8 and 8.11).
 
 ## Phase 8.13 — Update and Risk Intelligence
 
