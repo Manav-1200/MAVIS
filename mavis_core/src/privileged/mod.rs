@@ -5,12 +5,14 @@
 //! after it runs. Restoring a snapshot, and anything on disks or boot, has
 //! no operation at all.
 
+pub mod news;
 pub mod packages;
 #[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(unix)]
 pub mod show;
 pub mod snapshots;
+pub mod updates;
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,8 @@ pub enum Request {
     Install { packages: Vec<String> },
     /// What a removal would take with it. Changes nothing.
     PreviewRemove { packages: Vec<String> },
+    /// What an update would change, and what each package is to the system.
+    PreviewUpdate,
     /// `approved`: everything the preview said would go, as it was asked.
     Remove { packages: Vec<String>, approved: Vec<String> },
     SnapshotList,
@@ -43,14 +47,21 @@ pub struct Reply {
     /// Names found along the way, such as what a removal takes.
     #[serde(default)]
     pub names: Vec<String>,
+    /// Packages and what they are to the system ("kernel", "graphics
+    /// driver", "boot"), found from the files they own.
+    #[serde(default)]
+    pub roles: Vec<(String, String)>,
+    /// What an update would change.
+    #[serde(default)]
+    pub pending: Vec<updates::Pending>,
 }
 
 impl Reply {
     pub fn done(said: impl Into<String>) -> Self {
-        Reply { ok: true, said: said.into(), names: Vec::new() }
+        Reply { ok: true, said: said.into(), ..Default::default() }
     }
     pub fn failed(said: impl Into<String>) -> Self {
-        Reply { ok: false, said: said.into(), names: Vec::new() }
+        Reply { ok: false, said: said.into(), ..Default::default() }
     }
 }
 
@@ -71,7 +82,7 @@ impl Request {
             }
         };
         match self {
-            Request::Update | Request::SnapshotList => Ok(()),
+            Request::Update | Request::PreviewUpdate | Request::SnapshotList => Ok(()),
             Request::Install { packages: list } | Request::PreviewRemove { packages: list } => packages(list),
             Request::Remove { packages: list, approved } => packages(list).and_then(|_| {
                 match approved.iter().find(|p| !valid_package(p)) {
@@ -92,7 +103,7 @@ impl Request {
 
     /// A change, shown in a terminal as it runs; looking is just answered.
     pub fn shown(&self) -> bool {
-        !matches!(self, Request::PreviewRemove { .. } | Request::SnapshotList)
+        !matches!(self, Request::PreviewRemove { .. } | Request::PreviewUpdate | Request::SnapshotList)
     }
 
     /// What it does, as the terminal's first line says.
@@ -101,6 +112,7 @@ impl Request {
             Request::Update => "update the system".into(),
             Request::Install { packages } => format!("install {}", packages.join(" ")),
             Request::PreviewRemove { packages } => format!("see what removing {} takes", packages.join(" ")),
+            Request::PreviewUpdate => "see what an update would change".into(),
             Request::Remove { packages, approved } => format!("remove {} (approved: {})", packages.join(" "), approved.join(" ")),
             Request::SnapshotList => "list snapshots".into(),
             Request::SnapshotCreate { comment } => format!("make a snapshot: {}", comment),
@@ -112,6 +124,7 @@ impl Request {
     pub fn limit(&self) -> std::time::Duration {
         match self {
             Request::PreviewRemove { .. } | Request::SnapshotList => std::time::Duration::from_secs(120),
+            Request::PreviewUpdate => std::time::Duration::from_secs(300),
             _ => std::time::Duration::from_secs(2 * 60 * 60),
         }
     }
