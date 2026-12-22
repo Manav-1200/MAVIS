@@ -83,7 +83,8 @@ impl Manager {
     pub fn install(self, names: &[String]) -> Argv {
         match self {
             Manager::Pacman => argv(&["pacman", "-S", "--needed", "--noconfirm"], names),
-            Manager::Apt => argv(&["apt-get", "-y", "install"], names),
+            // apt would otherwise remove packages to make room, answered yes by -y.
+            Manager::Apt => argv(&["apt-get", "-y", "--no-remove", "install"], names),
             Manager::Dnf => argv(&["dnf", "-y", "install"], names),
             Manager::Zypper => argv(&["zypper", "--non-interactive", "install"], names),
         }
@@ -142,6 +143,26 @@ impl Manager {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// Every installed package, to see afterwards what changed.
+    pub fn installed_all(self) -> Argv {
+        match self {
+            Manager::Pacman => argv(&["pacman", "-Qq"], &[]),
+            Manager::Apt => argv(&["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Package}\\n"], &[]),
+            Manager::Dnf | Manager::Zypper => argv(&["rpm", "-qa", "--qf", "%{NAME}\\n"], &[]),
+        }
+    }
+
+    pub fn read_installed(self, out: &str) -> std::collections::BTreeSet<String> {
+        out.lines()
+            .filter_map(|l| match self {
+                Manager::Apt => l.strip_prefix("ii ").map(str::trim),
+                _ => Some(l.trim()),
+            })
+            .filter(|n| super::valid_package(n))
+            .map(String::from)
+            .collect()
     }
 
     /// Succeeds when the package is installed.
@@ -217,6 +238,13 @@ impl Manager {
     }
 }
 
+/// What else went, said after a change: packages removed that weren't meant
+/// to be (an update's replacements are said too).
+pub fn also_removed(before: &std::collections::BTreeSet<String>, after: &std::collections::BTreeSet<String>, meant: &[String]) -> Option<String> {
+    let gone: Vec<&str> = before.difference(after).filter(|n| !meant.contains(n)).map(String::as_str).collect();
+    (!gone.is_empty()).then(|| format!("It also removed {}.", gone.join(", ")))
+}
+
 /// Why a removal can't go ahead: it takes a protected package, or more
 /// than was approved.
 pub fn refuse_removal(going: &[String], approved: &[String], protected: &[String]) -> Option<String> {
@@ -271,6 +299,7 @@ mod tests {
         assert_eq!(Manager::Apt.read_owner("libc6:amd64: /lib/x86_64-linux-gnu/libc.so.6\n"), names(&["libc6"]));
         assert!(Manager::Apt.installed_from(true, "ii ") && !Manager::Apt.installed_from(true, "rc "));
         assert_eq!(Manager::Pacman.count_pending(Some(1), ""), 0);
+        assert_eq!(Manager::Apt.read_installed("ii alpha\nrc beta\nii gamma\n").into_iter().collect::<Vec<_>>(), names(&["alpha", "gamma"]));
         assert_eq!(Manager::Dnf.count_pending(Some(100), "alpha.x86_64  1.1  updates\n"), 1);
     }
 
@@ -281,6 +310,16 @@ mod tests {
         assert_eq!(refuse_removal(&names(&["alpha", "libbeta"]), &approved, &names(&["glibc"])), None);
         assert!(refuse_removal(&names(&["alpha", "glibc"]), &names(&["alpha", "glibc"]), &names(&["glibc"])).unwrap().contains("glibc"));
         assert!(refuse_removal(&names(&["alpha", "gamma"]), &approved, &[]).unwrap().contains("gamma"));
+    }
+
+    /// Afterwards, anything gone that wasn't meant to go is said.
+    #[test]
+    fn what_else_went_is_said() {
+        let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(also_removed(&set(&["alpha", "beta"]), &set(&["alpha", "beta", "gamma"]), &[]), None, "added isn't removed");
+        assert_eq!(also_removed(&set(&["alpha", "beta"]), &set(&["beta"]), &names(&["alpha"])), None);
+        assert_eq!(also_removed(&set(&["alpha", "beta", "delta"]), &set(&["alpha"]), &[]).unwrap(), "It also removed beta, delta.");
+        assert!(Manager::Apt.install(&names(&["alpha"])).contains(&"--no-remove".to_string()));
     }
 }
 
