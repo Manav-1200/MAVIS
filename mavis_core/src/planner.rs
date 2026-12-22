@@ -2391,7 +2391,7 @@ impl Planner {
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
             "check_system" => record(crate::system::machine::check().await),
-            "read_news" => match crate::privileged::news::read().await {
+            "read_news" => match crate::privileged::packages::news::read().await {
                 Ok(news) => record(news),
                 Err(e) => Err(format!("No news was read: {}. Tell them.", e)),
             },
@@ -2414,9 +2414,9 @@ impl Planner {
                     "update_system" => match crate::privileged::ask(&crate::privileged::Request::PreviewUpdate).await {
                         Ok(reply) if reply.ok && reply.pending.is_empty() => return record(reply.said),
                         Ok(reply) if reply.ok => {
-                            let risks = crate::privileged::updates::risks_now(&reply.pending, &reply.roles);
+                            let risks = crate::privileged::packages::updates::risks_now(&reply.pending, &reply.roles);
                             info!("Planner: {} {} risks found", reply.said, risks.len());
-                            serde_json::json!({"type": "root", "op": "update", "risks": crate::privileged::updates::described(&risks)})
+                            serde_json::json!({"type": "root", "op": "update", "risks": crate::privileged::packages::updates::described(&risks)})
                         }
                         // Unread, it's asked: what it would change isn't known.
                         Ok(reply) => serde_json::json!({"type": "root", "op": "update", "risks": [format!("Unknown: {}", reply.said)]}),
