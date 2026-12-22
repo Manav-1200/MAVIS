@@ -52,6 +52,10 @@ pub struct Reply {
     /// What an update would change.
     #[serde(default)]
     pub pending: Vec<packages::updates::Pending>,
+    /// The update's list is from the last sync, not a fresh look: an empty
+    /// one doesn't mean nothing waits.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 impl Reply {
@@ -123,7 +127,8 @@ impl Request {
         match self {
             Request::PreviewRemove { .. } | Request::SnapshotList => std::time::Duration::from_secs(120),
             Request::PreviewUpdate => std::time::Duration::from_secs(300),
-            _ => std::time::Duration::from_secs(2 * 60 * 60),
+            // Changes are never stopped part-way; this is only how long MAVIS waits.
+            _ => std::time::Duration::from_secs(12 * 60 * 60),
         }
     }
 }
