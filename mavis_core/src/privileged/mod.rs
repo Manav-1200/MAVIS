@@ -5,14 +5,12 @@
 //! after it runs. Restoring a snapshot, and anything on disks or boot, has
 //! no operation at all.
 
-pub mod news;
 pub mod packages;
 #[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(unix)]
 pub mod show;
 pub mod snapshots;
-pub mod updates;
 
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +51,7 @@ pub struct Reply {
     pub roles: Vec<(String, String)>,
     /// What an update would change.
     #[serde(default)]
-    pub pending: Vec<updates::Pending>,
+    pub pending: Vec<packages::updates::Pending>,
 }
 
 impl Reply {
