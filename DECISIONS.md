@@ -182,6 +182,8 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
   - A snapshot is deleted only by its exact name, never the newest or the only one, and afterwards only that one may be gone.
   - Restoring has no operation.
   - **Every change is shown in a terminal as it runs** (the user's choice, for security): the exact command and all it prints, so anything other than what was asked would be seen. MAVIS waits for the terminal to open before asking the service. Output from root is shown without control characters, so it can't hide a line or move the cursor. Looking (counts, lists, package details) is answered without one.
+  - **Updates are read first** (December 2026). Ordinary ones just run. One with a new kernel, graphics driver, DKMS module, boot tool, a removal, or a recent warning in the news is said and asked first. Code decides what's risky from evidence (what the package owns, the news item), and the model only words it.
+  - **The news is read only when asked** (the user's choice). It's kept, so a recent warning is still said before an update without going online each time.
   - **The cost:** anything running as the user can ask for these operations without a password. That's accepted because they're limited to the repositories and the rules above. Disks and boot stay out of it entirely.
 - **Owner-only:** root, installing or removing software, system settings, users and services, anything irreversible, session actions and deleting files. Everything else, including locking the screen, is open to anyone.
 - **The audit log is append-only by construction:** there's no update or delete method at all.
