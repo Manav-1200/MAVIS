@@ -770,33 +770,57 @@ fn terminal_for(apps: &[AppEntry], windows: &[WindowInfo]) -> Option<Vec<String>
     terminals.first().and_then(|a| command(a))
 }
 
-/// A root command one of the root service's actions does instead: changing
-/// packages, or anything with snapshots.
-fn root_job(command: &str) -> Option<&'static str> {
-    if !crate::safety::risk::needs_root(command) {
-        return None;
-    }
+/// Why a command that changes packages or snapshots doesn't run as a
+/// command: the root service's actions do it, shown in a terminal, or it's
+/// left to the user. Reading (queries, searches, help) isn't caught.
+fn package_job(command: &str) -> Option<String> {
+    const SERVICE: &str = "It needs no password and is shown in a terminal as it runs.";
+    let instead = |actions: &str| Some(format!("Nothing ran: use {} instead. {}", actions, SERVICE));
+    let theirs = |what: &str| Some(format!("Nothing ran: {} Tell them it's theirs to do in a terminal.", what));
     let program = crate::safety::risk::first_program(command)?;
     let words: Vec<&str> = command.split_whitespace().skip_while(|w| w.rsplit('/').next() != Some(program.as_str())).skip(1).collect();
     let any = |verbs: &[&str]| words.iter().any(|w| verbs.contains(w));
-    match program.as_str() {
-        "timeshift" | "snapper" => Some("list_snapshots, make_snapshot or delete_snapshot"),
-        "pacman" => {
-            let op = words.iter().find(|w| w.starts_with('-') && !w.starts_with("--"))?;
-            match op.chars().nth(1)? {
-                'S' if !op.contains('c') && !op.contains('s') && !op.contains('i') => Some("update_system or install_packages"),
-                'R' => Some("remove_packages"),
-                _ => None,
-            }
+    let helping = words.len() == 1 && ["--help", "-h", "--version", "-V"].contains(&words[0]);
+    if helping {
+        return None;
+    }
+    // pacman's operation: -S, -R, -U, -Q… (the first short option).
+    let op = words.iter().find(|w| w.starts_with('-') && !w.starts_with("--")).map(|w| w.to_string());
+    let pacman_change = |op: &Option<String>| match op.as_deref().and_then(|o| o.chars().nth(1)) {
+        Some('S') => {
+            let o = op.as_deref().unwrap_or_default();
+            !(o.contains('s') || o.contains('i') || o.contains('c') || o.contains('g') || o.contains('l') || o.contains('p'))
         }
+        Some('R') | Some('U') => true,
+        _ => false,
+    };
+    match program.as_str() {
+        "timeshift" | "snapper" => instead("list_snapshots, make_snapshot or delete_snapshot (restoring is theirs)"),
+        "pacman" => match op.as_deref().and_then(|o| o.chars().nth(1)) {
+            Some('U') => theirs("installing a package file isn't done by MAVIS: only packages from the repositories."),
+            Some('R') => instead("remove_packages"),
+            Some('S') if pacman_change(&op) => instead("update_system or install_packages"),
+            _ => None,
+        },
+        // AUR helpers run build scripts from the internet; bare, they update.
+        "yay" | "paru" if op.is_none() || pacman_change(&op) => {
+            theirs("AUR packages run build scripts from the internet, so MAVIS doesn't install, update or remove them. For packages from the repositories, use install_packages, remove_packages or update_system.")
+        }
+        "makepkg" => theirs("building a package runs its build script, which MAVIS doesn't do."),
         "apt" | "apt-get" | "dnf" | "yum" | "zypper" => {
             if any(&["remove", "purge", "autoremove", "erase", "rm"]) {
-                Some("remove_packages")
-            } else if any(&["install", "upgrade", "full-upgrade", "dist-upgrade", "update", "up", "in", "dup"]) {
-                Some("update_system or install_packages")
+                instead("remove_packages")
+            } else if any(&["install", "reinstall", "upgrade", "full-upgrade", "dist-upgrade", "update", "up", "in", "dup", "distro-sync"]) {
+                instead("update_system or install_packages")
             } else {
                 None
             }
+        }
+        "dpkg" | "rpm" if words.iter().any(|w| ["-i", "--install", "-r", "--remove", "-P", "--purge", "-e", "--erase", "-U", "--upgrade"].contains(w)) => {
+            theirs("installing or removing a package file isn't done by MAVIS.")
+        }
+        "flatpak" | "snap" if any(&["install", "remove", "uninstall", "update", "refresh"]) => {
+            theirs("MAVIS changes packages only through the system's own package manager, not Flatpak or Snap.")
         }
         _ => None,
     }
@@ -2391,10 +2415,16 @@ impl Planner {
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
             "check_system" => record(crate::system::machine::check().await),
-            "read_news" => match crate::privileged::packages::news::read().await {
-                Ok(news) => record(news),
-                Err(e) => Err(format!("No news was read: {}. Tell them.", e)),
-            },
+            // Like a page online, the news is told, never acted on: a task
+            // that reads it ends here.
+            "read_news" => {
+                self.task.store(false, std::sync::atomic::Ordering::SeqCst);
+                self.drop_steps();
+                match crate::privileged::packages::news::read().await {
+                    Ok(news) => Err(news),
+                    Err(e) => Err(format!("No news was read: {}. Tell them.", e)),
+                }
+            }
             "list_snapshots" => match crate::privileged::ask(&crate::privileged::Request::SnapshotList).await {
                 Ok(reply) => record(reply.said),
                 Err(e) => Err(format!("Nothing was listed: {}.", e)),
@@ -2412,7 +2442,7 @@ impl Planner {
                 let step = match action.name {
                     // Read first: nothing waiting means nothing runs; anything risky is asked.
                     "update_system" => match crate::privileged::ask(&crate::privileged::Request::PreviewUpdate).await {
-                        Ok(reply) if reply.ok && reply.pending.is_empty() => return record(reply.said),
+                        Ok(reply) if reply.ok && reply.pending.is_empty() && !reply.stale => return record(reply.said),
                         Ok(reply) if reply.ok => {
                             let risks = crate::privileged::packages::updates::risks_now(&reply.pending, &reply.roles);
                             info!("Planner: {} {} risks found", reply.said, risks.len());
@@ -2482,8 +2512,8 @@ impl Planner {
                 if root && self.failed.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AFTER_FAILURE.to_string());
                 }
-                if let Some(instead) = root_job(&command) {
-                    return Err(format!("Nothing ran: use {} instead. It needs no password and is shown in a terminal as it runs.", instead));
+                if let Some(why) = package_job(&command) {
+                    return Err(why);
                 }
                 // Partway through a job, nothing is changed until they've
                 // heard the plan and agreed: in the job that wiped a home
@@ -4558,16 +4588,22 @@ mod tests {
     /// actions; reading and cleaning commands don't.
     #[test]
     fn root_package_work_goes_through_the_service() {
-        assert_eq!(root_job("sudo pacman -Syu"), Some("update_system or install_packages"));
-        assert_eq!(root_job("sudo pacman -S --needed alpha"), Some("update_system or install_packages"));
-        assert_eq!(root_job("sudo pacman -Rns alpha"), Some("remove_packages"));
-        assert_eq!(root_job("sudo apt-get install -y alpha"), Some("update_system or install_packages"));
-        assert_eq!(root_job("sudo dnf remove alpha"), Some("remove_packages"));
-        assert!(root_job("sudo timeshift --list").is_some());
-        assert_eq!(root_job("sudo pacman -Sc"), None);
-        assert_eq!(root_job("sudo pacman -Qkk alpha"), None);
-        assert_eq!(root_job("pacman -Ss alpha"), None, "not root");
-        assert_eq!(root_job("sudo journalctl -b -p err"), None);
+        let job = |c: &str| package_job(c).unwrap_or_default();
+        assert!(job("sudo pacman -Syu").contains("update_system"));
+        assert!(job("pacman -S --needed alpha").contains("install_packages"), "with or without sudo");
+        assert!(job("sudo pacman -Rns alpha").contains("remove_packages"));
+        assert!(job("sudo pacman -U ./alpha.pkg.tar.zst").contains("theirs"));
+        assert!(job("sudo apt-get install -y alpha").contains("install_packages"));
+        assert!(job("sudo dnf remove alpha").contains("remove_packages"));
+        assert!(job("sudo timeshift --list").contains("list_snapshots"));
+        assert!(job("yay -S alpha").contains("AUR"));
+        assert!(job("paru").contains("AUR"), "bare, it updates");
+        assert!(job("makepkg -si").contains("build script"));
+        assert!(job("flatpak install flathub org.alpha.App").contains("Flatpak"));
+        assert!(job("sudo dpkg -i alpha.deb").contains("package file"));
+        for reads in ["sudo pacman -Sc", "pacman -Ss alpha", "pacman -Si alpha", "pacman -Qkk alpha", "yay -Qua", "paru -Ss alpha", "apt list --upgradable", "flatpak list", "timeshift --help", "sudo journalctl -b -p err"] {
+            assert_eq!(package_job(reads), None, "{} only reads", reads);
+        }
     }
 
     /// Small jobs (look-ups, logs, updates, installs) stay with the quick
