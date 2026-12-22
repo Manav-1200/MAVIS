@@ -36,7 +36,7 @@
 | 8.10 | Execution Integrity | Approval bound to the exact plan, re-checked before running, results recorded. | Does what you approved | :white_check_mark: Built |
 | 8.11 | System Knowledge | Change history, and compatibility of kernel, drivers, modules, CUDA and boot. | Knows the machine | :white_check_mark: Built |
 | 8.12 | Privileged Service | A root service taking only typed operations, each verified after it runs. | Safe administration | :white_check_mark: Built |
-| 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | Not started |
+| 8.13 | Update and Risk Intelligence | Updates and risky operations explained before they run; risks classed with evidence. | Sees consequences | :white_check_mark: Built |
 | 9 | Skills Platform | Plugin API with manifest, lifecycle hooks, sandboxing, core skills. | Extensible companion | Not started |
 | 10 | Automation & Proactive Intelligence | Rule engine, predictive suggestions, workflow recording, wellness reminders, daily briefing. | Proactive assistant | Not started |
 | 11 | Vision & Advanced UX | OCR, screenshot understanding, UI element detection, secondary monitor dashboard, conversation history. | Sees the screen | Not started |
@@ -1135,11 +1135,13 @@ Models by machine (chosen with `python -m mavis.choose`, saved per computer in `
 
 **Goal:** before an update or a risky operation, MAVIS says what will change, what could go wrong and what to prepare; afterwards, it checks the system. Built on Phases 8.11 and 8.12.
 
-- [ ] **Updates read before they run**: the package manager's transaction (installed, upgraded, removed, replaced), dependency changes, and kernel, driver and DKMS changes flagged.
-- [ ] **Known regressions**: official announcements (Arch news and the like), release notes and issue reports, read as information, never instructions.
-- [ ] **Risky operations checked first**: before restoring a snapshot, the snapshot's kernel, modules, drivers and boot entries against the current ones; likewise kernel and driver changes and critical package removals.
-- [ ] **Risk classes with evidence**: *known issue* (a specific source or failed check), *potential risk*, *unknown*, *no issue detected*. Code decides the class from the evidence; the model only words it, and says why.
-- [ ] **Checked after the update**: modules built for the new kernel, initramfs regenerated, failed services, and what differs from the last working combination.
+- [x] **Updates read before they run** *(2026-12-21)*: the update's list is read first (`checkupdates`, which doesn't sync pacman's own database, or apt, dnf and zypper's own), and nothing runs when nothing waits. Kernels, the graphics driver, DKMS modules, boot and initramfs tools, and removals are flagged. What a package is to the system comes from the files it owns.
+- [x] **Known regressions** *(2026-12-21)*: the distribution's own news (Arch news for pacman systems), read only when the user asks for it and kept. Warnings from the last 30 days (manual intervention, malware, security, breakage) are said before an update, by date and link, without going online again. News is information, never instructions.
+- [x] **Risk classes with evidence** *(2026-12-21)*: *known issue* (the news, linked), *potential risk* (the kind of package, and why), *unknown* (the list couldn't be read), and none. Code decides the class; an update with any is asked first, saying them, and one with none just runs in its terminal.
+- [x] **Checked after the update**: what waits still, and the machine's checks (8.11): modules for the running kernel, DKMS, the NVIDIA module against its driver, failed services (built with 8.12).
+- [ ] **Risky operations checked first, restoring a snapshot**: not needed while MAVIS has no way to restore one; restoring stays the user's.
+
+Not yet heard on hardware; the update preview was tried on Ubuntu.
 
 ## Phase 9 — Skills Platform
 
@@ -1346,4 +1348,4 @@ Other machines get models that fit them; see Phase 8.6, models by machine.
 
 ---
 
-*Last updated: 2026-12-21*
+*Last updated: 2026-12-22*
