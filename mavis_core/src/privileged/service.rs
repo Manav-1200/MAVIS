@@ -58,7 +58,9 @@ pub async fn serve(owner: u32) -> anyhow::Result<()> {
 async fn answer(stream: tokio::net::UnixStream, allowed: bool, busy: Arc<tokio::sync::Mutex<()>>) {
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
-    if BufReader::new(read.take(64 * 1024)).read_line(&mut line).await.is_err() {
+    // A connection that never asks isn't kept open.
+    let asked = tokio::time::timeout(Duration::from_secs(10), BufReader::new(read.take(64 * 1024)).read_line(&mut line)).await;
+    if !matches!(asked, Ok(Ok(n)) if n > 0) {
         return;
     }
     let reply = if !allowed {
@@ -120,8 +122,9 @@ pub async fn run(command: &[String], limit: Duration) -> Out {
 }
 
 /// Run a command that changes something, its exact words and each line it
-/// prints passed on as they come.
-pub async fn run_shown(command: &[String], limit: Duration, shown: &Shown) -> Out {
+/// prints passed on as they come. It's never stopped part-way: a package
+/// manager killed mid-update leaves a broken system, so it's waited for.
+pub async fn run_shown(command: &[String], shown: &Shown) -> Out {
     use tokio::io::AsyncBufRead;
     let Some((program, args)) = command.split_first() else {
         return Out { ok: false, code: None, text: "no command".into() };
@@ -136,7 +139,6 @@ pub async fn run_shown(command: &[String], limit: Duration, shown: &Shown) -> Ou
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
         .spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -163,19 +165,14 @@ pub async fn run_shown(command: &[String], limit: Duration, shown: &Shown) -> Ou
     }
     drop(tx);
     let mut text = String::new();
-    let finished = tokio::time::timeout(limit, async {
-        while let Some(line) = rx.recv().await {
-            let _ = shown.send(line.clone());
-            text.push_str(&line);
-            text.push('\n');
-        }
-        child.wait().await
-    })
-    .await;
-    match finished {
-        Ok(Ok(status)) => Out { ok: status.success(), code: status.code(), text },
-        Ok(Err(e)) => Out { ok: false, code: None, text: format!("{}{}", text, e) },
-        Err(_) => Out { ok: false, code: None, text: format!("{} took longer than {} minutes and was stopped", program, limit.as_secs() / 60) },
+    while let Some(line) = rx.recv().await {
+        let _ = shown.send(line.clone());
+        text.push_str(&line);
+        text.push('\n');
+    }
+    match child.wait().await {
+        Ok(status) => Out { ok: status.success(), code: status.code(), text },
+        Err(e) => Out { ok: false, code: None, text: format!("{}{}", text, e) },
     }
 }
 
@@ -257,6 +254,26 @@ async fn roles(manager: Manager) -> Vec<(String, String)> {
     found
 }
 
+/// Every installed package now, or None when it can't be read.
+async fn everything(manager: Manager) -> Option<std::collections::BTreeSet<String>> {
+    let out = run(&manager.installed_all(), LOOK).await;
+    out.ok.then(|| manager.read_installed(&out.text)).filter(|all| !all.is_empty())
+}
+
+/// What else went, compared with before; said whether or not it worked.
+async fn what_else(manager: Manager, before: &Option<std::collections::BTreeSet<String>>, meant: &[String], shown: &Shown) -> String {
+    let (Some(before), Some(after)) = (before, everything(manager).await) else {
+        return " What else changed couldn't be checked.".into();
+    };
+    match packages::also_removed(before, &after, meant) {
+        Some(note) => {
+            let _ = shown.send(note.clone());
+            format!(" {}", note)
+        }
+        None => String::new(),
+    }
+}
+
 async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
     let checking = || {
         let _ = shown.send("\n— checking what changed —".to_string());
@@ -264,18 +281,23 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
     let limit = request.limit();
     match request {
         Request::Update => {
+            let before = everything(manager).await;
             for step in manager.update() {
-                let out = run_shown(&step, limit, shown).await;
+                let out = run_shown(&step, shown).await;
                 if !out.ok {
-                    return Reply::failed(format!("The update failed: {}", tail(&out.text)));
+                    checking();
+                    let also = what_else(manager, &before, &[], shown).await;
+                    return Reply::failed(format!("The update failed: {}.{}", tail(&out.text), also));
                 }
             }
             checking();
+            let also = what_else(manager, &before, &[], shown).await;
             let out = run(&manager.pending(), LOOK).await;
             let mut said = match manager.count_pending(out.code, &out.text) {
                 0 => "The system is up to date.".to_string(),
                 waiting => format!("Updated, but {} updates still wait.", waiting),
             };
+            said.push_str(&also);
             for problem in crate::system::machine::problems(&crate::system::machine::gather().await) {
                 said.push(' ');
                 said.push_str(&problem.what);
@@ -299,12 +321,14 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 text = out.text;
             }
             let pending = manager.read_update(&text);
-            let said = match (pending.len(), manager.preview_is_fresh()) {
-                (0, _) => "Nothing to update.".to_string(),
-                (n, true) => format!("{} packages would change.", n),
-                (n, false) => format!("{} packages would change, as of the last sync (checkupdates isn't installed).", n),
+            let stale = !manager.preview_is_fresh();
+            let said = match (pending.len(), stale) {
+                (0, false) => "Nothing to update.".to_string(),
+                (0, true) => "Nothing waits as of the last sync (checkupdates isn't installed to look again).".to_string(),
+                (n, false) => format!("{} packages would change.", n),
+                (n, true) => format!("{} packages would change, as of the last sync (checkupdates isn't installed).", n),
             };
-            Reply { ok: true, said, roles: roles(manager).await, pending, ..Default::default() }
+            Reply { ok: true, said, roles: roles(manager).await, pending, stale, ..Default::default() }
         }
         Request::Install { packages: names } => {
             let mut missing = Vec::new();
@@ -316,11 +340,13 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
             if !missing.is_empty() {
                 return Reply::failed(format!("Nothing was installed: {} isn't in the system's repositories.", missing.join(", ")));
             }
-            let out = run_shown(&manager.install(names), limit, shown).await;
-            if !out.ok {
-                return Reply::failed(format!("The install failed: {}", tail(&out.text)));
-            }
+            let before = everything(manager).await;
+            let out = run_shown(&manager.install(names), shown).await;
             checking();
+            let also = what_else(manager, &before, &[], shown).await;
+            if !out.ok {
+                return Reply::failed(format!("The install failed: {}.{}", tail(&out.text), also));
+            }
             let mut absent = Vec::new();
             for name in names {
                 if !installed(manager, name).await {
@@ -328,8 +354,8 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 }
             }
             match absent.is_empty() {
-                true => Reply::done(format!("Installed {}.", names.join(", "))),
-                false => Reply::failed(format!("The install ran, but {} isn't installed: {}", absent.join(", "), tail(&out.text))),
+                true => Reply::done(format!("Installed {}.{}", names.join(", "), also)),
+                false => Reply::failed(format!("The install ran, but {} isn't installed: {}.{}", absent.join(", "), tail(&out.text), also)),
             }
         }
         Request::PreviewRemove { packages: names } | Request::Remove { packages: names, .. } => {
@@ -358,8 +384,10 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
             if matches!(request, Request::PreviewRemove { .. }) {
                 return Reply { ok: true, said: format!("It would remove {}.", going.join(", ")), names: going, ..Default::default() };
             }
-            let out = run_shown(&manager.remove(names), limit, shown).await;
+            let before = everything(manager).await;
+            let out = run_shown(&manager.remove(names), shown).await;
             checking();
+            let also = what_else(manager, &before, &going, shown).await;
             let mut left = Vec::new();
             for name in &going {
                 if installed(manager, name).await {
@@ -367,9 +395,9 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 }
             }
             match (out.ok, left.is_empty()) {
-                (true, true) => Reply { ok: true, said: format!("Removed {}.", going.join(", ")), names: going, ..Default::default() },
-                (false, true) => Reply::failed(format!("The removal failed: {}", tail(&out.text))),
-                _ => Reply::failed(format!("The removal ran, but {} is still installed: {}", left.join(", "), tail(&out.text))),
+                (true, true) => Reply { ok: true, said: format!("Removed {}.{}", going.join(", "), also), names: going, ..Default::default() },
+                (false, true) => Reply::failed(format!("The removal failed: {}.{}", tail(&out.text), also)),
+                _ => Reply::failed(format!("The removal ran, but {} is still installed: {}.{}", left.join(", "), tail(&out.text), also)),
             }
         }
         _ => Reply::failed("Nothing ran: that isn't a package operation."),
@@ -389,7 +417,6 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
         Ok(list) => list,
         Err(why) => return Reply::failed(why),
     };
-    let limit = request.limit();
     match request {
         Request::SnapshotList => {
             let names: Vec<String> = before.iter().map(|s| s.name.clone()).collect();
@@ -402,7 +429,7 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
             Reply { ok: true, said, names, ..Default::default() }
         }
         Request::SnapshotCreate { comment } => {
-            let out = run_shown(&tool.create(comment), limit, shown).await;
+            let out = run_shown(&tool.create(comment), shown).await;
             let after = listing(tool).await.unwrap_or_default();
             match snapshots::created(&before, &after, comment) {
                 Some(made) => Reply { ok: true, said: format!("Made a new {} snapshot, {}.", tool.name(), snapshots::spoken(&made)), names: vec![made.name], ..Default::default() },
@@ -413,7 +440,7 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
             if let Some(why) = snapshots::refuse_delete(&before, name) {
                 return Reply::failed(format!("Nothing was deleted: {}.", why));
             }
-            let out = run_shown(&tool.delete(name), limit, shown).await;
+            let out = run_shown(&tool.delete(name), shown).await;
             let after = match listing(tool).await {
                 Ok(list) => list,
                 Err(why) => return Reply::failed(format!("The delete ran, but what's left couldn't be checked: {}", why)),
@@ -458,7 +485,7 @@ mod tests {
     async fn a_change_is_shown_as_it_runs() {
         let (shown, mut lines) = tokio::sync::mpsc::unbounded_channel();
         let command = ["sh".to_string(), "-c".to_string(), "printf 'ten\\rdone\\n'; echo alpha; echo beta >&2; exit 3".to_string()];
-        let out = run_shown(&command, LOOK, &shown).await;
+        let out = run_shown(&command, &shown).await;
         drop(shown);
         let mut seen = Vec::new();
         while let Some(line) = lines.recv().await {
