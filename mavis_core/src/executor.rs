@@ -22,12 +22,7 @@ use tokio::time::{sleep, Duration};
 fn sandbox_ready() -> bool {
     static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *READY.get_or_init(|| {
-        let ready = std::process::Command::new("bwrap")
-            .args(["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--unshare-net", "true"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ready = crate::safety::sandbox_available();
         if ready {
             info!("Executor: commands run in a sandbox (bubblewrap)");
         } else {
