@@ -45,6 +45,18 @@ pub const PROTECTED_FILES: &[&str] = &[
     "/usr/bin/bwrap",
 ];
 
+/// Tools that make what the computer starts from: an update to their
+/// package is flagged.
+pub const BOOT_FILES: &[&str] = &[
+    "/usr/bin/mkinitcpio",
+    "/usr/bin/dracut",
+    "/usr/bin/booster",
+    "/usr/sbin/update-initramfs",
+    "/usr/bin/grub-install",
+    "/usr/sbin/grub-install",
+    "/usr/bin/limine",
+];
+
 impl Manager {
     /// The one managing this system, from its log, then its commands.
     pub fn detect() -> Option<Self> {
