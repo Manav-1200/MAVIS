@@ -86,6 +86,8 @@ Restart=on-failure
 RestartSec=5
 RuntimeDirectory=mavis
 RuntimeDirectoryMode=0755
+# Stopping or restarting the service never stops an update part-way.
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target
