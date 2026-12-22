@@ -1002,7 +1002,8 @@ const ACTIONS: &[Action] = &[
     act("search", "<what> [on <site or app>]", "open a search in a site or app for the user to look at, without playing anything; you don't see the results", None, false),
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
     act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
-    act("update_system", "", "update the whole system through its package manager; no password is needed", None, false),
+    act("update_system", "", "update the whole system through its package manager; no password is needed. What it would change is read first, and anything risky is asked about", None, false),
+    act("read_news", "", "read the distribution's official news online (Arch news) and tell them what's new; only when they ask for the news", None, false),
     act("install_packages", "<names>", "install packages from the system's repositories, names separated by spaces; no password is needed", None, false),
     act("remove_packages", "<names>", "remove installed packages, names separated by spaces; they're asked about first, with everything else that would go", None, false),
     act("list_snapshots", "", "list the system's snapshots (Timeshift or Snapper), oldest first", None, false),
@@ -2390,6 +2391,10 @@ impl Planner {
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
             "check_system" => record(crate::system::machine::check().await),
+            "read_news" => match crate::privileged::news::read().await {
+                Ok(news) => record(news),
+                Err(e) => Err(format!("No news was read: {}. Tell them.", e)),
+            },
             "list_snapshots" => match crate::privileged::ask(&crate::privileged::Request::SnapshotList).await {
                 Ok(reply) => record(reply.said),
                 Err(e) => Err(format!("Nothing was listed: {}.", e)),
@@ -2405,7 +2410,18 @@ impl Planner {
                     return Err(AFTER_FAILURE.to_string());
                 }
                 let step = match action.name {
-                    "update_system" => serde_json::json!({"type": "root", "op": "update"}),
+                    // Read first: nothing waiting means nothing runs; anything risky is asked.
+                    "update_system" => match crate::privileged::ask(&crate::privileged::Request::PreviewUpdate).await {
+                        Ok(reply) if reply.ok && reply.pending.is_empty() => return record(reply.said),
+                        Ok(reply) if reply.ok => {
+                            let risks = crate::privileged::updates::risks_now(&reply.pending, &reply.roles);
+                            info!("Planner: {} {} risks found", reply.said, risks.len());
+                            serde_json::json!({"type": "root", "op": "update", "risks": crate::privileged::updates::described(&risks)})
+                        }
+                        // Unread, it's asked: what it would change isn't known.
+                        Ok(reply) => serde_json::json!({"type": "root", "op": "update", "risks": [format!("Unknown: {}", reply.said)]}),
+                        Err(e) => return Err(format!("Nothing ran: {}.", e)),
+                    },
                     "install_packages" => serde_json::json!({"type": "root", "op": "install", "packages": names}),
                     "make_snapshot" => serde_json::json!({"type": "root", "op": "snapshot_create", "comment": arg.trim()}),
                     "delete_snapshot" => serde_json::json!({"type": "root", "op": "snapshot_delete", "name": arg.trim()}),
