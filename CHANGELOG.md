@@ -255,6 +255,15 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- Deleting could still get through in other guises: `git clean`, archivers that move files in (`tar --remove-files`, `zip -m`, `7z -sdel`), `rclone sync/delete/purge`, `trash-put` or a move into the Trash folder by hand (which skipped what MAVIS's own trash keeps safe), and deleting code inside an interpreter (`python3 -c "shutil.rmtree(…)"`, `node -e "fs.rmSync(…)"`). All are refused now.
+- Code that can't be read first ran when asked: a download or a decoded string piped into a shell (`curl … | sh`, `base64 -d | bash`). Refused now. Editors given commands to run (`vim -c ':!…'`, `emacs --eval`) are asked like any code, and ending the session (`loginctl terminate-user`) is asked out loud.
+- Package changes by command could still run outside the root service and its terminal: without `sudo`, through an AUR helper (`yay`, `paru`), `makepkg`, a package file (`pacman -U`, `dpkg -i`), Flatpak or Snap. Repository packages now always go through the service; the rest is left to the user. AUR build scripts are never run by MAVIS.
+- An update or install that ran past its time limit was killed part-way, which can leave a broken system; restarting the service (re-running the installer) did the same. Changing commands are now never stopped part-way, and the service's restart leaves them running.
+- `apt-get -y install` could remove other packages to make room, answered yes by `-y`. It's `--no-remove` now. After every install, removal and update, all installed packages are compared with before, and anything else removed is said.
+- With pacman and no `checkupdates`, an update read as "nothing waits" from an old sync never ran. It runs now, and says the list was old.
+- The Arch news, in a task, went to the model to pick a next step from, so what an item said could be acted on. Like a page online, it's now only told.
+- Without bubblewrap, commands that change things were asked like anywhere else, though nothing sandboxed them. Now each is asked with its exact words and never taken as yes from the same request said again.
+- The root service kept a connection open forever when nothing was asked on it.
 - A click in the bubble counted for whatever question was open when it arrived: one on a bubble that a newer question was replacing could approve the newer one. It now counts only for the question it was on.
 - The executor ran any approved-plan event on the bus, trusting it had passed the gate, and ran it as it was then. Now only a plan sealed by the gate runs, exactly as approved and once.
 - Deleting by command could still get through written another way: escaped (`\rm`), quoted (`r''m`), behind a variable (`r=rm; $r -rf ~`), or through a tool's own delete (`rsync --delete`, `gio remove`, `crontab -r`, `btrfs subvolume delete`). All are refused now, and so is any command whose program comes from a variable.
