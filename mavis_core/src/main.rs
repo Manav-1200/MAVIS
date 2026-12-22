@@ -181,7 +181,8 @@ async fn main() -> Result<()> {
     let gate_handle = supervise("PermissionGate", Arc::clone(&bus), move || {
         let mut gate = safety::PermissionGate::new(Arc::clone(&bus_for_gate), audit_for_gate.clone(), awaiting.clone())
             .with_bubble(ui::bubble::ready_flag())
-            .with_seals(Arc::clone(&seals_for_gate));
+            .with_seals(Arc::clone(&seals_for_gate))
+            .with_sandbox(safety::sandbox_available());
         async move {
             gate.run().await;
         }
