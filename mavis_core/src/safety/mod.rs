@@ -107,6 +107,37 @@ impl Awaiting {
     }
 }
 
+
+/// Whether bubblewrap can sandbox commands here, network cut included.
+/// Checked once.
+pub fn sandbox_available() -> bool {
+    static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *READY.get_or_init(|| {
+        std::process::Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--unshare-net", "true"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// Without the sandbox, the safety check is the only guard: a command that
+/// changes anything is asked with at least a code-worded question, never
+/// taken as yes from the same request said again.
+fn unsandboxed(assessment: risk::Assessment, plan: &serde_json::Value) -> risk::Assessment {
+    let changes = risk::actions(plan).iter().any(|a| a["type"] == "shell" && !risk::reads_only(a["command"].as_str().unwrap_or_default()));
+    match assessment.verdict {
+        risk::Verdict::Allow | risk::Verdict::Confirm if changes && assessment.score < 6 => risk::Assessment {
+            score: assessment.score.max(6),
+            verdict: risk::Verdict::Confirm,
+            reason: format!("{}. Commands can't be sandboxed here (bubblewrap isn't installed), so it's asked", assessment.reason),
+            what: assessment.what,
+        },
+        _ => assessment,
+    }
+}
+
 pub struct PermissionGate {
     bus: Arc<EventBus>,
     audit: Arc<Mutex<AuditLog>>,
@@ -116,11 +147,20 @@ pub struct PermissionGate {
     bubble: Arc<AtomicBool>,
     /// What's been approved, for the executor to check before running.
     seals: Arc<seal::Seals>,
+    /// Commands can't be sandboxed here (no bubblewrap): every command that
+    /// changes anything is asked.
+    unsandboxed: bool,
 }
 
 impl PermissionGate {
     pub fn new(bus: Arc<EventBus>, audit: Arc<Mutex<AuditLog>>, awaiting: SharedAwaiting) -> Self {
-        Self { bus, audit, pending: None, awaiting, bubble: Arc::default(), seals: Arc::default() }
+        Self { bus, audit, pending: None, awaiting, bubble: Arc::default(), seals: Arc::default(), unsandboxed: false }
+    }
+
+    /// Whether commands run in the sandbox here; without it, changes are asked.
+    pub fn with_sandbox(mut self, sandboxed: bool) -> Self {
+        self.unsandboxed = !sandboxed;
+        self
     }
 
     /// Approvals are sealed here and checked by the executor holding the same.
@@ -138,6 +178,9 @@ impl PermissionGate {
     pub async fn run(&mut self) {
         let mut rx = self.bus.subscribe();
         info!("PermissionGate: listening for plans");
+        if self.unsandboxed {
+            warn!("PermissionGate: no sandbox here, so every command that changes something is asked");
+        }
         loop {
             // A held action lapses on time, not whenever the user next speaks.
             let lapse = match self.pending {
@@ -193,7 +236,10 @@ impl PermissionGate {
             None => return,
         };
 
-        let assessment = assess_plan(&plan);
+        let mut assessment = assess_plan(&plan);
+        if self.unsandboxed {
+            assessment = unsandboxed(assessment, &plan);
+        }
         let detail = summarise(&plan);
         let said = event.payload["said"].as_str().unwrap_or_default().to_string();
         let action_type = risk::actions(&plan)
@@ -1175,5 +1221,16 @@ mod tests {
             { "type": "system", "op": "volume_up" },
         ]);
         assert_eq!(risk::assess_plan(&plan).verdict, risk::Verdict::Allow);
+    }
+
+    /// Without the sandbox, a command that changes something is asked;
+    /// reading still isn't.
+    #[test]
+    fn without_a_sandbox_changes_are_asked() {
+        let plan = |c: &str| serde_json::json!([{"type": "shell", "command": c}]);
+        let changes = unsandboxed(risk::assess_plan(&plan("mkdir ~/alpha")), &plan("mkdir ~/alpha"));
+        assert!(matches!(changes.verdict, risk::Verdict::Confirm) && changes.score >= 6 && changes.reason.contains("bubblewrap"));
+        let reads = unsandboxed(risk::assess_plan(&plan("ls ~/alpha")), &plan("ls ~/alpha"));
+        assert!(matches!(reads.verdict, risk::Verdict::Allow));
     }
 }
