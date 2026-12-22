@@ -985,7 +985,16 @@ fn assess_root(action: &serde_json::Value) -> Assessment {
         action[key].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
     };
     match action["op"].as_str().unwrap_or_default() {
-        "update" => allow(3, "updates the system from its own repositories, every package check kept"),
+        // Asked first only when the update was read and found risky.
+        "update" => match action["risks"].as_array().filter(|r| !r.is_empty()) {
+            Some(risks) => Assessment {
+                score: 6,
+                verdict: Verdict::Confirm,
+                reason: risks.iter().filter_map(|r| r.as_str()).collect::<Vec<_>>().join("; "),
+                what: "update the system".into(),
+            },
+            None => allow(3, "updates the system from its own repositories, every package check kept"),
+        },
         "install" => allow(3, "installs from the system's own repositories, every package check kept"),
         "snapshot_create" => allow(2, "makes a new snapshot and changes none"),
         "remove" => Assessment {
@@ -1742,6 +1751,8 @@ mod tests {
     fn root_operations_are_scored() {
         let op = |v: serde_json::Value| assess(&v);
         assert!(matches!(op(serde_json::json!({"type": "root", "op": "update"})).verdict, Verdict::Allow));
+        let risky = op(serde_json::json!({"type": "root", "op": "update", "risks": ["Potential risk: a new kernel"]}));
+        assert!(matches!(risky.verdict, Verdict::Confirm) && risky.reason.contains("new kernel"));
         assert!(matches!(op(serde_json::json!({"type": "root", "op": "install", "packages": ["alpha"]})).verdict, Verdict::Allow));
         assert!(matches!(op(serde_json::json!({"type": "root", "op": "snapshot_create", "comment": "beta"})).verdict, Verdict::Allow));
         let remove = op(serde_json::json!({"type": "root", "op": "remove", "packages": ["alpha"], "approved": ["alpha", "libbeta"]}));
