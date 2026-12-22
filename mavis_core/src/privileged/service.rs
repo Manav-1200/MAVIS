@@ -193,7 +193,7 @@ pub async fn perform(request: &Request, shown: &Shown) -> Reply {
         },
         _ => match Manager::detect() {
             Some(manager) => {
-                let changes = !matches!(request, Request::PreviewRemove { .. });
+                let changes = !matches!(request, Request::PreviewRemove { .. } | Request::PreviewUpdate);
                 if changes && manager == Manager::Pacman && Path::new(PACMAN_LOCK).exists() {
                     return Reply::failed("Nothing ran: the package manager is busy with another update or install.");
                 }
@@ -227,6 +227,36 @@ async fn protected(manager: Manager) -> Vec<String> {
     names
 }
 
+/// What installed packages are to the system, from the files they own:
+/// each kernel, the graphics driver's module, and the boot tools.
+async fn roles(manager: Manager) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut owners = |out: Out, role: &str| {
+        if out.ok {
+            found.extend(manager.read_owner(&out.text).into_iter().map(|p| (p, role.to_string())));
+        }
+    };
+    for root in ["/usr/lib/modules", "/lib/modules"] {
+        for kernel in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let image = kernel.path().join("vmlinuz");
+            let path = if image.exists() { image } else { kernel.path() };
+            owners(run(&manager.owner_of(&path.display().to_string()), LOOK).await, "kernel");
+        }
+    }
+    let module = run(&["modinfo".to_string(), "-n".to_string(), "nvidia".to_string()], LOOK).await;
+    if module.ok {
+        owners(run(&manager.owner_of(module.text.trim()), LOOK).await, "graphics driver");
+    }
+    for tool in packages::BOOT_FILES {
+        if Path::new(tool).exists() {
+            owners(run(&manager.owner_of(tool), LOOK).await, "boot");
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
     let checking = || {
         let _ = shown.send("\n— checking what changed —".to_string());
@@ -251,6 +281,30 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 said.push_str(&problem.what);
             }
             Reply::done(said)
+        }
+        Request::PreviewUpdate => {
+            let mut text = String::new();
+            for step in manager.preview_update() {
+                let out = run(&step, limit).await;
+                // checkupdates ends with 2 when nothing waits, pacman -Qu with 1, dnf with 100 when something does.
+                let nothing = match manager {
+                    Manager::Pacman if manager.preview_is_fresh() => out.code == Some(2),
+                    Manager::Pacman => out.code == Some(1),
+                    Manager::Dnf => out.code == Some(100),
+                    _ => false,
+                };
+                if !out.ok && !nothing {
+                    return Reply::failed(format!("What the update would change couldn't be read: {}", tail(&out.text)));
+                }
+                text = out.text;
+            }
+            let pending = manager.read_update(&text);
+            let said = match (pending.len(), manager.preview_is_fresh()) {
+                (0, _) => "Nothing to update.".to_string(),
+                (n, true) => format!("{} packages would change.", n),
+                (n, false) => format!("{} packages would change, as of the last sync (checkupdates isn't installed).", n),
+            };
+            Reply { ok: true, said, roles: roles(manager).await, pending, ..Default::default() }
         }
         Request::Install { packages: names } => {
             let mut missing = Vec::new();
@@ -299,10 +353,10 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 _ => going.clone(),
             };
             if let Some(why) = packages::refuse_removal(&going, &approved, &protected) {
-                return Reply { ok: false, said: format!("Nothing was removed: {}.", why), names: going };
+                return Reply { ok: false, said: format!("Nothing was removed: {}.", why), names: going, ..Default::default() };
             }
             if matches!(request, Request::PreviewRemove { .. }) {
-                return Reply { ok: true, said: format!("It would remove {}.", going.join(", ")), names: going };
+                return Reply { ok: true, said: format!("It would remove {}.", going.join(", ")), names: going, ..Default::default() };
             }
             let out = run_shown(&manager.remove(names), limit, shown).await;
             checking();
@@ -313,7 +367,7 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
                 }
             }
             match (out.ok, left.is_empty()) {
-                (true, true) => Reply { ok: true, said: format!("Removed {}.", going.join(", ")), names: going },
+                (true, true) => Reply { ok: true, said: format!("Removed {}.", going.join(", ")), names: going, ..Default::default() },
                 (false, true) => Reply::failed(format!("The removal failed: {}", tail(&out.text))),
                 _ => Reply::failed(format!("The removal ran, but {} is still installed: {}", left.join(", "), tail(&out.text))),
             }
@@ -345,13 +399,13 @@ async fn snapshot(tool: Tool, request: &Request, shown: &Shown) -> Reply {
                 true => format!("{} has no snapshots.", tool.name()),
                 false => format!("{} has {} snapshots, oldest first: {}.", tool.name(), shown.len(), shown.join("; ")),
             };
-            Reply { ok: true, said, names }
+            Reply { ok: true, said, names, ..Default::default() }
         }
         Request::SnapshotCreate { comment } => {
             let out = run_shown(&tool.create(comment), limit, shown).await;
             let after = listing(tool).await.unwrap_or_default();
             match snapshots::created(&before, &after, comment) {
-                Some(made) => Reply { ok: true, said: format!("Made a new {} snapshot, {}.", tool.name(), snapshots::spoken(&made)), names: vec![made.name] },
+                Some(made) => Reply { ok: true, said: format!("Made a new {} snapshot, {}.", tool.name(), snapshots::spoken(&made)), names: vec![made.name], ..Default::default() },
                 None => Reply::failed(format!("No new snapshot was found afterwards: {}", tail(&out.text))),
             }
         }
