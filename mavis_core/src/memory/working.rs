@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use crate::context_snapshot::{BrowserTab, CalendarEvent, ProjectInfo, WindowInfo};
+use crate::context_snapshot::{CalendarEvent, ProjectInfo, WindowInfo};
 use crate::models::event::Event;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -27,13 +27,11 @@ pub struct WorkingMemory {
     pub next_event: Option<CalendarEvent>,
     pub context_timestamp: Option<u64>,
     pub user_name: Option<String>,
-    /// Set when the name was learned by the current rules. Names stored
-    /// by older builds don't have it: those came from loose patterns that
-    /// picked up ordinary words — so they aren't trusted, and are dropped
-    /// on load. The user says it once more.
+    /// Set when the name was learned by the current rules. A stored name
+    /// without it isn't trusted and is dropped on load; the user says it
+    /// once more.
     #[serde(default)]
     pub user_name_verified: bool,
-    pub browser_tab: Option<BrowserTab>,
     /// Lines of this session's conversation that have left the event ring
     /// and are waiting to be folded into `summary`.
     #[serde(default)]
@@ -132,22 +130,20 @@ impl WorkingMemory {
         self.current_intent = None;
         self.active_plan = None;
         self.ui_state = None;
-        // The screen as it was last run is not the screen now: restored, it
-        // told the model "you're on workspace 2" with no tracker running.
+        // The screen as it was is not the screen now: restored, it would
+        // tell the model about windows nothing is tracking.
         self.active_window = None;
         self.open_windows.clear();
         self.active_workspace = None;
         self.project = None;
         self.next_event = None;
-        self.browser_tab = None;
         self.context_timestamp = None;
         dropped
     }
 
     /// Drop a restored name that wasn't learned by the current rules.
-    /// A bad name is persisted in working_memory.json, so without this a
-    /// false match from an older build ("The user's name is Using.") comes
-    /// back on every run.
+    /// A bad name is persisted in working_memory.json, so without this it
+    /// would come back on every run.
     pub fn sanitize(&mut self) -> Option<String> {
         if self.user_name.is_some() && !self.user_name_verified {
             return self.user_name.take();
