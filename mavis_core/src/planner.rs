@@ -23,8 +23,8 @@ fn context_source_enabled(env_var: &str) -> bool {
     crate::listen::switched_on(env_var, "context", &key)
 }
 
-// Common code file extensions, used only by the generic fallback below —
-// not needed for exact-matched editors.
+// Common code file extensions: a window title naming one of these names
+// the file being worked on.
 const CODE_EXTENSIONS: &[&str] = &[
     ".rs", ".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".java", ".c", ".cpp", ".h",
     ".rb", ".php", ".html", ".css", ".json", ".toml", ".yaml", ".yml", ".md",
@@ -35,10 +35,9 @@ fn find_filename_in_title(title: &str) -> Option<&str> {
     title.split_whitespace().find(|word| CODE_EXTENSIONS.iter().any(|ext| word.ends_with(ext)))
 }
 
-// Terminals set their title to the running command, which on this setup
-// meant MAVIS reported its own launch line (a wall of MAVIS_CONTEXT_*=1
-// assignments) as "what the user is doing". Strip leading VAR=value tokens
-// so the actual command survives — "cargo run" instead of the env prefix.
+// Terminals set their title to the running command, which may start with
+// VAR=value assignments. Strip them so the command itself survives:
+// "cargo run", not the environment in front of it.
 fn strip_env_prefix(title: &str) -> &str {
     let mut rest = title.trim_start();
     loop {
@@ -3196,15 +3195,6 @@ impl Planner {
             }
         }
 
-        if context_source_enabled("MAVIS_CONTEXT_BROWSER") {
-            if let Some(tab) = &snapshot.browser_tab {
-                items.push(serde_json::json!({
-                    "source": "browser",
-                    "content": format!("The user is browsing {} — \"{}\".", tab.domain, tab.title),
-                }));
-            }
-        }
-
         // Conversation so far: everything still in the event ring. The
         // worker keeps as much of it as fits the model's context, newest
         // first; what came before is in the summary.
@@ -4870,9 +4860,8 @@ mod tests {
         assert_eq!(with_root("sudo ls /root"), "sudo ls /root", "only what this knows is changed");
     }
 
-    /// A web search, or a search in no named site, opens in the browser:
-    /// it used to reach the executor as an unknown "search" step, or open
-    /// the video site.
+    /// A web search, or a search in no named site, opens in the browser,
+    /// never as an unknown "search" step or on the video site.
     #[tokio::test]
     async fn a_search_in_no_site_is_a_web_search() {
         let (planner, mut rx, dir) = planner_with_pending_change("web_search");
