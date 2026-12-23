@@ -1,4 +1,3 @@
-<!-- README.md -->
 <div align="center">
 
 # MAVIS
@@ -83,12 +82,11 @@ Say it however you like. These are only examples.
 | "Volume to 50%", "dim the screen", "connect my earbuds" | Changes settings |
 | "Put Firefox on workspace 3 and make it full screen" | Arranges windows, several steps at once |
 | "What's eating my RAM?", "how hot is the CPU?" | Checks and tells you |
-| "Any updates?", "what's in my error logs?" | Looks, and sums it up |
+| "Any updates?", "what's waiting to update?", "what's in my error logs?" | Looks and tells you, changing nothing |
 | "What's the weather tomorrow?" | Looks it up online |
 | "Update my system", "install htop", "remove htop" | Opens a terminal and does it there, so you see exactly what changes. No password; removing is asked first, with everything else that would go |
-| "How many updates are there?", "what's waiting to update?" | Just answers |
 | "Read the Arch news" | Reads the distribution's own news and tells you what's new. A recent warning is said again before your next update |
-| "Make a snapshot", "replace my old snapshot", "list my snapshots" | Through Timeshift or Snapper. A change is shown in a terminal, then Timeshift's own app opens, and MAVIS says which snapshot is new and which was removed, by date |
+| "Make a snapshot", "replace my old snapshot", "list my snapshots" | Through Timeshift or Snapper. A change is shown in a terminal, then Timeshift's own app opens, and MAVIS says by date which snapshot is new and which went |
 | "Install Steam and open it" | Works through it, telling you the plan first |
 | "Clear out my old logs", "free up some space" | Tidies up, to the Trash |
 | "Lock the screen", "restart the computer" | Session actions |
@@ -128,12 +126,15 @@ The orb floats above your windows on every workspace and never takes focus. Drag
 
 MAVIS can act on your computer, so its limits are built into its code. The language model can't argue its way past them.
 
-- **You see it first.** Every command is asked about in its own words, shown whole, never described for it. Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
+- **You see it first.** A command that changes anything is asked about in its own words, shown whole, never described for it. Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
 - **Nothing is ever deleted.** Deleting means moving to the Trash, where it can be restored, and only what you named. Settings and app data are asked about first. Keys, passwords, browser profiles, project history and MAVIS's own memory are never touched.
-- **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator access is only for installing, updating and system services, and never deletes, overwrites or runs a script.
+- **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator commands are only for the system's own tools, and never delete, overwrite or run a script. Code that can't be read first, such as a download piped into a shell, never runs.
 - **Disks and boot are only looked at.** Partitions, filesystems and the boot loader are never changed by MAVIS.
 - **Snapshots are kept safe.** MAVIS can list them and make new ones. It deletes one only by its exact name, never the newest or the only one, after you say yes, and checks afterwards that nothing else went. It never restores one.
-- **Updates and packages without your password.** The installer can add a small service run as root that does only these: update the system, install and remove packages, and snapshots. It takes no commands, never skips the package manager's checks, never removes what the system needs to start or log in, and checks each job after it's done. An update is read first: anything risky (a new kernel or graphics driver, boot tools, removals, a warning in the news) is said and asked before it runs. Every change opens in a terminal, showing the exact command and everything it prints. If the terminal doesn't open, nothing runs. `bash scripts/install.sh --root-service` installs just this service, once: when MAVIS's code for it changes, MAVIS rebuilds and updates it itself the next time it's needed, asking for your password once.
+- **Updates and packages without your password.** A small service run as root does only these: update the system, install and remove packages from your distribution's repositories, and snapshots. It takes no commands, never skips the package manager's checks, never removes what the system needs to start or log in, and checks each job afterwards, including that nothing else was removed. AUR packages, package files, Flatpak and Snap are left to you.
+- **Every change in a terminal.** Updating, installing, removing and snapshots open a terminal showing the exact command and everything it prints. If the terminal doesn't open, nothing runs.
+- **Risky updates asked first.** An update is read before it runs: a new kernel or graphics driver, a boot tool, a removal, or a warning in the news you last read is said, and waits for your yes.
+- **The root service is installed once** by the installer (or `bash scripts/install.sh --root-service` from a clone). When MAVIS's code for it changes, MAVIS updates it the next time it's needed, asking for your password once.
 - **A plan before a job.** For anything of several steps, MAVIS tells you what it will change and waits for your OK.
 - **Exactly what you approved.** What runs is sealed to what you said yes to and checked again just before it runs; anything changed in between doesn't run.
 - **Everything is recorded.** Every decision, and what ran and how it went, goes into an audit log that MAVIS can add to but never change.
@@ -141,7 +142,7 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 ## Privacy
 
 - **Everything runs locally:** speech recognition, the language models and the voice.
-- **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. Nothing about your computer is ever included.
+- **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. The Arch news is fetched from archlinux.org only when you ask for it. Nothing about your computer is ever included.
 - **Private places stay private.** Keys, passwords, history and browser profiles are only read when you agree. The clipboard is never read.
 - **Your browser stays yours.** MAVIS opens it and controls what's playing in it, but never sees your tabs, pages or accounts.
 - **Speech not meant for MAVIS is forgotten** as soon as it's heard.
@@ -206,14 +207,15 @@ To change the models or the voice, run the installer again, or `python -m mavis.
        |            |    gate     |
        |            +------+------+
        |                   | approved plan
-       |            +------v------+
-       +------------|  Executor   |
-                    |   (Rust)    |
-                    +-------------+
+       |            +------v------+        +-------------+
+       +------------|  Executor   |------->| Root service|
+                    |   (Rust)    |  UDS   | (Rust, root)|
+                    +-------------+        +-------------+
 ```
 
 - **`mavis_core` (Rust):** the orb, context engine, planner, permission gate, executor, memory and System Sentinel.
 - **`mavis_worker` (Python):** the language models, speech recognition and voice, reached over a Unix socket.
+- **`mavis-root` (Rust):** the root service, for updates, packages and snapshots through its own operations only.
 
 Built with Rust (tokio, rusqlite, smithay-client-toolkit), llama.cpp, NVIDIA Parakeet or Whisper, Kokoro, SQLite FTS5 and bubblewrap.
 
