@@ -2,7 +2,8 @@
 //! The root service MAVIS asks for updates, packages and snapshots. It runs
 //! as root under systemd, answers only the user in /etc/mavis/root.conf, and
 //! takes only its own operations, never a command. `--show <file>` is what
-//! MAVIS opens in a terminal to show an operation as it runs.
+//! MAVIS opens in a terminal to show an operation as it runs; `--build`
+//! says which code it was built from.
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -17,6 +18,11 @@ async fn main() -> anyhow::Result<()> {
             mavis_core::privileged::show::view(std::path::Path::new(log))?;
             return Ok(());
         }
+    }
+    // Which code it's built from, for MAVIS to compare with its own.
+    if args.get(1).is_some_and(|a| a == "--build") {
+        println!("{}", mavis_core::privileged::build());
+        return Ok(());
     }
     if std::fs::metadata("/proc/self")?.uid() != 0 {
         anyhow::bail!("mavis-root runs as root, from its system service");
