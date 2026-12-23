@@ -380,19 +380,19 @@ async fn main() -> Result<()> {
     let router_handle = tokio::spawn(async move {
         let mut rx = bus_for_router.subscribe();
         while let Ok(event) = rx.recv().await {
-            if event.event_type == EventType::UserIntent {
-                if tts_active_for_router.load(Ordering::SeqCst) {
-                    info!("IntentRouter: user spoke during TTS — interrupting");
-                    let _ = bus_for_router.publish(Event {
-                        id: uuid::Uuid::new_v4(),
-                        timestamp: chrono::Utc::now(),
-                        source: "intent_router".to_string(),
-                        event_type: EventType::TtsInterrupt,
-                        payload: serde_json::json!({}),
-                    });
-                    // Not cleared here: the speech queue clears it once
-                    // the voice has actually stopped.
-                }
+            if event.event_type == EventType::UserIntent
+                && tts_active_for_router.load(Ordering::SeqCst)
+            {
+                info!("IntentRouter: user spoke during TTS — interrupting");
+                bus_for_router.publish(Event {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Utc::now(),
+                    source: "intent_router".to_string(),
+                    event_type: EventType::TtsInterrupt,
+                    payload: serde_json::json!({}),
+                });
+                // Not cleared here: the speech queue clears it once
+                // the voice has actually stopped.
             }
         }
     });
@@ -779,13 +779,13 @@ async fn main() -> Result<()> {
                             "continues": first_part.is_some(),
                         }),
                     };
-                    let _ = bus_for_stt.publish(event);
+                    bus_for_stt.publish(event);
                 }
             } else if paused_playback {
                 resume("transcription failed");
             } else {
                 warn!("STT: failed to get transcription after retries");
-                let _ = bus_for_stt.publish(Event {
+                bus_for_stt.publish(Event {
                     id: uuid::Uuid::new_v4(),
                     timestamp: chrono::Utc::now(),
                     source: "stt".to_string(),
@@ -895,8 +895,8 @@ async fn main() -> Result<()> {
     //
     // Supervised too: this calls into compositor-specific parsing (niri,
     // sway, Alphawm, X11), which handles output formats that vary between
-    // versions and distributions. A parse panic here used to take context
-    // awareness out silently for the rest of the session.
+    // versions and distributions. A parse panic here would otherwise take
+    // context awareness out silently for the rest of the session.
     let platform_for_poll = Arc::clone(&platform);
     let bus_for_poll = Arc::clone(&bus);
     let started_from_for_poll = started_from.clone();
