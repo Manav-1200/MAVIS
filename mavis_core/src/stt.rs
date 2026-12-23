@@ -127,7 +127,7 @@ const FLOOR_RISE_RATE: f32 = 0.02;
 
 /// Energy smoothing (EMA weight of the newest frame). Raw 30 ms frames of
 /// steady noise flicker above and below any threshold, and one loud frame
-/// used to reset the silence count; smoothing turns fan noise into a flat
+/// would reset the silence count; smoothing turns fan noise into a flat
 /// line and fills the brief dips inside words. ~70 ms time constant, so an
 /// utterance end is noticed at most a frame or two later.
 const SMOOTHING: f32 = 0.4;
@@ -144,9 +144,9 @@ const TAIL_PADDING_MS: usize = 300;
 
 // Barge-in — hearing the user while MAVIS is talking.
 //
-// The microphone was previously muted outright during playback, so the
-// only way to stop MAVIS was to wait for it to finish. Now the audio is
-// still analysed, against a threshold raised above MAVIS's own voice:
+// The microphone stays open during playback, so MAVIS can be stopped
+// mid-reply. The audio is analysed against a threshold raised above its
+// own voice:
 // `echo_level` tracks how loud playback sounds in the microphone, and it
 // takes twice that to count as someone speaking. When it triggers, the
 // caller kills playback, and the utterance continues as a normal one.
@@ -777,9 +777,8 @@ impl SttManager {
 
         // Prefer f32, then the integer formats the callback converts. Prefer
         // 16 kHz (no resampling), then common rates that divide or nearly
-        // divide cleanly, and only then the device maximum — previously a
-        // device without 16 kHz f32 was opened at its maximum rate, which
-        // can be 192 kHz: twelve times the audio to resample for nothing.
+        // divide cleanly, and only then the device maximum, which can be
+        // 192 kHz: twelve times the audio to resample for nothing.
         let format_rank = |f: SampleFormat| match f {
             SampleFormat::F32 => 0,
             SampleFormat::I16 => 1,
@@ -840,9 +839,8 @@ impl SttManager {
         };
 
         // Most devices offer f32, but some USB microphones and plain ALSA
-        // devices only offer integer formats. Those used to fail with
-        // "unsupported sample format" and leave MAVIS deaf; now they're
-        // converted to f32 at the edge and share one pipeline.
+        // devices only offer integer formats. Those are converted to f32 at
+        // the edge and share one pipeline.
         let cfg: cpal::StreamConfig = stream_config.into();
         let stream = match sample_format {
             SampleFormat::F32 => device.build_input_stream(
