@@ -140,9 +140,9 @@ impl RecallStore {
     /// Delete anything today's rules would no longer store.
     ///
     /// Questions don't count as memories — they are what the user asked,
-    /// not what they told MAVIS — but rows recorded by older builds are
-    /// still in the database and would keep coming back as answers to the
-    /// same question. Runs at startup and is idempotent.
+    /// not what they told MAVIS — so any stored rows that break today's
+    /// rules are removed, or they'd come back as answers to the same
+    /// question. Runs at startup and is idempotent.
     pub fn purge_by_current_rules(&self) -> Result<usize> {
         let mut stmt = self.conn.prepare("SELECT rowid, role, text FROM memory_fts")?;
         let stale: Vec<i64> = stmt
