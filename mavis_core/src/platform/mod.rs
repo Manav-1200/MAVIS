@@ -70,6 +70,9 @@ impl std::error::Error for PlatformError {}
 // Platform factory
 // ---------------------------------------------------------------------------
 
+/// Each build uses only its own OS's variant; the others are built too, so
+/// they keep compiling everywhere.
+#[allow(dead_code)]
 pub enum Platform {
     Linux,
     Windows,
