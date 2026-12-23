@@ -70,6 +70,8 @@ async fn answer(stream: tokio::net::UnixStream, allowed: bool, busy: Arc<tokio::
             Err(_) => Reply::failed("Nothing ran: that isn't an operation this service has."),
             Ok(request) => match request.check() {
                 Err(why) => Reply::failed(format!("Nothing ran: {}.", why)),
+                // Answered even mid-update, or MAVIS would take it for an old service.
+                Ok(()) if request == Request::Build => Reply::done(super::build()),
                 Ok(()) => match busy.try_lock() {
                     Err(_) => Reply::failed("Nothing ran: another operation is still going. Try again when it's done."),
                     Ok(_held) => {
@@ -184,6 +186,7 @@ fn tail(text: &str) -> String {
 
 pub async fn perform(request: &Request, shown: &Shown) -> Reply {
     match request {
+        Request::Build => Reply::done(super::build()),
         Request::SnapshotList | Request::SnapshotCreate { .. } | Request::SnapshotDelete { .. } => match Tool::detect() {
             Some(tool) => snapshot(tool, request, shown).await,
             None => Reply::failed("Neither Timeshift nor Snapper is installed."),
