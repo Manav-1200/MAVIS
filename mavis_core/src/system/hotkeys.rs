@@ -53,12 +53,9 @@ impl HotkeyManager {
                     }
                 }
                 bus_event = rx.recv() => {
-                    match bus_event {
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            info!("HotkeyManager: bus closed, shutting down");
-                            break;
-                        }
-                        _ => {}
+                    if let Err(tokio::sync::broadcast::error::RecvError::Closed) = bus_event {
+                        info!("HotkeyManager: bus closed, shutting down");
+                        break;
                     }
                 }
             }
