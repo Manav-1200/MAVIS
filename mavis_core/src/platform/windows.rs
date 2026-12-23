@@ -11,6 +11,7 @@ impl WindowsProvider {
     }
 }
 
+#[allow(dead_code)] // used on Windows only
 struct WindowsWindowTracker;
 
 impl WindowTracker for WindowsWindowTracker {
