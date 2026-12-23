@@ -2035,6 +2035,30 @@ impl Planner {
         }
     }
 
+    /// The root service built from MAVIS's own code, updated first when it's
+    /// older: they're told why the password is asked.
+    async fn root_service_current(&self) -> Result<(), String> {
+        let stale = !matches!(
+            crate::privileged::ask(&crate::privileged::Request::Build).await,
+            Ok(reply) if reply.ok && reply.said == crate::privileged::build()
+        );
+        if !stale {
+            return Ok(());
+        }
+        info!("Planner: the root service is older than MAVIS — updating it");
+        self.bus.publish(Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "planner".to_string(),
+            event_type: EventType::PlanReady,
+            payload: serde_json::json!({ "plan": [{"type": "say", "text": "My root service is older than me, so I'm updating it first. It needs your password once."}], "aside": true }),
+        });
+        crate::privileged::up_to_date()
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("Nothing ran: the root service is older than MAVIS and wasn't updated: {}. Tell them.", e))
+    }
+
     /// What a look-up online found goes to the model to answer from, in
     /// words; in a task, it's that task's next step.
     async fn looked_up(&self, payload: &serde_json::Value) {
@@ -2425,6 +2449,9 @@ impl Planner {
                     Err(e) => Err(format!("No news was read: {}. Tell them.", e)),
                 }
             }
+            "list_snapshots" if crate::privileged::available() && self.root_service_current().await.is_err() => {
+                Err("Nothing was listed: the root service is older than MAVIS and couldn't be updated.".into())
+            }
             "list_snapshots" => match crate::privileged::ask(&crate::privileged::Request::SnapshotList).await {
                 Ok(reply) => record(reply.said),
                 Err(e) => Err(format!("Nothing was listed: {}.", e)),
@@ -2433,6 +2460,7 @@ impl Planner {
                 if !crate::privileged::available() {
                     return Err(NO_ROOT_SERVICE.to_string());
                 }
+                self.root_service_current().await?;
                 let names: Vec<String> = arg.split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(String::from).collect();
                 // Taking things away after a failed step is never the model's own idea.
                 let takes_away = matches!(action.name, "remove_packages" | "delete_snapshot");
