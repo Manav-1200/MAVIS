@@ -30,6 +30,8 @@ pub enum Request {
     PreviewRemove { packages: Vec<String> },
     /// What an update would change, and what each package is to the system.
     PreviewUpdate,
+    /// Which code the service was built from.
+    Build,
     /// `approved`: everything the preview said would go, as it was asked.
     Remove { packages: Vec<String>, approved: Vec<String> },
     SnapshotList,
@@ -84,7 +86,7 @@ impl Request {
             }
         };
         match self {
-            Request::Update | Request::PreviewUpdate | Request::SnapshotList => Ok(()),
+            Request::Update | Request::PreviewUpdate | Request::SnapshotList | Request::Build => Ok(()),
             Request::Install { packages: list } | Request::PreviewRemove { packages: list } => packages(list),
             Request::Remove { packages: list, approved } => packages(list).and_then(|_| {
                 match approved.iter().find(|p| !valid_package(p)) {
@@ -105,7 +107,7 @@ impl Request {
 
     /// A change, shown in a terminal as it runs; looking is just answered.
     pub fn shown(&self) -> bool {
-        !matches!(self, Request::PreviewRemove { .. } | Request::PreviewUpdate | Request::SnapshotList)
+        !matches!(self, Request::PreviewRemove { .. } | Request::PreviewUpdate | Request::SnapshotList | Request::Build)
     }
 
     /// What it does, as the terminal's first line says.
@@ -115,6 +117,7 @@ impl Request {
             Request::Install { packages } => format!("install {}", packages.join(" ")),
             Request::PreviewRemove { packages } => format!("see what removing {} takes", packages.join(" ")),
             Request::PreviewUpdate => "see what an update would change".into(),
+            Request::Build => "say which code it was built from".into(),
             Request::Remove { packages, approved } => format!("remove {} (approved: {})", packages.join(" "), approved.join(" ")),
             Request::SnapshotList => "list snapshots".into(),
             Request::SnapshotCreate { comment } => format!("make a snapshot: {}", comment),
@@ -125,7 +128,7 @@ impl Request {
     /// How long it may take.
     pub fn limit(&self) -> std::time::Duration {
         match self {
-            Request::PreviewRemove { .. } | Request::SnapshotList => std::time::Duration::from_secs(120),
+            Request::PreviewRemove { .. } | Request::SnapshotList | Request::Build => std::time::Duration::from_secs(120),
             Request::PreviewUpdate => std::time::Duration::from_secs(300),
             // Changes are never stopped part-way; this is only how long MAVIS waits.
             _ => std::time::Duration::from_secs(12 * 60 * 60),
@@ -166,6 +169,86 @@ fn valid_comment(comment: &str) -> bool {
 
 pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+/// Which code the root service is built from: MAVIS and the service both
+/// carry it, so MAVIS can tell when the installed service is older.
+pub fn build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for part in [
+            include_str!("mod.rs"),
+            include_str!("packages.rs"),
+            include_str!("service.rs"),
+            include_str!("snapshots.rs"),
+            include_str!("show.rs"),
+            include_str!("../bin/mavis-root.rs"),
+            include_str!("../system/machine.rs"),
+            include_str!("../sentinel/packages.rs"),
+        ] {
+            hash.update(part.as_bytes());
+        }
+        hash.finalize().iter().take(8).map(|b| format!("{:02x}", b)).collect()
+    })
+}
+
+/// Make sure the installed service is built from MAVIS's own code. When
+/// it's older, the new one is built (if it isn't yet), installed and
+/// restarted, with one password prompt from the desktop. Updates still
+/// running carry on: the service's restart leaves them alone.
+#[cfg(unix)]
+pub async fn up_to_date() -> Result<bool, String> {
+    if matches!(ask(&Request::Build).await, Ok(reply) if reply.ok && reply.said == build()) {
+        return Ok(false);
+    }
+    let fresh = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("mavis-root");
+    let built_from = |program: std::path::PathBuf| async move {
+        let run = tokio::process::Command::new(program).arg("--build").stdin(std::process::Stdio::null()).output();
+        match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
+            Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            _ => String::new(),
+        }
+    };
+    if built_from(fresh.clone()).await != build() {
+        let make = tokio::process::Command::new("cargo")
+            .args(["build", "--release", "--bin", "mavis-root"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(std::process::Stdio::null())
+            .output();
+        match tokio::time::timeout(std::time::Duration::from_secs(20 * 60), make).await {
+            Ok(Ok(out)) if out.status.success() => {}
+            _ => return Err("the new root service couldn't be built".into()),
+        }
+        if built_from(fresh.clone()).await != build() {
+            return Err("the root service that was built isn't from MAVIS's own code".into());
+        }
+    }
+    // The path goes in as an argument, never into the script itself.
+    let script = format!("install -m 0755 -o root -g root -- \"$1\" {} && systemctl restart mavis-root.service", show::PROGRAM);
+    let installed = tokio::process::Command::new("pkexec")
+        .args(["sh", "-c", &script, "sh"])
+        .arg(&fresh)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("pkexec couldn't start: {}", e))?;
+    if !installed.status.success() {
+        return Err("the password wasn't given, so the root service wasn't updated".into());
+    }
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if matches!(ask(&Request::Build).await, Ok(reply) if reply.ok && reply.said == build()) {
+            return Ok(true);
+        }
+    }
+    Err("the updated root service didn't start".into())
+}
+
+#[cfg(not(unix))]
+pub async fn up_to_date() -> Result<bool, String> {
+    Ok(false)
 }
 
 /// Whether the service is installed and listening.
@@ -239,6 +322,14 @@ mod tests {
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), sent);
         assert!(serde_json::from_str::<Request>(r#"{"op":"run","command":"rm -rf /"}"#).is_err(), "no such operation");
         assert!(serde_json::from_str::<Request>(r#"{"op":"snapshot_restore","name":"alpha"}"#).is_err());
+    }
+
+    /// Which code it's built from is the same each time, and short.
+    #[test]
+    fn the_build_is_named_by_its_code() {
+        assert_eq!(build().len(), 16);
+        assert!(build().chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(build(), build());
     }
 
     /// A plan's step becomes exactly one request, checked again.
