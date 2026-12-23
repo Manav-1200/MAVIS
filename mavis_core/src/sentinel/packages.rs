@@ -873,12 +873,10 @@ mod tests {
         assert!(!is_probable_downgrade("1.0~rc1", "1.0"));
     }
 
-    /// Real versions taken from this project's own CI container. All
-    /// three are ORDINARY UPGRADES that an earlier, separator-dropping
-    /// comparison reported as downgrades — it compared 20240412 against
-    /// 2 instead of noticing that the '-' and the '.' decide it first.
-    /// These packages are on every Ubuntu machine, so the false alarm
-    /// would have fired for everyone.
+    /// Ubuntu's gcc versions are ordinary upgrades: the '-' and the '.'
+    /// decide the order before the long date-like number after them.
+    /// These packages are on every Ubuntu machine, so a wrong comparison
+    /// would raise a false alarm for everyone.
     #[test]
     fn real_ubuntu_gcc_versions_are_not_downgrades() {
         for (old, new) in [
