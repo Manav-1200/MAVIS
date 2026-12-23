@@ -1011,8 +1011,8 @@ class WorkerServer:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
 
-        # Serve until shutdown() is called. serve_forever() never returned
-        # on Ctrl+C: the socket was removed but the worker kept running.
+        # Serve until shutdown() is called, rather than serve_forever(),
+        # which doesn't return on Ctrl+C.
         async with server:
             await self._stop.wait()
 
