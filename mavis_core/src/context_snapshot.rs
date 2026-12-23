@@ -70,13 +70,6 @@ pub struct CalendarEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BrowserTab {
-    pub url: String,
-    pub title: String,
-    pub domain: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextSnapshot {
     pub active_window: Option<WindowInfo>,
     #[serde(default)]
