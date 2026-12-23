@@ -42,10 +42,8 @@ impl PlatformProvider for LinuxProvider {
 // Window Tracker
 // ---------------------------------------------------------------------------
 
-/// Which window-query tool actually works here. Resolved once at startup:
-/// previously every poll spawned `niri`, then `swaymsg`, then `hyprctl`,
-/// then up to three `xdotool` processes, most of which fail on any given
-/// desktop. On GNOME that was a dozen doomed process spawns every 2 seconds.
+/// Which window-query tool actually works here. Resolved once at startup,
+/// so a poll never spawns tools that fail on this desktop.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Compositor {
     Niri,
@@ -153,9 +151,8 @@ impl LinuxWindowTracker {
 
     /// Run a command and return its stdout, or None if it failed.
     ///
-    /// Checks the exit status: previously a command that existed but errored
-    /// (niri outside a niri session, say) returned `Some("")`, which reads
-    /// as success to every caller.
+    /// Checks the exit status: a command that exists but errors (niri
+    /// outside a niri session, say) is None, never an empty success.
     fn run_cmd(args: &[&str]) -> Option<String> {
         let output = Command::new(args[0]).args(&args[1..]).output().ok()?;
         if !output.status.success() {
