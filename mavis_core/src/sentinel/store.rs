@@ -111,6 +111,7 @@ impl SentinelStore {
 
     /// Record a change. Returns false if this exact change was already
     /// recorded, which is the normal case when a log is re-read.
+    #[cfg(test)]
     pub fn record(&self, change: &Change) -> Result<bool> {
         insert(&self.conn, change, false)
     }
@@ -268,6 +269,7 @@ impl SentinelStore {
             .collect())
     }
 
+    #[cfg(test)]
     pub fn count(&self) -> Result<i64> {
         Ok(self
             .conn
@@ -309,7 +311,7 @@ fn row_to_change(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Change>> {
     let Ok(kind) = serde_json::from_str::<ChangeKind>(&kind_json) else {
         return Ok(None);
     };
-    let Some(severity) = Severity::from_str(&severity) else {
+    let Some(severity) = Severity::parse(&severity) else {
         return Ok(None);
     };
     let Ok(occurred_at) = DateTime::parse_from_rfc3339(&occurred_at) else {
@@ -416,7 +418,7 @@ mod tests {
         let a = pulled_in("alphawm", 0);
         let b = pulled_in("numactl", 1);
 
-        let fresh = s.record_all(&[a.clone()]).unwrap();
+        let fresh = s.record_all(std::slice::from_ref(&a)).unwrap();
         assert_eq!(fresh.len(), 1);
 
         let fresh = s.record_all(&[a, b]).unwrap();
