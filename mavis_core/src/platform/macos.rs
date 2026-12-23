@@ -11,6 +11,7 @@ impl MacOsProvider {
     }
 }
 
+#[allow(dead_code)] // used on macOS only
 struct MacOsWindowTracker;
 
 impl WindowTracker for MacOsWindowTracker {
