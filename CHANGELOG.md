@@ -414,6 +414,7 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Fixed:**
+- `cargo clippy` warned 24 times, and code for platforms other than the one built showed as unused. No warnings now: what's used only on Windows or macOS, or only in tests, is marked so.
 - Started without `MAVIS_PYTHON_PATH` set, the worker ran on the system's Python, which has none of its libraries, and never started. It now uses the project's own `.venv` when the variable isn't set.
 - The worker's fallback settings, used only when `config/config.toml` is missing, still named a Llama 3.1 8B model and old timeouts. They now match `config.toml`.
 - MAVIS stopping mid-session: byte-index string slicing panicked on accented or curly characters, and the panic silently ended that subsystem. Every subsystem is now supervised and restarted.
@@ -441,13 +442,13 @@ The yes/no word lists were replaced by the model.
 - **App and site names in code,** and run history in comments and test data.
 - **Hand-written look-ups,** replaced by commands the model writes.
 - **Dead code:** `episodic.db` (an existing `memory/episodic.db` can be deleted), `PermanentStore`, `SessionStore`, duplicate Python VAD and microphone code, and unused platform traits.
-- **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener. MAVIS knows what's playing in a browser, not its tabs or pages.
+- **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener, the browser-tab context and the `browser` line in `[context]`. MAVIS knows what's playing in a browser, not its tabs or pages.
 
 ### Known issues
-- **Not yet run on hardware:** the shared graphics card, the steady instructions with the notes before each message, the stand-alone checks, "stop" without the model, requests to the worker side by side, the faster shutdown, small jobs on the quick model, reading a program's help, apps known by their desktop entries, seeking in media, and the December safety rules (every command in its own words, disks and boot only looked at).
+- **Not yet run on hardware:** the shared graphics card, "stop" without the model, requests to the worker side by side, the faster shutdown, small jobs on the quick model, reading a program's help, apps known by their desktop entries, seeking in media, the December safety rules, sealed plans, boot checks, the root service and its terminal, update risks and the news. The full list is in PHASES, "Waiting for a hardware run".
 - **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
-- **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, step 7).
-- **Built and run only on Arch so far;** Ubuntu, Mint, Debian, Fedora and openSUSE are planned (PHASES, step 8).
+- **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, Phase 8.6).
+- **Run day to day only on Arch so far;** the installer has been tried on Ubuntu 24.04, and Mint, Debian, Fedora and openSUSE are still to be checked (PHASES, Phase 8.6).
 - **Windows and macOS** app discovery and Sentinel sources are untested. The Fedora (RPM) parser is unverified.
 - **On the user's machine, every build recompiles all dependencies;** the cause hasn't been found yet.
 - **The personality isn't configurable yet.**
