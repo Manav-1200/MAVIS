@@ -37,7 +37,6 @@ listen_mode = "always"
 # Each MAVIS_CONTEXT_* variable overrides its line for one run.
 active_window = true     # the focused window, open apps and their workspaces
 calendar = false
-browser = false
 
 [sentinel]
 # Watch the package log, privileged accounts and system files for changes.
