@@ -41,6 +41,12 @@ pub struct WorkerBridge {
     lifecycle: Arc<tokio::sync::Mutex<WorkerLifecycle>>,
 }
 
+impl Default for WorkerBridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WorkerBridge {
     pub fn new() -> Self {
         let python_path = worker_python();
@@ -70,34 +76,31 @@ impl WorkerBridge {
                 bus_result = rx.recv() => {
                     match bus_result {
                         Ok(event) => {
-                            match &event.event_type {
-                                // Each on its own: a reply being worked out held up
-                                // everything after it, "stop" included.
-                                EventType::WorkerRequest => {
-                                    let lifecycle = Arc::clone(&self.lifecycle);
-                                    let bus = Arc::clone(&bus);
-                                    let event = event.clone();
-                                    tokio::spawn(async move {
-                                        if let Err(e) = handle_event(&lifecycle, &event, &bus).await {
-                                            error!("Worker request failed: {}", e);
-                                            let resp = Event {
-                                                id: uuid::Uuid::new_v4(),
-                                                timestamp: chrono::Utc::now(),
-                                                source: "worker_bridge".to_string(),
-                                                event_type: EventType::WorkerResponse,
-                                                payload: serde_json::json!({
-                                                    "request_id": event.id.to_string(),
-                                                    "request_type": event.payload["request_type"].clone(),
-                                                    "intent_id": event.payload["intent_id"].clone(),
-                                                    "error": e.to_string(),
-                                                    "type": "error"
-                                                }),
-                                            };
-                                            let _ = bus.publish(resp);
-                                        }
-                                    });
-                                }
-                                _ => {}
+                            // Each on its own, so a reply being worked out never
+                            // holds up what comes after it, "stop" included.
+                            if event.event_type == EventType::WorkerRequest {
+                                let lifecycle = Arc::clone(&self.lifecycle);
+                                let bus = Arc::clone(&bus);
+                                let event = event.clone();
+                                tokio::spawn(async move {
+                                    if let Err(e) = handle_event(&lifecycle, &event, &bus).await {
+                                        error!("Worker request failed: {}", e);
+                                        let resp = Event {
+                                            id: uuid::Uuid::new_v4(),
+                                            timestamp: chrono::Utc::now(),
+                                            source: "worker_bridge".to_string(),
+                                            event_type: EventType::WorkerResponse,
+                                            payload: serde_json::json!({
+                                                "request_id": event.id.to_string(),
+                                                "request_type": event.payload["request_type"].clone(),
+                                                "intent_id": event.payload["intent_id"].clone(),
+                                                "error": e.to_string(),
+                                                "type": "error"
+                                            }),
+                                        };
+                                        bus.publish(resp);
+                                    }
+                                });
                             }
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -179,7 +182,7 @@ async fn handle_event(lifecycle: &tokio::sync::Mutex<WorkerLifecycle>, event: &E
     if let (Some(id), true) = (event.payload.get("intent_id"), resp_event.payload.is_object()) {
         resp_event.payload["intent_id"] = id.clone();
     }
-    let _ = bus.publish(resp_event);
+    bus.publish(resp_event);
     Ok(())
 }
 
