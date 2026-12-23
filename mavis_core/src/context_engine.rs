@@ -1,7 +1,7 @@
 // mavis_core/src/context_engine.rs
 // Central nervous system. Owns Working Memory and routes all events.
 
-use crate::context_snapshot::{BrowserTab, ContextSnapshot};
+use crate::context_snapshot::ContextSnapshot;
 use crate::memory::entities::EntityKind;
 use crate::event_bus::EventBus;
 use crate::memory::manager::MemoryManager;
@@ -196,23 +196,6 @@ impl ContextEngine {
                 // The gate's verdict, not a new decision — working memory
                 // already recorded the plan when it was proposed.
                 info!("ContextEngine: plan approved for execution");
-            }
-
-            EventType::BrowserUpdate => {
-                if let Some(data) = event.payload.as_object() {
-                    match serde_json::from_value::<BrowserTab>(
-                        serde_json::Value::Object(data.clone()),
-                    ) {
-                        Ok(tab) => {
-                            info!("ContextEngine: browser tab updated — {}", tab.domain);
-                            let mut wm = self.memory.working.write().await;
-                            wm.browser_tab = Some(tab);
-                        }
-                        Err(e) => {
-                            warn!("ContextEngine: failed to parse BrowserUpdate payload: {}", e);
-                        }
-                    }
-                }
             }
 
             // Phase 8.5 — the Sentinel saw the machine change under us.
