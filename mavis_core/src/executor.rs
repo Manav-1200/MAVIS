@@ -1236,7 +1236,7 @@ impl TtsQueue {
             event_type: EventType::UiStateChange,
             payload: serde_json::json!({ "state": state }),
         };
-        let _ = bus.publish(event);
+        bus.publish(event);
     }
 }
 
@@ -1415,7 +1415,7 @@ fn piper_program(python: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
 async fn run_piper_to_file(text: &str, voice_model: &str, wav_path: &Path) -> Result<()> {
     let program = piper_program(&crate::bridge::worker_bridge::worker_python(), |p| p.exists());
     let mut child = Command::new(program)
-        .args(&[
+        .args([
             "--model",
             voice_model,
             "--output_file",
