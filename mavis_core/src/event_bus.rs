@@ -1,22 +1,13 @@
 // mavis_core/src/event_bus.rs
 // Central pub/sub event bus. All subsystems communicate here.
 //
-// This is the one object every subsystem touches, so it is also the one
-// object that must never panic. It previously did, two ways:
-//
-//   1. `self.sender.lock().unwrap()` — a `std::sync::Mutex` is poisoned if
-//      any thread panics while holding it. One panic anywhere (including
-//      in the cpal audio callback thread, which publishes from outside the
-//      tokio runtime) would make *every subsequent publish in the process*
-//      panic, taking the whole system down in a cascade.
-//
-//   2. `subscribe()` used `.expect("EventBus already closed")`, so anything
-//      subscribing after shutdown — or a subsystem restarting during
-//      shutdown — panicked instead of shutting down normally.
+// This is the one object every subsystem touches, so it must never panic:
+// a panic while publishing would cascade into every subsystem.
 //
 // The lock is held only long enough to clone/send, and poison is recovered
 // rather than propagated: a poisoned lock here means some other thread had
-// a bug, not that the sender is unusable.
+// a bug, not that the sender is unusable. Subscribing after close gives a
+// closed receiver, so a subsystem restarting during shutdown just stops.
 
 use crate::models::event::Event;
 use std::sync::{Mutex, MutexGuard};
@@ -122,8 +113,8 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
-    /// Subscribing after close used to panic; it must now yield a closed
-    /// receiver so the subsystem shuts down through its normal path.
+    /// Subscribing after close yields a closed receiver, so the subsystem
+    /// shuts down through its normal path.
     #[test]
     fn subscribe_after_close_does_not_panic() {
         let bus = EventBus::new();
