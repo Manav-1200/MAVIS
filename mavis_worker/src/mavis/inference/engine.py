@@ -489,7 +489,7 @@ class LlamaEngine:
             if stop in text:
                 text = text[: text.index(stop)]
 
-        # A leading newline used to make the "first line" below empty.
+        # A leading newline would make the "first line" below empty.
         text = text.lstrip()
 
         # 2. Split on structural separators and keep only the first segment
