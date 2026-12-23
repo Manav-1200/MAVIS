@@ -45,7 +45,7 @@ impl Severity {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "routine" => Some(Severity::Routine),
             "notable" => Some(Severity::Notable),
@@ -381,6 +381,7 @@ pub fn describe(kind: &ChangeKind) -> String {
 }
 
 /// The worst severity in a batch, or None if the batch is empty.
+#[cfg(test)]
 pub fn worst(changes: &[Change]) -> Option<Severity> {
     changes.iter().map(|c| c.severity).max()
 }
@@ -402,9 +403,9 @@ mod tests {
     #[test]
     fn severity_round_trips_through_strings() {
         for s in [Severity::Routine, Severity::Notable, Severity::Critical] {
-            assert_eq!(Severity::from_str(s.as_str()), Some(s));
+            assert_eq!(Severity::parse(s.as_str()), Some(s));
         }
-        assert_eq!(Severity::from_str("nonsense"), None);
+        assert_eq!(Severity::parse("nonsense"), None);
     }
 
     /// The alphawm case: a package the user never asked for is Notable,
