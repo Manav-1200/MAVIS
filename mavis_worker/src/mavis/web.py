@@ -154,7 +154,11 @@ def location(refresh: bool = False) -> dict[str, str] | None:
     country and currency. Kept on disk; fetched again only when asked for
     and older than LOCATION_AGE."""
     saved = known_location()
-    if saved and not refresh and time.time() - float(saved.get("at", 0)) < LOCATION_AGE:
+    try:
+        age = time.time() - float(saved.get("at", 0)) if saved else LOCATION_AGE
+    except (TypeError, ValueError):
+        age = LOCATION_AGE
+    if saved and not refresh and age < LOCATION_AGE:
         return saved
     for url, read in (
         ("https://ipapi.co/json/", _ipapi),
@@ -194,18 +198,20 @@ def _ipinfo(d: dict) -> dict[str, str]:
 
 
 def known_location() -> dict[str, str] | None:
-    """The location last found, without going online."""
+    """The location last found, without going online. A file that isn't
+    one (edited, or cut short) counts as none."""
     try:
-        return json.loads(Path(LOCATION_FILE).read_text())
+        found = json.loads(Path(LOCATION_FILE).read_text())
     except (OSError, ValueError):
         return None
+    return found if isinstance(found, dict) else None
 
 
 def describe(place: dict[str, str] | None) -> str:
     if not place:
         return ""
     where = ", ".join(
-        dict.fromkeys(p for p in (place["city"], place["region"], place["country"]) if p)
+        dict.fromkeys(p for p in (place.get(k) for k in ("city", "region", "country")) if p)
     )
     money = f" Prices there are in {place['currency']}." if place.get("currency") else ""
     return f"Where they are, from their internet connection: {where}.{money}"
