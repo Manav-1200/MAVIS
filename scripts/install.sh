@@ -112,25 +112,25 @@ root_service_only() {
 detect_packages() {
     if have pacman; then
         distro=arch
-        packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap fontconfig curl)
+        packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap polkit fontconfig curl)
         vulkan=(vulkan-headers vulkan-icd-loader shaderc)
         install_cmd=(sudo pacman -S --needed --noconfirm)
     elif have apt-get; then
         distro=debian
         packages=(build-essential git cmake pkg-config libasound2-dev python3 python3-venv python3-dev
-            python3-pip bubblewrap fontconfig curl)
+            python3-pip bubblewrap pkexec fontconfig curl)
         vulkan=(libvulkan-dev glslc)
         install_cmd=(sudo apt-get install -y)
     elif have dnf; then
         distro=fedora
         packages=(gcc gcc-c++ git cmake pkgconf alsa-lib-devel python3 python3-devel python3-pip
-            bubblewrap fontconfig curl)
+            bubblewrap polkit fontconfig curl)
         vulkan=(vulkan-headers vulkan-loader-devel glslc)
         install_cmd=(sudo dnf install -y)
     elif have zypper; then
         distro=opensuse
         packages=(gcc gcc-c++ git cmake pkg-config alsa-devel python3 python3-devel python3-pip
-            bubblewrap fontconfig curl)
+            bubblewrap polkit fontconfig curl)
         vulkan=(vulkan-devel shaderc)
         install_cmd=(sudo zypper install -y)
     else
