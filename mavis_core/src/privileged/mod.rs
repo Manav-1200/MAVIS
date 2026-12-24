@@ -235,7 +235,7 @@ pub async fn up_to_date() -> Result<bool, String> {
         .await
         .map_err(|e| format!("pkexec couldn't start: {}", e))?;
     if !installed.status.success() {
-        return Err("the password wasn't given, so the root service wasn't updated".into());
+        return Err("the password prompt wasn't answered (or no desktop password agent is running), so the root service wasn't updated".into());
     }
     for _ in 0..50 {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
