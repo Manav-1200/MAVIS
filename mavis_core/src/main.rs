@@ -18,7 +18,7 @@ mod planner;
 // From the library: the root service's side is there too.
 use mavis_core::privileged;
 mod safety;
-mod sentinel;
+mod oversight;
 mod platform;
 mod stt;
 mod system;
@@ -133,8 +133,8 @@ async fn main() -> Result<()> {
     // The names of this machine's apps, so Whisper expects them.
     let apps_for_stt = installed_apps.clone();
     // The planner's own sentinel.db connection, only when the Sentinel is on.
-    let sentinel_for_planner = if sentinel::enabled() {
-        match sentinel::store::SentinelStore::new(&data_dir.join("sentinel.db")) {
+    let sentinel_for_planner = if oversight::enabled() {
+        match oversight::store::SentinelStore::new(&data_dir.join("sentinel.db")) {
             Ok(store) => Some(Arc::new(std::sync::Mutex::new(store))),
             Err(e) => {
                 warn!("Planner: could not open sentinel.db, system changes won't be spoken: {}", e);
@@ -219,7 +219,7 @@ async fn main() -> Result<()> {
         let bus = Arc::clone(&bus_for_sentinel);
         let dir = sentinel_dir.clone();
         async move {
-            match sentinel::Sentinel::new(bus, &dir) {
+            match oversight::Sentinel::new(bus, &dir) {
                 Ok(mut s) => s.run().await,
                 Err(e) => error!("Sentinel: could not start: {}", e),
             }
