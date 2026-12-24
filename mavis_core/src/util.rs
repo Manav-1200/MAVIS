@@ -184,8 +184,43 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 
+/// MAVIS's own folder for its sockets, in the private runtime folder,
+/// never the shared /tmp: there another user could put a socket first and
+/// answer in the worker's place.
+pub fn socket_dir() -> PathBuf {
+    let dir = runtime_dir().join("mavis");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    }
+    dir
+}
+
+/// Where the worker listens.
+pub fn worker_socket() -> PathBuf {
+    socket_dir().join("worker.sock")
+}
+
+/// Where hotkeys (scripts/toggle_listen.sh) are heard.
+pub fn hotkey_socket() -> PathBuf {
+    socket_dir().join("hotkey.sock")
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// The sockets are in MAVIS's own folder, which only this user can
+    /// open, never loose in the shared /tmp.
+    #[test]
+    fn sockets_are_in_a_private_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let (worker, hotkey) = (worker_socket(), hotkey_socket());
+        assert_eq!(worker.parent(), hotkey.parent());
+        assert_ne!(worker.parent(), Some(std::path::Path::new("/tmp")));
+        let mode = std::fs::metadata(socket_dir()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{:o}", mode);
+    }
     use super::*;
 
     #[test]
