@@ -1,7 +1,6 @@
 // mavis_core/src/bridge/worker_lifecycle.rs
 //! Manages the Python worker process: lazy spawn, health checks, crash recovery.
 
-use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -12,7 +11,6 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
-const SOCKET_PATH: &str = "/tmp/mavis_worker.sock";
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
@@ -67,7 +65,7 @@ impl WorkerLifecycle {
         // Using an externally-running worker — verify it's still reachable.
         // If not, stop treating it as available and take over spawning.
         if self.external {
-            if UnixStream::connect(SOCKET_PATH).await.is_ok() {
+            if UnixStream::connect(crate::util::worker_socket()).await.is_ok() {
                 return Ok(());
             }
             warn!("External worker no longer reachable; spawning our own");
@@ -78,14 +76,14 @@ impl WorkerLifecycle {
         // listening (e.g. a persistent background instance) before
         // spawning our own. We don't take ownership of its lifecycle:
         // we won't kill it or remove its socket on our own shutdown.
-        if Path::new(SOCKET_PATH).exists() {
-            if UnixStream::connect(SOCKET_PATH).await.is_ok() {
+        if crate::util::worker_socket().exists() {
+            if UnixStream::connect(crate::util::worker_socket()).await.is_ok() {
                 info!("Found an already-running worker — using it instead of spawning a new one");
                 self.external = true;
                 return Ok(());
             }
             // Stale socket file with nothing listening — clean it up.
-            let _ = tokio::fs::remove_file(SOCKET_PATH).await;
+            let _ = tokio::fs::remove_file(crate::util::worker_socket()).await;
         }
 
         if !self.available {
@@ -105,14 +103,15 @@ impl WorkerLifecycle {
 
         info!("Spawning Python worker ({})...", self.worker_module);
 
-        if Path::new(SOCKET_PATH).exists() {
-            let _ = tokio::fs::remove_file(SOCKET_PATH).await;
+        if crate::util::worker_socket().exists() {
+            let _ = tokio::fs::remove_file(crate::util::worker_socket()).await;
         }
 
         let mut child = Command::new(&self.python_path)
             .arg("-m")
             .arg(&self.worker_module)
             .env("PYTHONUNBUFFERED", "1")
+            .env("MAVIS_WORKER_SOCKET", crate::util::worker_socket())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -139,7 +138,7 @@ impl WorkerLifecycle {
 
         // Wait for socket file to appear
         let socket_ready = timeout(SPAWN_TIMEOUT, async {
-            while !Path::new(SOCKET_PATH).exists() {
+            while !crate::util::worker_socket().exists() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         })
@@ -219,7 +218,7 @@ impl WorkerLifecycle {
     async fn worker_gone(&mut self) -> bool {
         match self.child.as_mut() {
             Some(child) => !matches!(child.try_wait(), Ok(None)),
-            None => !(self.external && UnixStream::connect(SOCKET_PATH).await.is_ok()),
+            None => !(self.external && UnixStream::connect(crate::util::worker_socket()).await.is_ok()),
         }
     }
 
@@ -237,8 +236,8 @@ impl WorkerLifecycle {
             info!("Killing worker process...");
             let _ = child.kill().await;
             let _ = child.wait().await;
-            if Path::new(SOCKET_PATH).exists() {
-                let _ = tokio::fs::remove_file(SOCKET_PATH).await;
+            if crate::util::worker_socket().exists() {
+                let _ = tokio::fs::remove_file(crate::util::worker_socket()).await;
             }
         } else if self.external {
             info!("Leaving externally-managed worker running");
@@ -269,7 +268,7 @@ impl std::error::Error for Exchange {}
 /// One request and its answer over the worker's socket: length-prefixed
 /// JSON both ways. Each on its own connection, so several can be under way.
 pub async fn exchange(request: &str) -> std::result::Result<String, Exchange> {
-    let stream = UnixStream::connect(SOCKET_PATH).await.map_err(Exchange::Connect)?;
+    let stream = UnixStream::connect(crate::util::worker_socket()).await.map_err(Exchange::Connect)?;
     let (mut reader, mut writer) = stream.into_split();
     let sent = async {
         let bytes = request.as_bytes();
