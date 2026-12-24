@@ -1,6 +1,6 @@
 // mavis_core/src/system/hotkeys.rs
 // Wayland-compatible hotkey activation via Unix domain socket.
-// Bind a key in Niri to: echo '{"intent":"toggle_listen"}' | nc -U /tmp/mavis_hotkey.sock
+// Bind a key to scripts/toggle_listen.sh, which writes "toggle_listen" here.
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
@@ -9,8 +9,6 @@ use log::{info, warn};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixListener;
-
-const HOTKEY_SOCKET: &str = "/tmp/mavis_hotkey.sock";
 
 pub struct HotkeyManager {
     bus: Arc<EventBus>,
@@ -22,18 +20,24 @@ impl HotkeyManager {
     }
 
     pub async fn run(&mut self) {
-        let _ = tokio::fs::remove_file(HOTKEY_SOCKET).await;
+        let socket = crate::util::hotkey_socket();
+        let _ = tokio::fs::remove_file(&socket).await;
 
-        let listener = match UnixListener::bind(HOTKEY_SOCKET) {
+        let listener = match UnixListener::bind(&socket) {
             Ok(l) => l,
             Err(e) => {
-                warn!("HotkeyManager: failed to bind socket at {}: {}", HOTKEY_SOCKET, e);
+                warn!("HotkeyManager: failed to bind socket at {}: {}", socket.display(), e);
                 return;
             }
         };
+        // What's typed here is taken as the user speaking: only they may.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
+        }
 
         let mut rx = self.bus.subscribe();
-        info!("HotkeyManager: listening on {}", HOTKEY_SOCKET);
+        info!("HotkeyManager: listening on {}", socket.display());
 
         loop {
             tokio::select! {
