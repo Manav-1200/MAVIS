@@ -31,7 +31,6 @@ use context_snapshot::{ContextSnapshot, WindowInfo};
 use event_bus::EventBus;
 use models::event::{Event, EventType};
 
-const WORKER_SOCKET: &str = "/tmp/mavis_worker.sock";
 
 use util::supervise;
 
@@ -428,7 +427,7 @@ async fn main() -> Result<()> {
             let req_bytes = request.to_string().into_bytes();
 
             let _ = timeout(Duration::from_secs(10), async {
-                let mut stream = UnixStream::connect(WORKER_SOCKET).await?;
+                let mut stream = UnixStream::connect(util::worker_socket()).await?;
                 stream.write_all(&(req_bytes.len() as u32).to_le_bytes()).await?;
                 stream.write_all(&req_bytes).await?;
                 stream.flush().await?;
@@ -478,7 +477,7 @@ async fn main() -> Result<()> {
             let first_part = if fragment { last_passed.take() } else { None };
             last_passed = None;
             let socket_ready = timeout(Duration::from_secs(30), async {
-                while !std::path::Path::new(WORKER_SOCKET).exists() {
+                while !util::worker_socket().exists() {
                     info!("STT: waiting for worker socket...");
                     sleep(Duration::from_millis(500)).await;
                 }
@@ -531,7 +530,7 @@ async fn main() -> Result<()> {
                 };
 
                 let result = timeout(attempt_timeout, async {
-                    let mut stream = UnixStream::connect(WORKER_SOCKET).await?;
+                    let mut stream = UnixStream::connect(util::worker_socket()).await?;
                     let len = req_bytes.len() as u32;
                     stream.write_all(&len.to_le_bytes()).await?;
                     stream.write_all(req_bytes).await?;
@@ -894,7 +893,7 @@ async fn main() -> Result<()> {
     // Platform context polling
     //
     // Supervised too: this calls into compositor-specific parsing (niri,
-    // sway, Alphawm, X11), which handles output formats that vary between
+    // MangoWC, sway, Hyprland, X11), which handles output formats that vary between
     // versions and distributions. A parse panic here would otherwise take
     // context awareness out silently for the rest of the session.
     let platform_for_poll = Arc::clone(&platform);
@@ -1084,7 +1083,7 @@ async fn main() -> Result<()> {
                 let req_bytes = request.to_string().into_bytes();
 
                 let result = timeout(Duration::from_secs(120), async {
-                    let mut stream = UnixStream::connect(WORKER_SOCKET).await?;
+                    let mut stream = UnixStream::connect(util::worker_socket()).await?;
                     stream
                         .write_all(&(req_bytes.len() as u32).to_le_bytes())
                         .await?;
