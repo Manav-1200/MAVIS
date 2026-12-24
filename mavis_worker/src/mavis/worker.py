@@ -152,9 +152,22 @@ def _before(messages: list[dict]) -> str:
     return ""
 
 
+def _socket_path() -> str:
+    """Where MAVIS reaches the worker: the path it gives, or its private
+    runtime folder (never the shared /tmp)."""
+    given = os.environ.get("MAVIS_WORKER_SOCKET")
+    if given:
+        return given
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    base = Path(runtime) if runtime and Path(runtime).is_dir() else Path.home() / ".cache" / "mavis"
+    folder = base / "mavis"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return str(folder / "worker.sock")
+
+
 class WorkerServer:
-    def __init__(self, socket_path: str = "/tmp/mavis_worker.sock"):
-        self.socket_path = socket_path
+    def __init__(self, socket_path: str | None = None):
+        self.socket_path = socket_path or _socket_path()
         self.config = load_config()
         # Everyday work uses a share of the processor, not all of it.
         share = threads(self.config.get("worker.cpu_share", DEFAULT_SHARE))
@@ -985,6 +998,7 @@ class WorkerServer:
 
     async def run(self):
         self._start_time = time.time()
+        Path(self.socket_path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.path.exists(self.socket_path):
             os.remove(self.socket_path)
 
