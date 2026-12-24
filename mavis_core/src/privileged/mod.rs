@@ -186,7 +186,7 @@ pub fn build() -> &'static str {
             include_str!("show.rs"),
             include_str!("../bin/mavis-root.rs"),
             include_str!("../system/machine.rs"),
-            include_str!("../sentinel/packages.rs"),
+            include_str!("../oversight/packages.rs"),
         ] {
             hash.update(part.as_bytes());
         }
