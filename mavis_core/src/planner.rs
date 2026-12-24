@@ -7,8 +7,8 @@ use crate::memory::recall::RecallStore;
 use crate::memory::working::WorkingMemory;
 use crate::models::event::{Event, EventType};
 use crate::safety::SharedAwaiting;
-use crate::sentinel::speech;
-use crate::sentinel::store::SentinelStore;
+use crate::oversight::speech;
+use crate::oversight::store::SentinelStore;
 use log::{info, warn};
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
@@ -3924,7 +3924,7 @@ mod tests {
         assert_eq!(normalize(""), "");
     }
 
-    use crate::sentinel::change::{Change, ChangeKind};
+    use crate::oversight::change::{Change, ChangeKind};
 
     /// Planner on temp stores with one pending pulled-in package.
     fn planner_with_pending_change(
