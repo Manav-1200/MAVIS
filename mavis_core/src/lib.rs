@@ -13,7 +13,7 @@ pub mod tts;
 pub mod platform;
 pub mod context_snapshot;
 pub mod safety;
-pub mod sentinel;
+pub mod oversight;
 pub mod stt;
 pub mod util;
 pub mod listen;
