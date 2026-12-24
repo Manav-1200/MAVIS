@@ -256,6 +256,7 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- MAVIS's sockets were in the shared `/tmp`, where another user on the computer could make `/tmp/mavis_worker.sock` first and answer in the worker's place, or stop MAVIS from starting. They're in the session's private runtime folder now, and the hotkey socket, which takes typed requests, is the owner's only.
 - Deleting could still get through in other guises: `git clean`, archivers that move files in (`tar --remove-files`, `zip -m`, `7z -sdel`), `rclone sync/delete/purge`, `trash-put` or a move into the Trash folder by hand (which skipped what MAVIS's own trash keeps safe), and deleting code inside an interpreter (`python3 -c "shutil.rmtree(…)"`, `node -e "fs.rmSync(…)"`). All are refused now.
 - Code that can't be read first ran when asked: a download or a decoded string piped into a shell (`curl … | sh`, `base64 -d | bash`). Refused now. Editors given commands to run (`vim -c ':!…'`, `emacs --eval`) are asked like any code, and ending the session (`loginctl terminate-user`) is asked out loud.
 - Package changes by command could still run outside the root service and its terminal: without `sudo`, through an AUR helper (`yay`, `paru`), `makepkg`, a package file (`pacman -U`, `dpkg -i`), Flatpak or Snap. Repository packages now always go through the service; the rest is left to the user. AUR build scripts are never run by MAVIS.
@@ -414,6 +415,10 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Fixed:**
+- Root-service jobs held up everything else: while an update ran, opening an app or changing the volume waited for all of it. They run beside other actions now; the service keeps its own jobs one at a time.
+- Working memory written straight over itself: MAVIS ended mid-write (`scripts/stop_mavis.sh` at the wrong moment) left half a file, and the name you'd told it was lost. It's written beside and moved into place.
+- A saved location that wasn't whole stopped look-ups online with an error.
+- The installer didn't install polkit, which the password prompt for root commands and for updating the root service needs.
 - `cargo clippy` warned 24 times, and code for platforms other than the one built showed as unused. No warnings now: what's used only on Windows or macOS, or only in tests, is marked so.
 - Started without `MAVIS_PYTHON_PATH` set, the worker ran on the system's Python, which has none of its libraries, and never started. It now uses the project's own `.venv` when the variable isn't set.
 - The worker's fallback settings, used only when `config/config.toml` is missing, still named a Llama 3.1 8B model and old timeouts. They now match `config.toml`.
@@ -441,6 +446,7 @@ The yes/no word lists were replaced by the model.
 - **Every phrase list for understanding requests:** command tables, yes/no words, time phrases, request filters and hallucination lists.
 - **App and site names in code,** and run history in comments and test data.
 - **Hand-written look-ups,** replaced by commands the model writes.
+- **Leftover scripts:** `scripts/ensure_piper_voices.sh` (the chooser downloads Piper's voice) and `test_worker_direct.py`.
 - **Dead code:** `episodic.db` (an existing `memory/episodic.db` can be deleted), `PermanentStore`, `SessionStore`, duplicate Python VAD and microphone code, and unused platform traits.
 - **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener, the browser-tab context and the `browser` line in `[context]`. MAVIS knows what's playing in a browser, not its tabs or pages.
 
