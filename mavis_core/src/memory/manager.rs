@@ -88,12 +88,36 @@ impl MemoryManager {
         })
     }
 
-    /// Serialize working memory to disk for session recovery.
+    /// Serialize working memory to disk for session recovery. Written
+    /// beside it and moved into place, so MAVIS ended mid-write leaves the
+    /// last whole copy, never half of one.
     pub async fn save_working(&self) -> anyhow::Result<()> {
         let wm = self.working.read().await;
         let json = wm.to_json()?;
         drop(wm);
-        tokio::fs::write(&self.working_file, json).await?;
+        let partial = self.working_file.with_extension("json.partial");
+        tokio::fs::write(&partial, json).await?;
+        tokio::fs::rename(&partial, &self.working_file).await?;
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Working memory comes back as it was saved, with nothing half-written
+    /// left beside it.
+    #[tokio::test]
+    async fn working_memory_is_saved_whole() {
+        let dir = std::env::temp_dir().join(format!("mavis_memory_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let memory = MemoryManager::new(&dir).unwrap();
+        memory.working.write().await.user_name = Some("Alpha".into());
+        memory.working.write().await.user_name_verified = true;
+        memory.save_working().await.unwrap();
+        assert!(!dir.join("working_memory.json.partial").exists());
+        let again = MemoryManager::new(&dir).unwrap();
+        assert_eq!(again.working.read().await.user_name.as_deref(), Some("Alpha"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
