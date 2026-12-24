@@ -204,9 +204,10 @@ impl Executor {
         }
         // A command can take 30 s; "one moment" and other replies said
         // meanwhile waited behind it. Actions still run one at a time,
-        // except a root command: an update takes minutes, and opening an
-        // app meanwhile waited for all of it.
-        let long = Self::extract_actions(&plan).iter().any(|a| a["type"] == "shell" && as_root(a["command"].as_str().unwrap_or_default()));
+        // except root work: an update takes minutes, and opening an app
+        // meanwhile would wait for all of it. The root service keeps its
+        // own jobs one at a time.
+        let long = runs_long(&Self::extract_actions(&plan));
         let executor = self.clone();
         tokio::spawn(async move {
             let _turn = if long { None } else { Some(executor.acting.lock().await) };
@@ -754,6 +755,15 @@ const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 const ROOT_SHELL_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 
 /// The error a command that found nothing gives: exit 1, nothing printed.
+/// Root work, which can take minutes: it doesn't wait for, or hold up,
+/// other actions.
+fn runs_long(actions: &[serde_json::Value]) -> bool {
+    actions.iter().any(|a| {
+        (a["type"] == "shell" && as_root(a["command"].as_str().unwrap_or_default()))
+            || (a["type"] == "root" && crate::privileged::request_for(a).is_ok_and(|r| r.shown()))
+    })
+}
+
 fn found_nothing(error: &str) -> bool {
     error.strip_prefix("exit 1:").is_some_and(|rest| rest.trim().is_empty())
 }
@@ -1527,7 +1537,6 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
     use tokio::net::UnixStream;
     use tokio::time::{timeout, Duration};
 
-    const WORKER_SOCKET: &str = "/tmp/mavis_worker.sock";
     let voice = std::env::var("MAVIS_KOKORO_VOICE").unwrap_or_else(|_| "af_heart".to_string());
 
     let request = serde_json::json!({
@@ -1542,7 +1551,7 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
     let req_bytes = req_str.as_bytes();
 
     let response_str = timeout(Duration::from_secs(20), async {
-        let mut stream = UnixStream::connect(WORKER_SOCKET).await?;
+        let mut stream = UnixStream::connect(crate::util::worker_socket()).await?;
         stream.write_all(&(req_bytes.len() as u32).to_le_bytes()).await?;
         stream.write_all(req_bytes).await?;
         stream.flush().await?;
@@ -1888,6 +1897,17 @@ mod tests {
         assert!(as_root("pkexec pacman -Syu --noconfirm") && as_root("sudo ls"));
         assert!(!as_root("df -h") && !as_root("echo pkexec"));
         assert!(ROOT_SHELL_TIMEOUT >= Duration::from_secs(30 * 60));
+    }
+
+    /// An update through the root service doesn't hold up opening an app.
+    #[test]
+    fn root_work_runs_beside_other_actions() {
+        let step = |v: serde_json::Value| vec![v];
+        assert!(runs_long(&step(serde_json::json!({"type": "root", "op": "update"}))));
+        assert!(runs_long(&step(serde_json::json!({"type": "root", "op": "install", "packages": ["alpha"]}))));
+        assert!(runs_long(&step(serde_json::json!({"type": "shell", "command": "pkexec systemctl restart alphad"}))));
+        assert!(!runs_long(&step(serde_json::json!({"type": "app", "target": "alpha"}))));
+        assert!(!runs_long(&step(serde_json::json!({"type": "shell", "command": "ls"}))));
     }
 
     /// A plan's outcome is handed on to be told, not spoken from here.
