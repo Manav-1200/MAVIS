@@ -66,7 +66,7 @@
 ```
 
 - **`mavis_core`** (Rust, always on): the orb, event bus, context engine, planner, permission gate, executor, memory and Sentinel. Subsystems talk over an in-process `tokio::sync::broadcast` bus, and each runs under `util::supervise`: a panic is logged, and the subsystem rebuilt and restarted, up to five times.
-- **`mavis_worker`** (Python): the language models, hearing and voice, reached over `/tmp/mavis_worker.sock` (owner-only) with length-prefixed JSON.
+- **`mavis_worker`** (Python): the language models, hearing and voice, reached over a socket in the session's private runtime folder (`$XDG_RUNTIME_DIR/mavis/worker.sock`, owner-only) with length-prefixed JSON.
 - **`mavis-root`** (Rust, a system service run as root): updates, packages and snapshots, through typed operations only, on `/run/mavis/root.sock`.
 
 ---
@@ -75,7 +75,7 @@
 
 - Event bus with clean shutdown: `Ctrl+C` closes it, every subsystem stops, and working memory is saved.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
-- Hotkey socket `/tmp/mavis_hotkey.sock`: `scripts/toggle_listen.sh` switches listening, `scripts/stop_mavis.sh` closes MAVIS.
+- Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; `scripts/stop_mavis.sh` closes MAVIS.
 - The file watcher (`~/Downloads`, `~/Desktop`) feeds the context engine.
 
 ## Phase 3 — AI worker
