@@ -4,7 +4,7 @@
 //! skipped: no --nodeps, --overwrite or forced removal exists here.
 //! Reading an update first, and the distribution's news, are at the end.
 
-use crate::sentinel::packages::PackageManager;
+use crate::oversight::packages::PackageManager;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Manager {
@@ -597,8 +597,8 @@ pub mod news {
 
     /// The distribution's official news feed, by the package manager it uses.
     pub fn source() -> Option<(&'static str, &'static str)> {
-        match crate::sentinel::packages::PackageManager::detect() {
-            crate::sentinel::packages::PackageManager::Pacman => Some(("Arch news", "https://archlinux.org/feeds/news/")),
+        match crate::oversight::packages::PackageManager::detect() {
+            crate::oversight::packages::PackageManager::Pacman => Some(("Arch news", "https://archlinux.org/feeds/news/")),
             _ => None,
         }
     }
