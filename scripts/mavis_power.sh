@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # scripts/mavis_power.sh
-# One key for MAVIS: starts it when it isn't running, closes it when it is.
-# Closing is the same as Ctrl+C (memory saved, the worker stopped); if it
-# hasn't closed after 15 seconds, stop_mavis.sh ends it. Bind it to a key in
-# your compositor; the README shows how.
+# What the power key does, for binding in your compositor where the
+# desktop has no shortcuts portal for mavis-key: starts MAVIS when it isn't
+# running, closes it when it is. Closing is the same as Ctrl+C (memory saved,
+# the worker stopped); if it hasn't closed after 15 seconds, stop_mavis.sh
+# ends it.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(dirname "$here")"
