@@ -1055,7 +1055,7 @@ def main():
     # Only print() would reach the Rust log, and the STT diagnostics — how
     # much speech was found, which segments were dropped, each transcript's
     # confidence — would be invisible.
-    setup_logging()
+    setup_logging(load_config().get("logging.level", "INFO"))
     server = WorkerServer()
     asyncio.run(server.run())
 
