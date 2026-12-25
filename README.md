@@ -50,6 +50,7 @@ The installer:
 - uses Python 3.12 or 3.11 for MAVIS's own environment, fetching it into your home folder if your system only has a newer one;
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
 - looks at your processor, memory and graphics card, suggests the models and voice that fit, and downloads them;
+- asks where and how often to back up MAVIS's memory, and for the passphrase the backups are encrypted with;
 - builds MAVIS and adds a `mavis` command and a menu entry, and can start MAVIS when you log in.
 
 Then start it:
@@ -99,15 +100,36 @@ By default MAVIS listens all the time but answers only what's meant for it: say 
 
 Prefer push to talk? Set `listen_mode = "push"` under `[voice]` in `config/config.toml`.
 
-Bind a key to `scripts/toggle_listen.sh` to switch listening off and on (or to talk, in push-to-talk mode):
+### Keys
+
+MAVIS has keys of its own, bound in your compositor:
+
+| Script | Does |
+|--------|------|
+| `scripts/mavis_power.sh` | Starts MAVIS, or closes it (memory saved). One key for both |
+| `scripts/toggle_listen.sh` | Switches listening off and on (or talks, in push-to-talk mode) |
+| `scripts/stop_mavis.sh` | Ends it at once, if it stops responding |
+
+A laptop's Copilot key is a good one to use: on Linux it sends Super+Shift+F23, so Copilot+Q arrives as Super+Shift+Q. To see what yours sends, run `wev` (or `xev` on X11) and press it.
 
 ```
-niri      Mod+Space { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
-sway      bindsym $mod+space exec bash /path/to/MAVIS/scripts/toggle_listen.sh
-Hyprland  bind = SUPER, SPACE, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
+niri      Mod+Shift+Q { spawn "bash" "/path/to/MAVIS/scripts/mavis_power.sh"; }
+          Mod+Space   { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
+sway      bindsym $mod+Shift+q exec bash /path/to/MAVIS/scripts/mavis_power.sh
+          bindsym $mod+space exec bash /path/to/MAVIS/scripts/toggle_listen.sh
+Hyprland  bind = SUPER SHIFT, Q, exec, bash /path/to/MAVIS/scripts/mavis_power.sh
+          bind = SUPER, SPACE, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
 ```
 
-A laptop's Copilot key (Super+Shift+F23) makes a good hotkey. `scripts/stop_mavis.sh` closes MAVIS at once; it's worth a key of its own.
+If Super+Shift+Q already closes windows in your setup, pick another key for one of them. Ctrl+C closes MAVIS only when it runs in the foreground of a terminal.
+
+### Memory and backups
+
+MAVIS's memory (what it knows about you, your computer and your preferences) is kept in `~/.local/share/mavis/memory`, so reinstalling MAVIS never touches it. It's backed up as one encrypted file, daily or weekly as you chose, and the newest seven are kept. "Back up your memory" makes one now. To change the folder, how often, or the passphrase: `bash scripts/install.sh --backups`.
+
+To restore after a fresh install, put a backup file (`mavis-memory-….backup`) in `~/.local/share/mavis/` and start MAVIS. It opens it with the passphrase you set when installing (use the same one as before), or asks for it. The memory that was there is kept beside it, in `memory.before-restore-…`.
+
+To keep backups on GitHub, put one in a **private** repository yourself. They're encrypted, but MAVIS never uploads anything.
 
 ### The orb
 
@@ -127,7 +149,7 @@ The orb floats above your windows on every workspace and never takes focus. Drag
 MAVIS can act on your computer, so its limits are built into its code. The language model can't argue its way past them.
 
 - **You see it first.** A command that changes anything is asked about in its own words, shown whole, never described for it. Anything risky opens the bubble: your words, every file with its size or the exact command, and why it's asking. Going ahead takes a click.
-- **Nothing is ever deleted.** Deleting means moving to the Trash, where it can be restored, and only what you named. Settings and app data are asked about first. Keys, passwords, browser profiles, project history and MAVIS's own memory are never touched.
+- **Nothing is ever deleted.** Deleting means moving to the Trash, where it can be restored, and only what you named. Settings and app data are asked about first. Keys, passwords, browser profiles, project history and MAVIS's own memory and its backups are never touched.
 - **Your home folder only.** Commands can't change anything outside it, and they run in a sandbox with no internet unless they need it. Administrator commands are only for the system's own tools, and never delete, overwrite or run a script. Code that can't be read first, such as a download piped into a shell, never runs.
 - **Disks and boot are only looked at.** Partitions, filesystems and the boot loader are never changed by MAVIS.
 - **Snapshots are kept safe.** MAVIS can list them and make new ones. It deletes one only by its exact name, never the newest or the only one, after you say yes, and checks afterwards that nothing else went. It never restores one.
@@ -146,11 +168,11 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 - **Private places stay private.** Keys, passwords, history and browser profiles are only read when you agree. The clipboard is never read.
 - **Your browser stays yours.** MAVIS opens it and controls what's playing in it, but never sees your tabs, pages or accounts.
 - **Speech not meant for MAVIS is forgotten** as soon as it's heard.
-- **Your memory is yours:** stored in SQLite on your machine, in the `memory` folder.
+- **Your memory is yours:** stored in SQLite on your machine, in `~/.local/share/mavis/memory`. Backups are encrypted with your passphrase (AES-256, through gpg) and stay where you chose.
 
 ## Configuration
 
-Everything is set in `config/config.toml`:
+Everything is set in `config/config.toml`. Your own choices are kept in `~/.config/mavis/config`, so they outlast a reinstall: the models in `chosen.toml`, backups in `settings.toml`.
 
 | Section | Sets |
 |---------|------|
@@ -163,6 +185,7 @@ Everything is set in `config/config.toml`:
 | `[sentinel]` | The System Sentinel |
 | `[media]`, `[web]` | The sites used for playing media and searching |
 | `[persona]` | Its short "on it" lines |
+| `[backup]` | Where memory backups go (`folder`) and how often (`every`: `daily`, `weekly` or `never`), in `settings.toml` |
 
 To change the models or the voice, run the installer again, or `python -m mavis.choose` in MAVIS's environment (`.venv`). A few settings can also be set for one run:
 
@@ -186,6 +209,8 @@ To change the models or the voice, run the installer again, or `python -m mavis.
 **Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the install line again so it builds for the card, and see `[card]` in the configuration.
 
 **A video opens but doesn't play.** Allow autoplay for that site in your browser.
+
+**A backup wasn't made.** The log says why. Usually no passphrase is set: run `bash scripts/install.sh --backups`.
 
 **The log says commands run without a sandbox.** Install `bubblewrap` from your distribution (on Arch it can go with Flatpak): `sudo pacman -S bubblewrap`, `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
 
