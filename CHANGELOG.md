@@ -199,6 +199,9 @@ What changed in MAVIS, and why, in plain words.
 - **A restart starts a fresh conversation** with an empty screen. Facts you stated, summaries and projects carry over.
 - **Recall gives the model only facts you stated about yourself.** Your name is learned only when you actually say it.
 - **"What was I doing yesterday?"** is answered from memory of that time.
+- **Memory lives outside the repository,** in `~/.local/share/mavis/memory`, so reinstalling or cleaning the clone never loses it. Memory in the repository's old `memory` folder is moved there once.
+- **Encrypted backups.** The installer asks where and how often (daily, weekly or never) and for a passphrase, kept in the system keyring. Each backup is one gpg file (AES-256), the databases copied whole while MAVIS runs; the newest seven are kept, and nothing else in the folder is touched. "Back up your memory" makes one now; `install.sh --backups` changes the settings.
+- **Restoring is putting a file back.** A backup dropped in `~/.local/share/mavis/` is restored at start. What was there is kept in `memory.before-restore-…`, and a backup that can't be opened changes nothing. Keeping backups on GitHub is yours to do; MAVIS never uploads them.
 
 **Fixed:**
 - Days were UTC days, not yours. "What was I doing today?" missed the first hours after your midnight (five and three-quarters at UTC+5:45, ten in Brisbane), because a window on your clock was compared as text with times stored in UTC. A day's summary also covered the wrong hours, and left out its last second. Both use your own midnight now.
@@ -417,6 +420,9 @@ The yes/no word lists were replaced by the model.
 
 ### Reliability
 
+**Now:**
+- **One key starts and closes MAVIS:** `scripts/mavis_power.sh`, bound in your compositor (Copilot+Q on a laptop that has the key). Closing is graceful, like Ctrl+C, with `scripts/stop_mavis.sh` as the fallback after 15 seconds. Ctrl+C only closed it from its own terminal, and pressing it there for anything else closed MAVIS.
+
 **Fixed:**
 - The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
 - `[logging] level` did nothing: the worker always logged at INFO. It's applied now, and a mistyped level is told and taken as INFO instead of stopping the worker.
@@ -443,6 +449,7 @@ The yes/no word lists were replaced by the model.
 
 **Now:**
 - **One line installs MAVIS:** `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` (run again, it updates it) and runs the installer, asking its questions at the terminal; `bash scripts/install.sh` does the same from a clone. The installer works on Arch, Debian, Ubuntu, Fedora and openSUSE. It installs the system packages and Rust if needed, finds a Python the voice supports, builds the model runtime for the graphics card (CUDA where the toolkit is installed, Vulkan for other and older cards, the processor otherwise), installs the processor-only PyTorch for the voice, which runs on the processor (several GB smaller than the standard one), runs the chooser, builds MAVIS, and adds a `mavis` command, a menu entry and, if wanted, a start at login. Run again, it keeps what's already done and the models already chosen; `--uninstall` removes the command, entry, autostart and root service.
+- **Your settings outlast a reinstall:** the installer writes backups to `~/.config/mavis/config/settings.toml`, beside the models in `chosen.toml`. MAVIS reads `chosen.toml`, then `settings.toml`, then `config/config.toml`.
 - **The root service** is offered by the installer: `mavis-root`, installed root-owned in `/usr/local/lib/mavis` with a system service, answering only your user.
 
 **Fixed:**
