@@ -352,15 +352,20 @@ PY
     cat >"$LAUNCHER" <<EOF
 #!/usr/bin/env bash
 # Starts MAVIS. Written by scripts/install.sh.
-cd "$REPO/mavis_core"
+cd "$REPO/mavis_core" || exit 1
 export MAVIS_PYTHON_PATH="$VENV/bin/python"
 export PATH="$VENV/bin:\$PATH"
 export RUST_LOG="\${RUST_LOG:-info}"
 if [ -t 1 ]; then
     exec "$REPO/mavis_core/target/release/mavis_core" "\$@"
 fi
-# Started from the menu or at login: the log goes to a file.
-exec "$REPO/mavis_core/target/release/mavis_core" "\$@" >>"$REPO/logs/mavis.log" 2>&1
+# Started from the menu or at login: the log goes to a file, which starts
+# afresh past 20 MB (the one before is kept as mavis.log.old).
+log="$REPO/logs/mavis.log"
+if [ -f "\$log" ] && [ "\$(stat -c %s "\$log")" -gt 20971520 ]; then
+    mv -f "\$log" "\$log.old"
+fi
+exec "$REPO/mavis_core/target/release/mavis_core" "\$@" >>"\$log" 2>&1
 EOF
     chmod +x "$LAUNCHER"
 
