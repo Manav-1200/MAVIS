@@ -179,6 +179,7 @@ What changed in MAVIS, and why, in plain words.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
 **Fixed:**
+- Piper had no time limit: one that hung kept MAVIS silent for the rest of the run. It's stopped after a minute now.
 - Piper not found unless MAVIS was started from inside its own environment: both the core and the worker looked for it only on PATH, while the Piper that comes with the worker is in the worker's environment. They look there first now.
 - Lists cut to their first item: each numbered line counted as a sentence, so nine updates became one. A list is now said whole, as one sentence ("a, b and c").
 - Arrows read out ("46.2-3 → 46.2-4"): they're now said as "to".
