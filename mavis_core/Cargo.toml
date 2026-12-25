@@ -41,3 +41,8 @@ opt-level = 3
 # never takes focus. Falls back to the minifb window where unavailable.
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "0.21", default-features = false }
+# MAVIS's power key (src/bin/mavis-key.rs): the desktop's global-shortcuts
+# portal on Wayland, a key grab on X11.
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts"] }
+futures-util = "0.3"
+x11rb = "0.14"
