@@ -73,9 +73,10 @@
 
 ## Phases 1–2 — Foundation and runtime
 
-- Event bus with clean shutdown: `scripts/mavis_power.sh` (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved. The same script starts it.
+- Event bus with clean shutdown: the power key (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved.
+- The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. Super+Shift+Q (Copilot+Q) by default, Control+Option+Q on macOS, `[keys] power` in `settings.toml`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
-- Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; `scripts/mavis_power.sh` sends `quit`; `scripts/stop_mavis.sh` ends MAVIS at once.
+- Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; the power key sends `quit`; `scripts/stop_mavis.sh` ends MAVIS at once.
 - The file watcher (`~/Downloads`, `~/Desktop`) feeds the context engine.
 
 ## Phase 3 — AI worker
@@ -283,6 +284,8 @@ Built and tested, but not yet run on real hardware:
 - Phases 8.10–8.13: sealed plans, the files list, boot records and checks, the root service and its terminal, update risks, the news.
 - Phase 8.5: Sentinel speaking, privilege surfaces, integrity and advisories; Windows and macOS.
 - Barge-in on real speakers; calendar events; daily summaries across a day boundary.
+- Phase 7: memory moved out of the repository, backups with the keyring's passphrase, restoring a dropped backup.
+- Phases 1–2: the power key through the Wayland shortcuts portal (niri with Dux Shell); the X11 grab has been tried on a virtual display.
 
 ---
 
@@ -324,8 +327,8 @@ Core skills:
 ## Phase 12 — Cross-platform
 
 - **Models by task:** chat, code and vision each to the model that suits it, from a local registry, benchmarked on the machine.
-- **Windows:** window tracking through Win32, voice and hearing as on Linux.
-- **macOS:** the accessibility API for windows, voice and hearing as on Linux.
+- **Windows:** window tracking through Win32, voice and hearing as on Linux; the power key through `RegisterHotKey` (Win+Shift+Q, Copilot+Q).
+- **macOS:** the accessibility API for windows, voice and hearing as on Linux; the power key through `RegisterEventHotKey` (Control+Option+Q).
 - The platform traits (`AudioCapture`, `WindowTracker`, `ScreenGrabber`) filled in per OS; the root service's operations for each OS's own package and backup tools.
 - **Personality kept in data,** shaping tone, humour and length, surviving model changes, and adapting to what the user prefers.
 
