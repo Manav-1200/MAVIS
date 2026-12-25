@@ -51,7 +51,7 @@ The installer:
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
 - looks at your processor, memory and graphics card, suggests the models and voice that fit, and downloads them;
 - asks where and how often to back up MAVIS's memory, and for the passphrase the backups are encrypted with;
-- builds MAVIS and adds a `mavis` command and a menu entry, and can start MAVIS when you log in.
+- builds MAVIS and adds a `mavis` command, a menu entry and the power key, and can start MAVIS when you log in.
 
 Then start it:
 
@@ -102,26 +102,24 @@ Prefer push to talk? Set `listen_mode = "push"` under `[voice]` in `config/confi
 
 ### Keys
 
-MAVIS has keys of its own, bound in your compositor:
+**The power key** starts MAVIS when it's off and closes it when it's on, like a power button, with memory saved: **Super+Shift+Q** on Linux and Windows, which is what a laptop's **Copilot+Q** sends, and **Control+Option+Q** on macOS. The installer sets it up; on Wayland your desktop asks once to allow it, and may let you pick another key there. To use another key, set `power = "Ctrl+Alt+M"` (any letter, digit or F-key, with Super, Ctrl or Alt) under `[keys]` in `~/.config/mavis/config/settings.toml`. If Super+Shift+Q already closes windows in your setup, pick another one.
+
+On Wayland the key goes through the desktop's shortcuts portal: KDE, GNOME 48 or later, Hyprland, and a recent niri with Dux Shell (DMS 2.2 or later) or GNOME Settings. Where there's none, the log says so; bind `scripts/mavis_power.sh` in your compositor instead, which does the same. Like the rest of MAVIS, the power key is for Linux today; on Windows and macOS it's planned.
+
+Two more you can bind yourself:
 
 | Script | Does |
 |--------|------|
-| `scripts/mavis_power.sh` | Starts MAVIS, or closes it (memory saved). One key for both |
 | `scripts/toggle_listen.sh` | Switches listening off and on (or talks, in push-to-talk mode) |
 | `scripts/stop_mavis.sh` | Ends it at once, if it stops responding |
 
-A laptop's Copilot key is a good one to use: on Linux it sends Super+Shift+F23, so Copilot+Q arrives as Super+Shift+Q. To see what yours sends, run `wev` (or `xev` on X11) and press it.
-
 ```
-niri      Mod+Shift+Q { spawn "bash" "/path/to/MAVIS/scripts/mavis_power.sh"; }
-          Mod+Space   { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
-sway      bindsym $mod+Shift+q exec bash /path/to/MAVIS/scripts/mavis_power.sh
-          bindsym $mod+space exec bash /path/to/MAVIS/scripts/toggle_listen.sh
-Hyprland  bind = SUPER SHIFT, Q, exec, bash /path/to/MAVIS/scripts/mavis_power.sh
-          bind = SUPER, SPACE, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
+niri      Mod+Space { spawn "bash" "/path/to/MAVIS/scripts/toggle_listen.sh"; }
+sway      bindsym $mod+space exec bash /path/to/MAVIS/scripts/toggle_listen.sh
+Hyprland  bind = SUPER, SPACE, exec, bash /path/to/MAVIS/scripts/toggle_listen.sh
 ```
 
-If Super+Shift+Q already closes windows in your setup, pick another key for one of them. Ctrl+C closes MAVIS only when it runs in the foreground of a terminal.
+Ctrl+C closes MAVIS only when it runs in the foreground of a terminal.
 
 ### Memory and backups
 
@@ -172,7 +170,7 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 
 ## Configuration
 
-Everything is set in `config/config.toml`. Your own choices are kept in `~/.config/mavis/config`, so they outlast a reinstall: the models in `chosen.toml`, backups in `settings.toml`.
+Everything is set in `config/config.toml`. Your own choices are kept in `~/.config/mavis/config`, so they outlast a reinstall: the models in `chosen.toml`, backups and the power key in `settings.toml`.
 
 | Section | Sets |
 |---------|------|
@@ -186,6 +184,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 | `[media]`, `[web]` | The sites used for playing media and searching |
 | `[persona]` | Its short "on it" lines |
 | `[backup]` | Where memory backups go (`folder`) and how often (`every`: `daily`, `weekly` or `never`), in `settings.toml` |
+| `[keys]` | The power key (`power`), in `settings.toml` |
 
 To change the models or the voice, run the installer again, or `python -m mavis.choose` in MAVIS's environment (`.venv`). A few settings can also be set for one run:
 
@@ -209,6 +208,8 @@ To change the models or the voice, run the installer again, or `python -m mavis.
 **Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the install line again so it builds for the card, and see `[card]` in the configuration.
 
 **A video opens but doesn't play.** Allow autoplay for that site in your browser.
+
+**The power key does nothing.** Run `journalctl --user -u mavis-key` to see why. Usually the desktop has no shortcuts portal, or another program has the key: set another under `[keys]`, or bind `scripts/mavis_power.sh` in your compositor.
 
 **A backup wasn't made.** The log says why. Usually no passphrase is set: run `bash scripts/install.sh --backups`.
 
