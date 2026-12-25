@@ -15,8 +15,11 @@ REPO_URL="${MAVIS_REPO_URL:-https://github.com/Manav-1200/MAVIS.git}"
 HOME_DIR="${MAVIS_HOME:-$HOME/.local/share/mavis/MAVIS}"
 BIN="$HOME/.local/bin"
 LAUNCHER="$BIN/mavis"
-DESKTOP="$HOME/.local/share/applications/mavis.desktop"
+# Named by MAVIS's app id, which the desktop's shortcuts portal goes by.
+DESKTOP="$HOME/.local/share/applications/io.github.Manav1200.MAVIS.desktop"
+OLD_DESKTOP="$HOME/.local/share/applications/mavis.desktop"
 SERVICE="$HOME/.config/systemd/user/mavis.service"
+KEY_SERVICE="$HOME/.config/systemd/user/mavis-key.service"
 RUST_MIN="1.85"
 # The voice (Kokoro) is published for Python 3.10 to 3.12 only.
 PYTHON_VERSIONS=(3.12 3.11)
@@ -43,13 +46,15 @@ ask_yes() { # ask_yes "question" default(y|n)
 version_ok() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
 
 uninstall() {
-    say "Removing the mavis command, menu entry and autostart"
-    if [ -f "$SERVICE" ]; then
-        systemctl --user disable --now mavis.service 2>/dev/null || true
-        rm -f "$SERVICE"
-        systemctl --user daemon-reload 2>/dev/null || true
-    fi
-    rm -f "$LAUNCHER" "$DESKTOP"
+    say "Removing the mavis command, menu entry, power key and autostart"
+    for unit in "$SERVICE" "$KEY_SERVICE"; do
+        if [ -f "$unit" ]; then
+            systemctl --user disable --now "$(basename "$unit")" 2>/dev/null || true
+            rm -f "$unit"
+        fi
+    done
+    systemctl --user daemon-reload 2>/dev/null || true
+    rm -f "$LAUNCHER" "$DESKTOP" "$OLD_DESKTOP"
     if [ -f "$ROOT_UNIT" ] || [ -f "$ROOT_BIN" ]; then
         say "Removing the root service (you may be asked for your password)"
         sudo systemctl disable --now mavis-root.service 2>/dev/null || true
@@ -166,13 +171,17 @@ setup_backups() {
         fi
     fi
     mkdir -p "$(dirname "$SETTINGS")" "$folder"
-    cat >"$SETTINGS" <<EOF
-# Your own MAVIS settings, kept across reinstalls. Written by scripts/install.sh.
-[backup]
-folder = "$folder"
-# daily, weekly or never
-every = "$every"
-EOF
+    # Only [backup] is written again; anything else set there stays.
+    local rest=""
+    [ -f "$SETTINGS" ] && rest="$(awk '/^\[/{skip=($0=="[backup]")} !skip' "$SETTINGS" | grep -v '^# Your own MAVIS settings' || true)"
+    {
+        echo "# Your own MAVIS settings, kept across reinstalls. Written by scripts/install.sh."
+        echo "[backup]"
+        echo "folder = \"$folder\""
+        echo "# daily, weekly or never"
+        echo "every = \"$every\""
+        [ -n "$rest" ] && printf '\n%s\n' "$rest"
+    } >"$SETTINGS.partial" && mv "$SETTINGS.partial" "$SETTINGS"
     echo "Backups: $every, into $folder."
 }
 
@@ -447,6 +456,7 @@ exec "$REPO/mavis_core/target/release/mavis_core" "\$@" >>"\$log" 2>&1
 EOF
     chmod +x "$LAUNCHER"
 
+    rm -f "$OLD_DESKTOP"
     cat >"$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
@@ -482,6 +492,32 @@ EOF
         fi
     fi
 
+    # The power key: a small program from login that only listens for it.
+    if have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
+        if [ -f "$KEY_SERVICE" ] || ask_yes "Use MAVIS's power key (Super+Shift+Q, which is Copilot+Q) to start and close it?" y; then
+            mkdir -p "$(dirname "$KEY_SERVICE")"
+            cat >"$KEY_SERVICE" <<EOF
+[Unit]
+Description=MAVIS power key
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=$REPO/mavis_core/target/release/mavis-key
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+            systemctl --user daemon-reload
+            systemctl --user enable mavis-key.service >/dev/null 2>&1
+            # Restarted, so an update's new program is the one listening.
+            systemctl --user restart mavis-key.service 2>/dev/null \
+                || echo "The power key starts at your next login."
+        fi
+    fi
+
     case ":$PATH:" in
         *":$BIN:"*) ;;
         *) warn "$BIN isn't on your PATH yet: add it in your shell's settings, or run $LAUNCHER." ;;
@@ -492,8 +528,8 @@ EOF
 Start it with:  mavis
 Then say:       "Mavis, what can you do?"
 
-Keys to bind in your compositor (the README shows how):
-    bash $REPO/scripts/mavis_power.sh     starts MAVIS, or closes it
+The power key (Super+Shift+Q, which is Copilot+Q) starts and closes MAVIS.
+Your desktop may ask once to allow it. Keys you can bind in your compositor:
     bash $REPO/scripts/toggle_listen.sh   switches listening off and on
     bash $REPO/scripts/stop_mavis.sh      ends it at once, if it stops responding
 EOF
