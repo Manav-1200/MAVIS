@@ -73,9 +73,9 @@
 
 ## Phases 1–2 — Foundation and runtime
 
-- Event bus with clean shutdown: `Ctrl+C` closes it, every subsystem stops, and working memory is saved.
+- Event bus with clean shutdown: `scripts/mavis_power.sh` (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved. The same script starts it.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
-- Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; `scripts/stop_mavis.sh` closes MAVIS.
+- Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; `scripts/mavis_power.sh` sends `quit`; `scripts/stop_mavis.sh` ends MAVIS at once.
 - The file watcher (`~/Downloads`, `~/Desktop`) feeds the context engine.
 
 ## Phase 3 — AI worker
@@ -127,6 +127,8 @@
 - Days are summed up by an hourly check for days not yet summarised.
 - "What was I doing yesterday?" is answered from that period.
 - Older conversation is folded into a running summary.
+- Memory is in `~/.local/share/mavis/memory` (`MAVIS_DATA_DIR` moves it), outside the repository.
+- Backups: one gpg-encrypted file each (`memory/backup.rs`), on the schedule in `settings.toml` (`[backup] folder`, `every`), checked hourly; the newest seven of its own are kept. The passphrase comes from the keyring (`secret-tool`, service `mavis`, purpose `backup`) or `~/.config/mavis/backup-passphrase` (0600). A `mavis-memory-*.backup` in `~/.local/share/mavis/` is restored at start, the old memory moved aside.
 
 ## Phase 8 — Safety
 
