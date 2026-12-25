@@ -3013,7 +3013,9 @@ impl Planner {
                     }
                 }
 
-                match store.recall_between(&start.to_rfc3339(), &end.to_rfc3339(), 12) {
+                // Stored in UTC, and compared as text: the window must be too.
+                let utc = |t: chrono::DateTime<chrono::Local>| t.with_timezone(&chrono::Utc).to_rfc3339();
+                match store.recall_between(&utc(start), &utc(end), 12) {
                     Ok(memories) if !memories.is_empty() => {
                         let lines: Vec<String> = memories
                             .iter()
