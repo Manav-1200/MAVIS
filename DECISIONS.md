@@ -47,6 +47,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **Unix socket with length-prefixed JSON** between core and worker. Local only by construction, several connections at once, no extra dependencies. The socket is owner-only.
 - **Each request to the worker goes on its own connection, side by side.** The core used to send one and wait for its answer before the next, so a "stop" or a look-up queued behind a reply being worked out. The worker orders the model's own work, and a summary gives way to a reply.
 - **Leaving never waits.** On Ctrl+C the worker ends first (a model mid-reply or unloading kept MAVIS up), everything is out within three seconds, and a second Ctrl+C leaves at once. `scripts/stop_mavis.sh` ends it from outside, for a key binding.
+- **MAVIS has its own key, not Ctrl+C.** Ctrl+C is pressed all day in terminals; a MAVIS that's always on can't be closed by it. One key (`scripts/mavis_power.sh`, Copilot+Q suggested) starts MAVIS and closes it the same graceful way. The compositor binding is left to you: MAVIS never edits its config.
 - **Every subsystem is supervised.** A panic in a spawned task used to silently end that subsystem while the orb kept animating. Now it's logged and the subsystem rebuilt, up to five times.
 - **Strings are cut at character boundaries** (`util::truncate_bytes`). Byte slicing panicked on curly apostrophes and accents in transcripts.
 - **Linux first, never Linux only** (December 2026). MAVIS is for Linux, Windows and macOS. Linux is built and tested first; every new feature goes behind an interface the other two can fill in (Phase 12), rather than being built around something only Linux has.
@@ -148,6 +149,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **Learning from use waits for real history.** Routine detection needs months of behaviour; with days, a pattern detector finds confident nonsense. The entity graph is the data it will start from (Phase 8.6).
 - **No spaCy.** Entities come from what the context layer knows for certain: repo names, app ids, file names.
 - **Context polls stay out of the conversation**, so the 2-second window updates can't push it out.
+- **Memory lives outside the repository, and backs itself up.** Reinstalling (or a system restore) once lost everything MAVIS had learned. Memory is in `~/.local/share/mavis/memory`; backups are one encrypted file each, made on a schedule rather than at shutdown, which can be cut short. Restoring is putting a file in a folder and starting MAVIS: what was there is moved aside, never overwritten. Backups are encrypted (gpg, AES-256) with a passphrase in the keyring because they hold everything MAVIS knows about you; that's also what makes a private GitHub repository a safe place for one. MAVIS never uploads them: you do. The models aren't backed up (they download again), and neither is this computer's model choice.
 - **The clipboard is never read.** Private places (keys, passwords, keyrings, history, browser profiles) are asked about first, even to read.
 
 ---
