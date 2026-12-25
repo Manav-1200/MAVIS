@@ -196,12 +196,13 @@ impl RecallStore {
     /// Memories from a single day worth consolidating. Filters out the
     /// low-value chatter so the summary is built from things that mattered.
     pub fn memories_for_day(&self, date: &str, min_importance: i64) -> Result<Vec<Memory>> {
-        let start = format!("{}T00:00:00+00:00", date);
-        let end = format!("{}T23:59:59+00:00", date);
+        let Some((start, end)) = day_bounds(date, &chrono::Local) else {
+            return Ok(Vec::new());
+        };
         let mut stmt = self.conn.prepare(
             "SELECT text, role, timestamp, importance
              FROM memory_fts
-             WHERE timestamp >= ?1 AND timestamp <= ?2 AND importance >= ?3
+             WHERE timestamp >= ?1 AND timestamp < ?2 AND importance >= ?3
              ORDER BY timestamp ASC",
         )?;
         let rows = stmt.query_map(params![start, end, min_importance], |row| {
@@ -317,4 +318,31 @@ fn score_importance(role: &str, text: &str) -> i64 {
     }
 
     5
+}/// A day on the user's own clock as the UTC times memories are stored in:
+/// its local midnight, and the next one. A day in UTC would start hours
+/// early or late wherever the user lives.
+pub fn day_bounds<Tz: chrono::TimeZone>(date: &str, zone: &Tz) -> Option<(String, String)> {
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let midnight = |d: chrono::NaiveDate| {
+        d.and_hms_opt(0, 0, 0)?.and_local_timezone(zone.clone()).earliest().map(|t| t.with_timezone(&chrono::Utc).to_rfc3339())
+    };
+    Some((midnight(day)?, midnight(day.succ_opt()?)?))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A day is the user's own: at UTC+5:45, 24 December starts at 18:15 UTC
+    /// the day before, and a memory from 01:00 local that morning is in it.
+    #[test]
+    fn a_day_is_on_the_users_clock() {
+        let zone = chrono::FixedOffset::east_opt(5 * 3600 + 45 * 60).unwrap();
+        let (start, end) = day_bounds("2026-12-24", &zone).unwrap();
+        assert_eq!((start.as_str(), end.as_str()), ("2026-12-23T18:15:00+00:00", "2026-12-24T18:15:00+00:00"));
+        let early = "2026-12-23T19:15:00.250+00:00";
+        assert!(early >= start.as_str() && early < end.as_str());
+        assert!(day_bounds("not a day", &zone).is_none());
+    }
 }
