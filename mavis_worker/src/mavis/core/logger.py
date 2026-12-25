@@ -1,3 +1,4 @@
+# mavis_worker/src/mavis/core/logger.py
 """
 Application logging.
 
@@ -17,15 +18,16 @@ from __future__ import annotations
 import logging
 
 
-def setup_logging() -> None:
+def setup_logging(level: str = "INFO") -> None:
     """
-    Configure the application's logging system.
+    Configure the application's logging system, at the level set in
+    [logging] (INFO when it isn't one).
 
     This function should only be called once during startup.
     """
 
     logging.basicConfig(
-        level=logging.INFO,
+        level=getattr(logging, str(level).upper(), logging.INFO),
         format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
         datefmt="%H:%M:%S",
     )
