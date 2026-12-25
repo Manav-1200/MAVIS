@@ -184,6 +184,18 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 
+/// Closing asked for from outside (the power key): MAVIS shuts down as on
+/// Ctrl+C, memory saved.
+static QUIT: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+
+pub fn request_quit() {
+    QUIT.get_or_init(tokio::sync::Notify::new).notify_one();
+}
+
+pub async fn quit_requested() {
+    QUIT.get_or_init(tokio::sync::Notify::new).notified().await;
+}
+
 /// MAVIS's own folder for its sockets, in the private runtime folder,
 /// never the shared /tmp: there another user could put a socket first and
 /// answer in the worker's place.
