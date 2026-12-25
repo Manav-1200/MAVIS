@@ -108,6 +108,7 @@ What changed in MAVIS, and why, in plain words.
 8. **Models chosen, not written in (December 2026).** Model files, download links and fallbacks were in the code. They're now a list in `config/models.toml`, and the choice, including one model or two, is made with `python -m mavis.choose`.
 
 **Fixed:**
+- A model download the server reported as already whole was taken as whole even when the piece on disk wasn't that file's size. It's checked against the size now, and started again if it doesn't match.
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
 - The work model running mostly on the processor: two language models and the voice didn't fit on a 6 GB card.
 - Simple questions staying slow after a long job: the work model now leaves 90 seconds after its last job, and the quick model is loaded again right then, not at your next request.
@@ -199,6 +200,7 @@ What changed in MAVIS, and why, in plain words.
 - **"What was I doing yesterday?"** is answered from memory of that time.
 
 **Fixed:**
+- Days were UTC days, not yours. "What was I doing today?" missed the first hours after your midnight (five and three-quarters at UTC+5:45, ten in Brisbane), because a window on your clock was compared as text with times stored in UTC. A day's summary also covered the wrong hours, and left out its last second. Both use your own midnight now.
 - A fresh start answering with the last session's conversation, clipboard and windows.
 - Recall feeding back old commands, your own questions, and MAVIS's own guesses as if they were facts.
 - "The user's name is Using" (and "Sorry", "Not"…).
