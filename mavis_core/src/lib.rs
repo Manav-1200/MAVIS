@@ -17,3 +17,4 @@ pub mod oversight;
 pub mod stt;
 pub mod util;
 pub mod listen;
+pub mod power;
