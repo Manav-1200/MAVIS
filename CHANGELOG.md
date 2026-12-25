@@ -421,7 +421,7 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Now:**
-- **One key starts and closes MAVIS:** `scripts/mavis_power.sh`, bound in your compositor (Copilot+Q on a laptop that has the key). Closing is graceful, like Ctrl+C, with `scripts/stop_mavis.sh` as the fallback after 15 seconds. Ctrl+C only closed it from its own terminal, and pressing it there for anything else closed MAVIS.
+- **The power key starts and closes MAVIS,** like a power button: Super+Shift+Q, which is Copilot+Q (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
 - The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
@@ -465,7 +465,7 @@ The yes/no word lists were replaced by the model.
 - **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener, the browser-tab context and the `browser` line in `[context]`. MAVIS knows what's playing in a browser, not its tabs or pages.
 
 ### Known issues
-- **Not yet run on hardware:** the shared graphics card, "stop" without the model, requests to the worker side by side, the faster shutdown, small jobs on the quick model, reading a program's help, apps known by their desktop entries, seeking in media, the December safety rules, sealed plans, boot checks, the root service and its terminal, update risks and the news. The full list is in PHASES, "Waiting for a hardware run".
+- **Not yet run on hardware:** the shared graphics card, "stop" without the model, requests to the worker side by side, the faster shutdown, small jobs on the quick model, reading a program's help, apps known by their desktop entries, seeking in media, the December safety rules, sealed plans, boot checks, the root service and its terminal, update risks and the news, memory backups and restoring, and the power key through a Wayland portal (it's been tried on X11). The full list is in PHASES, "Waiting for a hardware run".
 - **The first look-up has no location yet:** where you are is found during it, so its search words can't include your city. Later look-ups can.
 - **Windows and workspaces are fully handled on niri and Mango only:** Hyprland and Sway in part, X11 desktops barely, GNOME and KDE Plasma on Wayland not at all (PHASES, Phase 8.6).
 - **Run day to day only on Arch so far;** the installer has been tried on Ubuntu 24.04, and Mint, Debian, Fedora and openSUSE are still to be checked (PHASES, Phase 8.6).
