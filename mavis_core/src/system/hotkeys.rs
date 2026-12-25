@@ -1,7 +1,7 @@
 // mavis_core/src/system/hotkeys.rs
 // Wayland-compatible hotkey activation via Unix domain socket.
 // Bind a key to scripts/toggle_listen.sh, which writes "toggle_listen" here;
-// scripts/mavis_power.sh writes "quit" to close MAVIS.
+// the power key (mavis-key, or scripts/mavis_power.sh) writes "quit" to close MAVIS.
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
