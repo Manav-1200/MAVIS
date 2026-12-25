@@ -51,13 +51,13 @@ class AppConfig:
         return self._data
 
     def load(self) -> None:
-        if not self._config_path.exists():
-            self._data = self._default_config()
-            return
-
         try:
-            with self._config_path.open("rb") as file:
-                self._data = tomllib.load(file)
+            if self._config_path.exists():
+                with self._config_path.open("rb") as file:
+                    self._data = tomllib.load(file)
+            else:
+                self._data = self._default_config()
+            # This computer's chosen models, with or without the settings file.
             if CHOSEN.exists():
                 with CHOSEN.open("rb") as file:
                     for section, values in tomllib.load(file).items():
@@ -84,7 +84,6 @@ class AppConfig:
     @staticmethod
     def _default_config() -> dict[str, Any]:
         return {
-            "application": {"debug": False},
             "logging": {"level": "INFO"},
             # The same settings as config/config.toml, for when that file is
             # missing; the models are chosen with `python -m mavis.choose`.
@@ -98,22 +97,27 @@ class AppConfig:
                 "n_ctx": 8192,
                 "n_gpu_layers": -1,
                 "think": True,
-                "verbose": False,
             },
             "worker": {
                 "idle_timeout": 1800,
                 "work_idle_timeout": 90,
             },
-            "stt": {"engine": "whisper", "model": "small.en", "device": "auto"},
+            "stt": {"engine": "parakeet", "model": "small.en", "device": "auto"},
             "voice_out": {"device": "cpu", "engine": "kokoro"},
             "card": {"mode": "free", "budget_mb": 0, "reserve_mb": 1024, "release_after": 60},
         }
 
     def _validate(self) -> None:
+        # A mistyped level is told and set to INFO: it never stops the worker.
         valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
-        level = self.get("logging.level")
+        level = str(self.get("logging.level", "INFO")).upper()
         if level not in valid_levels:
-            raise ConfigurationError(f"Invalid logging level: {level}")
+            print(
+                f"[worker] [logging] level {level!r} isn't one of {sorted(valid_levels)}; using INFO",
+                flush=True,
+            )
+            level = "INFO"
+        self._data.setdefault("logging", {})["level"] = level
 
 
 def load_config() -> AppConfig:
