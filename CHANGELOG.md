@@ -415,6 +415,10 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Fixed:**
+- The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
+- `[logging] level` did nothing: the worker always logged at INFO. It's applied now, and a mistyped level is told and taken as INFO instead of stopping the worker.
+- Without `config/config.toml`, the worker ignored the models chosen for this computer, so it had none to answer with. The choice is read either way now.
+- The log file of a MAVIS started from the menu or at login grew without end. It starts afresh past 20 MB, keeping the one before.
 - Root-service jobs held up everything else: while an update ran, opening an app or changing the volume waited for all of it. They run beside other actions now; the service keeps its own jobs one at a time.
 - Working memory written straight over itself: MAVIS ended mid-write (`scripts/stop_mavis.sh` at the wrong moment) left half a file, and the name you'd told it was lost. It's written beside and moved into place.
 - A saved location that wasn't whole stopped look-ups online with an error.
@@ -446,7 +450,7 @@ The yes/no word lists were replaced by the model.
 - **Every phrase list for understanding requests:** command tables, yes/no words, time phrases, request filters and hallucination lists.
 - **App and site names in code,** and run history in comments and test data.
 - **Hand-written look-ups,** replaced by commands the model writes.
-- **Leftover scripts:** `scripts/ensure_piper_voices.sh` (the chooser downloads Piper's voice) and `test_worker_direct.py`.
+- **Leftover scripts and settings:** `scripts/ensure_piper_voices.sh` (the chooser downloads Piper's voice), `test_worker_direct.py`, `requirements.txt`, `config/default.toml` (never read), and settings nothing read: `[application]`, `[ui] theme`, `[ai] provider`, `[model] verbose`.
 - **Dead code:** `episodic.db` (an existing `memory/episodic.db` can be deleted), `PermanentStore`, `SessionStore`, duplicate Python VAD and microphone code, and unused platform traits.
 - **Browser control:** an extension for seeing and switching tabs was built and taken out again, with the unfinished browser listener, the browser-tab context and the `browser` line in `[context]`. MAVIS knows what's playing in a browser, not its tabs or pages.
 
