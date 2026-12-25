@@ -1,6 +1,7 @@
 // mavis_core/src/system/hotkeys.rs
 // Wayland-compatible hotkey activation via Unix domain socket.
-// Bind a key to scripts/toggle_listen.sh, which writes "toggle_listen" here.
+// Bind a key to scripts/toggle_listen.sh, which writes "toggle_listen" here;
+// scripts/mavis_power.sh writes "quit" to close MAVIS.
 
 use crate::event_bus::EventBus;
 use crate::models::event::{Event, EventType};
@@ -90,6 +91,13 @@ async fn handle_connection(stream: tokio::net::UnixStream, bus: Arc<EventBus>) -
         };
 
         info!("HotkeyManager: received intent '{}'", intent);
+
+        // The power key: closed as on Ctrl+C, memory saved. Only the user
+        // can write here (the socket is 0600).
+        if intent == "quit" {
+            crate::util::request_quit();
+            continue;
+        }
 
         // `toggle_listen` controls listening; anything else is typed speech.
         let event_type = if intent == "toggle_listen" {
