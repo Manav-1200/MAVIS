@@ -252,9 +252,16 @@ def download(url: str, target: Path) -> None:
             part.replace(target)
             return
         except urllib.error.HTTPError as exc:
-            if exc.code == 416:  # already whole
-                part.replace(target)
-                return
+            # 416: nothing past what's here. Whole only if it's exactly the
+            # file's size ("bytes */<size>"); otherwise it isn't this file,
+            # so it starts again.
+            if exc.code == 416:
+                whole = exc.headers.get("Content-Range", "").rpartition("/")[2]
+                if whole.isdigit() and int(whole) == have:
+                    part.replace(target)
+                    return
+                part.unlink(missing_ok=True)
+                continue
             raise
         except (OSError, TimeoutError) as exc:
             print(f"\n  Stalled or cut off ({exc}); carrying on (try {attempt} of {ATTEMPTS})")
