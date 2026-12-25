@@ -7,16 +7,9 @@
 # Values in this file may be changed without modifying the source code.
 # ============================================================================
 
-[application]
-name = "MAVIS"
-version = "0.1.0"
-debug = false
-
 [logging]
+# How much the worker writes to the log: DEBUG, INFO, WARNING or ERROR.
 level = "INFO"
-
-[ui]
-theme = "dark"
 
 [persona]
 # A quick line when an answer is taking a while (a job for the work model
@@ -98,9 +91,6 @@ play_url = "https://www.youtube.com/watch?v={id}"
 # "search for X", "look up X", "google X".
 search_url = "https://www.google.com/search?q={query}"
 
-[ai]
-provider = "local"
-
 # The language models are chosen with `python -m mavis.choose`: one for
 # everything, or a quick one plus a work one. The choices are in
 # config/models.toml. The choice is saved for this computer only, in
@@ -131,7 +121,6 @@ think = true
 # -1: the whole model on the graphics card. If it doesn't fit, the worker
 # retries with 20 layers there and the rest on the processor.
 n_gpu_layers = -1
-verbose = false
 
 [worker]
 # Seconds unused before the language model and the voice are unloaded.
