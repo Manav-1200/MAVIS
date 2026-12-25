@@ -69,8 +69,25 @@ async fn main() -> Result<()> {
     info!("Platform: initialized");
 
     // Memory Manager
-    let data_dir = std::path::Path::new("../memory");
+    // Memory lives outside the repository, so reinstalling never touches it.
+    let data_path = memory::backup::memory_dir();
+    match memory::backup::move_from_repository(std::path::Path::new("../memory"), &data_path) {
+        Ok(0) => {}
+        Ok(n) => info!("Memory: moved {} files out of the repository to {}", n, data_path.display()),
+        Err(e) => warn!("Memory: couldn't move it out of the repository: {}", e),
+    }
+    let backup_folder = memory::backup::folder(listen::setting("backup", "folder").as_deref());
+    // A backup dropped in ~/.local/share/mavis is restored before memory loads.
+    if let Some(file) = memory::backup::dropped(&memory::backup::data_dir()) {
+        match memory::backup::restore(&file, &data_path, &backup_folder, memory::backup::passphrase().as_deref()) {
+            Ok(()) => info!("Memory: restored from {}", file.display()),
+            Err(e) => warn!("Memory: {} wasn't restored: {:#}", file.display(), e),
+        }
+    }
+    // Lives as long as MAVIS does; tasks started below keep it.
+    let data_dir: &'static std::path::Path = Box::leak(data_path.clone().into_boxed_path());
     let memory = memory::manager::MemoryManager::new(data_dir)?;
+    memory::backup::schedule(data_path.clone(), backup_folder, memory::backup::Every::read(listen::setting("backup", "every").as_deref()));
     // This boot's kernel and drivers, kept to compare boots by.
     system::machine::start(data_dir);
     let memory_for_shutdown = memory.clone();
@@ -1144,7 +1161,7 @@ async fn main() -> Result<()> {
         payload: serde_json::json!({ "status": "ready" }),
     });
 
-    info!("MAVIS runtime ready. Press Ctrl+C to shutdown.");
+    info!("MAVIS runtime ready. Close it with its key (scripts/mavis_power.sh), or Ctrl+C here.");
 
     wait_for_shutdown().await;
 
@@ -1237,12 +1254,15 @@ async fn wait_for_shutdown() {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => info!("Shutdown signal received."),
                 _ = term.recv() => info!("Terminate signal received."),
+                _ = util::quit_requested() => info!("Asked to close (scripts/mavis_power.sh)."),
             }
             return;
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
-    info!("Shutdown signal received.");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => info!("Shutdown signal received."),
+        _ = util::quit_requested() => info!("Asked to close."),
+    }
 }
 
 /// Installed app names for the speech recogniser's vocabulary, kept short:
