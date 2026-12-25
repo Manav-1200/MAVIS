@@ -89,9 +89,9 @@ const REBUILT: &[&str] = &["target", "node_modules", "__pycache__", ".venv", "ve
 /// Downloads that can be fetched again.
 const INSTALLERS: &[&str] = &[".iso", ".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.zst", ".deb", ".rpm", ".appimage", ".exe", ".msi", ".dmg", ".pkg.tar.zst"];
 
-/// MAVIS's own memory, beside the core it runs from.
+/// MAVIS's own data folder: its memory, and its backups unless they're kept elsewhere.
 fn own_memory() -> Option<PathBuf> {
-    std::env::current_dir().ok().map(|d| super::risk::resolved(&d.join("../memory")))
+    Some(super::risk::resolved(&crate::memory::backup::data_dir()))
 }
 
 pub fn classify(path: &Path, home: &Path) -> Kind {
@@ -107,6 +107,12 @@ pub fn classify(path: &Path, home: &Path) -> Kind {
     }
     if own_memory().is_some_and(|m| path.starts_with(&m) || m.starts_with(path)) {
         return Kind::Protected("it's MAVIS's own memory");
+    }
+    if rel == Path::new(".config/mavis/backup-passphrase") {
+        return Kind::Protected("it holds the backup passphrase");
+    }
+    if crate::memory::backup::is_backup(&name) {
+        return Kind::Protected("it's a backup of MAVIS's memory");
     }
     if parts.iter().any(|p| p == ".git") {
         return Kind::Protected("it's a project's history");
@@ -369,6 +375,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         super::super::risk::resolved(&home)
+    }
+
+    /// Its memory backups and their passphrase are never moved, overwritten
+    /// or trashed, wherever the backup folder is.
+    #[test]
+    fn memory_backups_and_their_passphrase_are_protected() {
+        let home = home("backups");
+        let elsewhere = home.join("Backups/mavis-memory-2026-01-01-0900.backup");
+        assert!(matches!(classify(&elsewhere, &home), Kind::Protected(_)));
+        assert!(matches!(classify(&home.join(".config/mavis/backup-passphrase"), &home), Kind::Protected(_)));
+        assert!(!matches!(classify(&home.join("Backups/alpha.txt"), &home), Kind::Protected(_)));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
