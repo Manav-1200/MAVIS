@@ -5,7 +5,8 @@
 # and a `mavis` command. Works from a clone, or on its own:
 #   curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
 # Run again to update; --uninstall removes the command, menu entry, root service and
-# autostart (models and memory stay); --root-service installs only the root service.
+# autostart (models and memory stay); --root-service installs only the root service;
+# --backups sets up memory backups again.
 set -euo pipefail
 
 REPO_URL="${MAVIS_REPO_URL:-https://github.com/Manav-1200/MAVIS.git}"
@@ -24,6 +25,9 @@ UV_HOME="$HOME/.cache/mavis/uv-tool"
 ROOT_BIN="/usr/local/lib/mavis/mavis-root"
 ROOT_CONF="/etc/mavis/root.conf"
 ROOT_UNIT="/etc/systemd/system/mavis-root.service"
+SETTINGS="${MAVIS_CONFIG_DIR:-$HOME/.config/mavis}/config/settings.toml"
+PASSFILE="$HOME/.config/mavis/backup-passphrase"
+DATA="${MAVIS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mavis}"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
@@ -53,8 +57,8 @@ uninstall() {
         sudo rmdir "$(dirname "$ROOT_BIN")" "$(dirname "$ROOT_CONF")" 2>/dev/null || true
         sudo systemctl daemon-reload 2>/dev/null || true
     fi
-    echo "Done. Models (~/.local/share/mavis), settings (~/.config/mavis) and"
-    echo "MAVIS's memory ($REPO/memory) are kept; remove them yourself if you want."
+    echo "Done. Models and MAVIS's memory ($DATA), its backups and settings"
+    echo "(~/.config/mavis) are kept; remove them yourself if you want."
     exit 0
 }
 
@@ -108,29 +112,101 @@ root_service_only() {
     exit 0
 }
 
+passphrase_set() {
+    { have secret-tool && [ -n "$(secret-tool lookup service mavis purpose backup 2>/dev/null)" ]; } || [ -s "$PASSFILE" ]
+}
+
+# Memory backups: where, how often, and the passphrase they're encrypted
+# with (kept in the system keyring, or a file only you can read).
+setup_backups() {
+    local folder every pass again current
+    current="$(sed -n 's/^every *= *"\(.*\)"/\1/p' "$SETTINGS" 2>/dev/null | head -n1)"
+    if [ -n "$current" ] && [ "${1:-}" != again ]; then
+        echo "Memory backups are set up ($current); 'bash scripts/install.sh --backups' changes them."
+        return 0
+    fi
+    say "Memory backups"
+    echo "MAVIS backs up its memory (what it knows about you, this computer and your"
+    echo "preferences) as one encrypted file, keeping the newest seven. To bring it back"
+    echo "after a reinstall, put a backup file in $DATA and start MAVIS."
+    read -r -p "Folder for backups [$DATA/backups]: " folder || folder=""
+    folder="${folder:-$DATA/backups}"
+    folder="${folder/#\~/$HOME}"
+    read -r -p "How often: daily, weekly or never [daily]: " every || every=""
+    case "${every:-daily}" in
+        w*|W*) every=weekly ;;
+        n*|N*) every=never ;;
+        *) every=daily ;;
+    esac
+    local set_pass=n
+    if [ "$every" != never ]; then
+        if passphrase_set; then
+            # A new one only opens backups made from now on.
+            ask_yes "Keep the backup passphrase you set before?" y || set_pass=y
+        else
+            set_pass=y
+        fi
+    fi
+    if [ "$set_pass" = y ]; then
+        echo "Backups are encrypted with a passphrase. Without it they can't be opened, so"
+        echo "keep it somewhere safe. To restore old backups, use the same one as before."
+        while :; do
+            read -r -s -p "Passphrase: " pass || pass=""; echo
+            read -r -s -p "Again: " again || again=""; echo
+            [ -n "$pass" ] && [ "$pass" = "$again" ] && break
+            warn "They didn't match (or were empty); try again."
+        done
+        if have secret-tool && printf '%s' "$pass" | secret-tool store --label="MAVIS memory backups" service mavis purpose backup 2>/dev/null; then
+            rm -f "$PASSFILE"
+            echo "Kept in the system keyring."
+        else
+            mkdir -p "$(dirname "$PASSFILE")"
+            (umask 077 && printf '%s\n' "$pass" >"$PASSFILE")
+            echo "No keyring answered; kept in $PASSFILE (only you can read it)."
+        fi
+    fi
+    mkdir -p "$(dirname "$SETTINGS")" "$folder"
+    cat >"$SETTINGS" <<EOF
+# Your own MAVIS settings, kept across reinstalls. Written by scripts/install.sh.
+[backup]
+folder = "$folder"
+# daily, weekly or never
+every = "$every"
+EOF
+    echo "Backups: $every, into $folder."
+}
+
+# --backups: set up memory backups again.
+backups_only() {
+    have gpg || die "gpg is needed for backups; install it (or run the whole installer)."
+    setup_backups again
+    exit 0
+}
+
 # What this distribution calls the packages MAVIS needs.
 detect_packages() {
     if have pacman; then
         distro=arch
-        packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap polkit fontconfig curl)
+        packages=(base-devel git cmake pkgconf alsa-lib python python-pip bubblewrap polkit fontconfig curl
+            gnupg libsecret)
         vulkan=(vulkan-headers vulkan-icd-loader shaderc)
         install_cmd=(sudo pacman -S --needed --noconfirm)
     elif have apt-get; then
         distro=debian
         packages=(build-essential git cmake pkg-config libasound2-dev python3 python3-venv python3-dev
-            python3-pip bubblewrap pkexec fontconfig curl)
+            python3-pip bubblewrap pkexec fontconfig curl gnupg libsecret-tools)
         vulkan=(libvulkan-dev glslc)
         install_cmd=(sudo apt-get install -y)
     elif have dnf; then
         distro=fedora
         packages=(gcc gcc-c++ git cmake pkgconf alsa-lib-devel python3 python3-devel python3-pip
-            bubblewrap polkit fontconfig curl)
+            bubblewrap polkit fontconfig curl gnupg2 libsecret)
         vulkan=(vulkan-headers vulkan-loader-devel glslc)
         install_cmd=(sudo dnf install -y)
     elif have zypper; then
         distro=opensuse
         packages=(gcc gcc-c++ git cmake pkg-config alsa-devel python3 python3-devel python3-pip
-            bubblewrap polkit fontconfig curl)
+            bubblewrap polkit fontconfig curl gpg2 libsecret-tools)
         vulkan=(vulkan-devel shaderc)
         install_cmd=(sudo zypper install -y)
     else
@@ -182,6 +258,7 @@ main() {
     VENV="$REPO/.venv"
     [ "${1:-}" = "--uninstall" ] && uninstall
     [ "${1:-}" = "--root-service" ] && root_service_only
+    [ "${1:-}" = "--backups" ] && backups_only
     detect_packages
     # --- System packages --------------------------------------------------------
 
@@ -344,6 +421,7 @@ PY
     fi
 
     install_root_service
+    setup_backups
 
     # --- The mavis command, menu entry and autostart -------------------------------
 
@@ -414,10 +492,10 @@ EOF
 Start it with:  mavis
 Then say:       "Mavis, what can you do?"
 
-For a hotkey to switch listening off and on, bind a key in your compositor to:
-    bash $REPO/scripts/toggle_listen.sh
-and for stopping MAVIS at once:
-    bash $REPO/scripts/stop_mavis.sh
+Keys to bind in your compositor (the README shows how):
+    bash $REPO/scripts/mavis_power.sh     starts MAVIS, or closes it
+    bash $REPO/scripts/toggle_listen.sh   switches listening off and on
+    bash $REPO/scripts/stop_mavis.sh      ends it at once, if it stops responding
 EOF
 }
 
