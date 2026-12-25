@@ -127,19 +127,22 @@ pub fn config_text() -> Option<String> {
         .ok()
 }
 
-/// This computer's choices, written by `python -m mavis.choose`
-/// (~/.config/mavis/config/chosen.toml, or under MAVIS_CONFIG_DIR).
-fn chosen_text() -> Option<String> {
+fn user_config(name: &str) -> Option<String> {
     let root = std::env::var_os("MAVIS_CONFIG_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/mavis")))?;
-    std::fs::read_to_string(root.join("config/chosen.toml")).ok()
+    std::fs::read_to_string(root.join("config").join(name)).ok()
 }
 
-/// `key` under `[section]`: this computer's choice first, then config.toml.
+/// `key` under `[section]`: this computer's model choice
+/// (`chosen.toml`, written by `python -m mavis.choose`), then the user's own
+/// settings (`settings.toml`, written by the installer), then config.toml.
+/// Both are in ~/.config/mavis/config, or under MAVIS_CONFIG_DIR, so they
+/// outlast a reinstall.
 pub fn setting(section: &str, key: &str) -> Option<String> {
-    chosen_text()
-        .and_then(|t| read_setting(&t, section, key))
+    ["chosen.toml", "settings.toml"]
+        .iter()
+        .find_map(|name| user_config(name).and_then(|t| read_setting(&t, section, key)))
         .or_else(|| config_text().and_then(|t| read_setting(&t, section, key)))
 }
 
