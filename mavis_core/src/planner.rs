@@ -1032,6 +1032,7 @@ const ACTIONS: &[Action] = &[
     act("list_snapshots", "", "list the system's snapshots (Timeshift or Snapper), oldest first", None, false),
     act("make_snapshot", "<comment>", "make a new system snapshot with that comment", None, false),
     act("delete_snapshot", "<name>", "delete one snapshot by its exact name (in brackets) from list_snapshots; never the newest or the only one, and never several at once. To replace a snapshot, make the new one first, then delete the old one", None, false),
+    act("back_up_memory", "", "make a backup of your own memory now (encrypted, into the backup folder); the newest seven are kept", None, false),
     act("check_system", "", "check how the machine fits together (running kernel against installed, modules and headers, DKMS, the NVIDIA module against its driver, CUDA, failed services) and what changed between boots, to answer why something like the graphics card or Wi-Fi isn't working", None, false),
     act("pause", "", "pause what's playing", Some("media_pause"), false),
     act("resume", "", "resume what was playing", Some("media_play"), false),
@@ -2438,6 +2439,18 @@ impl Planner {
                 Err(_) => Err("Nothing looked up: no number of days was given. Ask over how many days.".into()),
             },
             "check_system" => record(crate::system::machine::check().await),
+            "back_up_memory" => {
+                let folder = crate::memory::backup::folder(crate::listen::setting("backup", "folder").as_deref());
+                let made = tokio::task::spawn_blocking(move || {
+                    crate::memory::backup::back_up(&crate::memory::backup::memory_dir(), &folder, crate::memory::backup::passphrase().as_deref())
+                })
+                .await;
+                match made {
+                    Ok(Ok(file)) => record(format!("Memory backed up to {}.", file.display())),
+                    Ok(Err(e)) => Err(format!("No backup was made: {:#}.", e)),
+                    Err(e) => Err(format!("No backup was made: {}.", e)),
+                }
+            }
             // Like a page online, the news is told, never acted on: a task
             // that reads it ends here.
             "read_news" => {
