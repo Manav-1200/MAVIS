@@ -83,6 +83,8 @@ class TTSEngine:
                 input=text.encode(),
                 capture_output=True,
                 check=True,
+                # A Piper that hangs would silence MAVIS for the rest of the run.
+                timeout=60,
             )
             with open(out_path, "rb") as f:
                 wav_bytes = f.read()
