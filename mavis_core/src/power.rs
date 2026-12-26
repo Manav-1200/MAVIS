@@ -78,6 +78,15 @@ impl Key {
         self.key == "COPILOT"
     }
 
+    /// As `[keys] power` takes it, so it reads back the same.
+    pub fn setting(&self) -> String {
+        if self.is_copilot() {
+            "Copilot".into()
+        } else {
+            self.to_string()
+        }
+    }
+
     /// As the desktop's shortcuts portal writes it: `SHIFT+LOGO+q`. The
     /// Copilot key's F23 reads as XF86Assistant (xkeyboard-config 2.44 on).
     pub fn portal_trigger(&self) -> String {
@@ -242,6 +251,9 @@ mod tests {
         assert_eq!(key.x11_keycode(), Some(201));
         assert_eq!(key.to_string(), "the Copilot key");
         assert!(Key::parse("Copilot+Q").is_err());
+        assert_eq!(Key::parse(&key.setting()).unwrap(), key);
+        let typed = Key::parse("alt+ctrl+m").unwrap();
+        assert_eq!(Key::parse(&typed.setting()).unwrap(), typed);
         assert_eq!(Key::parse("Super+Shift+Q").unwrap().x11_keycode(), None);
         #[cfg(not(target_os = "macos"))]
         assert!(Key::parse(DEFAULT).unwrap().is_copilot());
