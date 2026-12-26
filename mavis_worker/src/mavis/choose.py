@@ -1,20 +1,27 @@
 # mavis_worker/src/mavis/choose.py
-"""Choose MAVIS's models: `python -m mavis.choose`.
+"""Choose how MAVIS thinks, hears and speaks: `python -m mavis.choose`.
 
-Asks how many language models to use (one for everything, or a quick one
-plus a work one), which ones, and what hears; downloads what's missing and
-saves the choice for this computer only, in ~/.config/mavis/config/
+First, where it thinks: with a model on this computer (suggested), or an
+online service with the user's API key. A model on this computer is either
+downloaded, the one that fits this hardware suggested, or one already here
+(MAVIS's own folder, Ollama, LM Studio, the Hugging Face cache, or any
+GGUF file). Then what hears and which voice. Missing files are downloaded,
+and the choice is saved for this computer only, in ~/.config/mavis/config/
 chosen.toml. The models on offer are in config/models.toml, so none are
 written into the code.
 
 For an installer, everything can be given at once:
     python -m mavis.choose --one qwen3.5-4b --speech parakeet-en --yes
     python -m mavis.choose --quick qwen3.5-2b --work qwen3.5-4b --speech parakeet-en --yes
+    python -m mavis.choose --model-file ~/models/alpha.gguf --yes
 """
 
 import argparse
+import getpass
+import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +32,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 from mavis.core.config import CHOSEN, REPO_CONFIG
 
@@ -309,6 +317,261 @@ def fetch_piper_voice() -> None:
             download(PIPER_URL + suffix, target)
 
 
+def is_gguf(path: Path) -> bool:
+    """Whether a file is a GGUF model, by its first bytes, not its name."""
+    try:
+        with path.open("rb") as f:
+            return f.read(4) == b"GGUF"
+    except OSError:
+        return False
+
+
+# Files beside models that aren't models to talk to: vision add-ons, and
+# the later parts of a model split over several files (llama.cpp loads
+# those from the first).
+NOT_A_MODEL = re.compile(r"mmproj|-0000[2-9]-of-|-000[1-9][0-9]-of-", re.IGNORECASE)
+
+
+def ollama_models() -> list[tuple[str, Path]]:
+    """Ollama's models: each tag's manifest names its GGUF file among the blobs."""
+    found = []
+    for root in (
+        Path.home() / ".ollama/models",
+        Path("/usr/share/ollama/.ollama/models"),
+        Path("/var/lib/ollama/.ollama/models"),
+    ):
+        library = root / "manifests/registry.ollama.ai/library"
+        for manifest in sorted(library.glob("*/*")) if library.is_dir() else []:
+            try:
+                layers = json.loads(manifest.read_text()).get("layers", [])
+            except (OSError, ValueError):
+                continue
+            for layer in layers:
+                if layer.get("mediaType") == "application/vnd.ollama.image.model":
+                    blob = root / "blobs" / layer.get("digest", "").replace(":", "-")
+                    if is_gguf(blob):
+                        found.append((f"{manifest.parent.name}:{manifest.name} (Ollama)", blob))
+    return found
+
+
+def models_here(folder: Path) -> list[tuple[str, Path]]:
+    """GGUF models already on this computer, with where they're from."""
+    places = [
+        (folder, "MAVIS"),
+        (Path.home() / ".lmstudio/models", "LM Studio"),
+        (Path.home() / ".cache/lm-studio/models", "LM Studio"),
+        (Path.home() / ".cache/huggingface/hub", "Hugging Face"),
+        (Path.home() / "models", "models"),
+        (Path.home() / "Downloads", "Downloads"),
+    ]
+    found, seen = [], set()
+    for place, origin in places:
+        for path in sorted(place.rglob("*.gguf")) if place.is_dir() else []:
+            real = path.resolve()
+            if real in seen or NOT_A_MODEL.search(path.name) or not is_gguf(real):
+                continue
+            seen.add(real)
+            found.append((f"{path.name} ({origin})", path))
+    for label_, blob in ollama_models():
+        if blob.resolve() not in seen:
+            seen.add(blob.resolve())
+            found.append((label_, blob))
+    return found
+
+
+def fit_note(path: Path, card: float, ram: float) -> str:
+    """How a model of this size fits here: a file needs about its own size
+    on the card, plus room for the conversation."""
+    size = path.stat().st_size / 1e9
+    if ram and size + 1.0 > ram - RAM_BESIDE_GB:
+        return f"{size:.1f} GB: too big for this computer's memory"
+    if not card:
+        return f"{size:.1f} GB, on the processor (no graphics card in use)"
+    if size * 1.2 + 0.8 > card:
+        return (
+            f"{size:.1f} GB: more than the graphics card holds, so slower, partly on the processor"
+        )
+    return f"{size:.1f} GB: fits the graphics card"
+
+
+def own_model(folder: Path, card: float, ram: float) -> Path | None:
+    """A model already on this computer, picked from those found or typed in."""
+    found = models_here(folder)
+    options = [(str(path), f"{name}, {fit_note(path, card, ram)}") for name, path in found]
+    options.append(("other", "Another file: type its path"))
+    print(
+        "\nMAVIS is tuned for Qwen3.5. Other models usually work, but some pick the"
+        "\nright action less often."
+    )
+    picked = ask("Which model?", options, options[0][0])
+    while True:
+        if picked == "other":
+            try:
+                typed = input("The model file (.gguf), or Enter to go back: ").strip()
+            except EOFError:
+                return None
+            if not typed:
+                return None
+            path = Path(typed).expanduser()
+        else:
+            path = Path(picked)
+        if path.is_file() and is_gguf(path):
+            print(f"Using {path}: {fit_note(path, card, ram)}.")
+            return path
+        print(f"{path} isn't a GGUF model file.")
+        picked = "other"
+
+
+# Online services that speak the OpenAI chat format, and where. Any other
+# such service (or a local server, like Ollama or LM Studio) is typed in.
+SERVICES = [
+    ("OpenAI", "https://api.openai.com/v1"),
+    ("Anthropic (Claude)", "https://api.anthropic.com/v1"),
+    ("Google (Gemini)", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    ("OpenRouter", "https://openrouter.ai/api/v1"),
+    ("Groq", "https://api.groq.com/openai/v1"),
+    ("Mistral", "https://api.mistral.ai/v1"),
+]
+
+
+def local_address(url: str) -> bool:
+    return urlparse(url).hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def pick_model(ids: list[str]) -> str:
+    """One of the service's models, narrowed by typing part of its name when
+    there are many; or a name typed in."""
+    while True:
+        shown = ids if len(ids) <= 15 else []
+        if shown:
+            picked = ask("Which model?", [(i, i) for i in shown], shown[0])
+            if picked:
+                return picked
+        try:
+            typed = input(
+                f"{len(ids)} models. Type part of a name to narrow them, or a whole name: "
+                if ids
+                else "The model's name, as the service writes it: "
+            ).strip()
+        except EOFError:
+            return ""
+        if not typed:
+            continue
+        if typed in ids or not ids:
+            return typed
+        narrowed = [i for i in ids if typed.lower() in i.lower()]
+        if len(narrowed) == 1:
+            return narrowed[0]
+        if narrowed:
+            ids = narrowed
+        else:
+            print("None match; showing them all again.")
+
+
+def store_key(key: str) -> str:
+    """The key, kept in the system keyring, or else in a file only the user
+    can read. Says where."""
+    try:
+        stored = subprocess.run(
+            ["secret-tool", "store", "--label=MAVIS online service", "service", "mavis"]
+            + ["purpose", "api"],
+            input=key,
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if stored.returncode == 0:
+            (Path.home() / ".config/mavis/api-key").unlink(missing_ok=True)
+            return "the system keyring"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    file = Path.home() / ".config/mavis/api-key"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.touch(mode=0o600)
+    file.chmod(0o600)
+    file.write_text(key + "\n")
+    return str(file)
+
+
+def online_service() -> dict[str, str] | None:
+    """Where, which model and the key, checked with one short request before
+    anything is kept. None if they give up."""
+    from mavis.inference.api import post
+
+    print(
+        "\nWith an online service, what you say to MAVIS goes to that service, and so"
+        "\ndoes what MAVIS knows that helps it answer: what's open and playing, your"
+        "\nproject, and things it remembers about you. The safety rules stay in MAVIS"
+        "\nitself, so the service can't get past them. The service may charge for use."
+    )
+    options = [(url, name) for name, url in SERVICES] + [
+        ("other", "Another, or a server on this computer (Ollama, LM Studio)")
+    ]
+    url = ask("Which service?", options, SERVICES[0][1])
+    name = next((n for n, u in SERVICES if u == url), "")
+    if url == "other":
+        try:
+            url = (
+                input("Its address, e.g. http://localhost:11434/v1 for Ollama: ")
+                .strip()
+                .rstrip("/")
+            )
+        except EOFError:
+            return None
+        name = urlparse(url).hostname or "the service"
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        print(f"{url} isn't an address.")
+        return None
+    if parts.scheme == "http" and not local_address(url):
+        # A key sent in the clear could be read on the way.
+        print("Only https is used for a service on another computer.")
+        return None
+    while True:
+        prompt = "Your API key (not shown)" + (", or Enter for none" if local_address(url) else "")
+        try:
+            key = getpass.getpass(prompt + ": ").strip()
+        except EOFError:
+            return None
+        if not key and not local_address(url):
+            print("A key is needed.")
+            continue
+        try:
+            listed = post(f"{url}/models", key, timeout=20).get("data", [])
+            ids = sorted(m["id"].removeprefix("models/") for m in listed if m.get("id"))
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            ids = []
+        model = pick_model(ids)
+        if not model:
+            return None
+        print(f"Checking {name} with {model}...")
+        try:
+            body = {"model": model, "messages": [{"role": "user", "content": "Say OK."}]}
+            post(f"{url}/chat/completions", key, {**body, "max_tokens": 16}, timeout=30)
+        except urllib.error.HTTPError as exc:
+            said = exc.read().decode(errors="replace")[:200]
+            print(f"It answered {exc.code}: {said}")
+            if input("Try again with another key or model? [Y/n] ").strip().lower() == "n":
+                return None
+            continue
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            print(f"It couldn't be reached: {exc}")
+            if input("Try again? [Y/n] ").strip().lower() == "n":
+                return None
+            continue
+        if key:
+            print(f"It works. The key is kept in {store_key(key)}.")
+        else:
+            print("It works.")
+        return {"url": url, "model": model, "name": name}
+
+
+def toml_text(value: str) -> str:
+    """A TOML string: quotes and backslashes kept as they are."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def short(path: Path) -> str:
     """With ~ for the home folder: the file stays right if the username changes."""
     try:
@@ -318,7 +581,12 @@ def short(path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Choose MAVIS's models.")
+    parser = argparse.ArgumentParser(description="Choose how MAVIS thinks, hears and speaks.")
+    parser.add_argument("--local", action="store_true", help="think with a model on this computer")
+    parser.add_argument("--api", action="store_true", help="think through an online service")
+    parser.add_argument(
+        "--model-file", metavar="FILE", help="a GGUF model already on this computer"
+    )
     parser.add_argument("--one", metavar="ID", help="one language model for everything")
     parser.add_argument("--quick", metavar="ID", help="the quick, everyday model")
     parser.add_argument("--work", metavar="ID", help="the work model")
@@ -363,12 +631,55 @@ def main(argv: list[str] | None = None) -> int:
     if not card and threads <= 8:
         print("On this processor alone, expect everyday replies in a few seconds.")
 
+    # Where it thinks: here (suggested), or an online service.
+    given = args.one or args.quick or args.work or args.model_file or args.yes
+    where = "api" if args.api else "local"
+    if not (args.api or args.local or given):
+        where = ask(
+            "How should MAVIS think?",
+            [
+                ("local", "With a model on this computer: private, nothing you say leaves it"),
+                ("api", "Through an online service, with your API key"),
+            ],
+            "local",
+        )
+    service: dict[str, str] | None = None
+    own: Path | None = Path(args.model_file).expanduser() if args.model_file else None
+    if own is not None and not is_gguf(own):
+        print(f"{own} isn't a GGUF model file.")
+        return 1
+    if where == "api":
+        service = online_service()
+        if service is None:
+            print("Nothing was changed. Run this again to choose.")
+            return 1
+    elif own is None and not given:
+        source = ask(
+            "Where does the model come from?",
+            [
+                ("download", "Download the one that suits this computer"),
+                ("own", "Use a model already on this computer"),
+            ],
+            "download",
+        )
+        if source == "own":
+            own = own_model(folder, card, ram)
+            if own is None:
+                print("Nothing was changed. Run this again to choose.")
+                return 1
+
     how, quick_id, work_id = suggest(list(models.values()), card, ram, threads)
-    if args.one:
+    if service or own:
+        # One model does everything: the service, or the file they have.
+        how, quick_id, work_id = "one", "", ""
+    elif args.one:
         how, quick_id, work_id = "one", "", args.one
     elif args.quick or args.work:
         how, quick_id, work_id = "two", args.quick or quick_id, args.work or work_id
     elif not args.yes:
+        print(
+            f"\nSuggested for this computer: {', '.join(models[i]['name'] for i in (quick_id, work_id) if i)}."
+        )
         how = ask(
             "How many language models should MAVIS use?",
             [
@@ -427,7 +738,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     heard = speech[speech_id]
-    paths: dict[str, str] = {}
+    paths: dict[str, str] = {"model": short(own)} if own else {}
     for role, chosen in (("builtin", quick_id), ("model", work_id)):
         if chosen:
             m = models[chosen]
@@ -444,10 +755,12 @@ def main(argv: list[str] | None = None) -> int:
     # repository's copy is everyone's.
     chosen = {
         "builtin": {"path": paths.get("builtin", "")},  # empty: one model
-        "model": {"path": paths["model"]},
+        "model": {"path": paths.get("model", "")},
         "stt": {"engine": heard["engine"]},
         "voice_out": {"engine": voice},
     }
+    if service:
+        chosen["api"] = service
     if heard["engine"] == "parakeet":
         chosen["stt"]["parakeet_path"] = short(folder / heard["folder"])
     else:
@@ -455,13 +768,19 @@ def main(argv: list[str] | None = None) -> int:
     lines = ["# This computer's models, written by `python -m mavis.choose`."]
     for section, values in chosen.items():
         lines.append(f"\n[{section}]")
-        lines += [f'{key} = "{value}"' for key, value in values.items()]
+        lines += [f"{key} = {toml_text(value)}" for key, value in values.items()]
     CHOSEN.parent.mkdir(parents=True, exist_ok=True)
     CHOSEN.write_text("\n".join(lines) + "\n")
     config = CHOSEN
 
     names = [models[i]["name"] for i in (quick_id, work_id) if i]
-    print(f"\nMAVIS will use {' and '.join(names)}, {heard['name']} to hear, and {voice} to speak.")
+    if service:
+        names = [f"{service['model']} through {service['name']}"]
+    elif own:
+        names = [own.name]
+    print(
+        f"\nMAVIS will think with {' and '.join(names)}, hear with {heard['name']}, and speak with {voice}."
+    )
     print(f"Written to {config}.")
     return 0
 
