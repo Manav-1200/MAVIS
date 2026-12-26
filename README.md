@@ -4,7 +4,7 @@
 
 **Modular Autonomous Virtual Intelligence System**
 
-A voice assistant that lives on your Linux desktop, runs entirely on your own machine, and never acts without your say.
+A voice assistant that lives on your Linux desktop, runs on your own machine, and never acts without your say.
 
 **Always present. Never intrusive.**
 
@@ -16,7 +16,7 @@ A voice assistant that lives on your Linux desktop, runs entirely on your own ma
 
 Most assistants live in a browser tab and send everything you say to someone else's servers. MAVIS lives on your desktop as a small glowing orb. You talk to it, it talks back, and it helps with your computer: your apps, settings, files, media and questions, and longer jobs of several steps.
 
-- **Private.** Speech recognition, language models and voice all run locally. Nothing you say leaves your computer.
+- **Private.** Speech recognition, language models and voice all run locally, so nothing you say leaves your computer. If your computer is too small for a good model, you can choose an online service instead.
 - **Capable.** It knows what's open, what's playing and how your computer is doing, and it can act on it.
 - **Trustworthy.** Every action is checked against fixed safety rules before it runs. You always see exactly what it's about to do.
 - **Light.** The core uses about 50 MB, and it borrows the graphics card only while you're talking to it.
@@ -49,7 +49,10 @@ The installer:
 - installs what MAVIS needs from your distribution, and Rust if it's missing or too old;
 - uses Python 3.12 or 3.11 for MAVIS's own environment, fetching it into your home folder if your system only has a newer one;
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
-- looks at your processor, memory and graphics card, suggests the models and voice that fit, and downloads them;
+- asks how MAVIS should think: with a model on this computer (recommended), or through an online service with your API key;
+- for a model on this computer, looks at your processor, memory and graphics card and suggests the models that fit, or uses a model you already have (from Ollama, LM Studio, the Hugging Face cache, or any GGUF file);
+- suggests what hears and the voice, and downloads what's needed;
+- asks which key starts and closes MAVIS: the Copilot key (recommended), one of your own, or none;
 - asks where and how often to back up MAVIS's memory, and for the passphrase the backups are encrypted with;
 - builds MAVIS and adds a `mavis` command, a menu entry and the power key, and can start MAVIS when you log in.
 
@@ -61,7 +64,7 @@ mavis
 
 The orb appears in the top-right corner. Say **"Mavis, what can you do?"**
 
-To update, run the same line again: it fetches the latest MAVIS and rebuilds, and lets you choose different models. To remove the command, menu entry, autostart and root service (your models and MAVIS's memory stay):
+To update, run the same line again: it fetches the latest MAVIS and rebuilds, and lets you choose differently. To remove the command, menu entry, autostart and root service (your models and MAVIS's memory stay):
 
 ```bash
 bash ~/.local/share/mavis/MAVIS/scripts/install.sh --uninstall
@@ -102,7 +105,7 @@ Prefer push to talk? Set `listen_mode = "push"` under `[voice]` in `config/confi
 
 ### Keys
 
-**The power key** starts MAVIS when it's off and closes it when it's on, like a power button, with memory saved. It's the **Copilot key** on Linux and Windows, a key few people use and no window manager binds, and **Control+Option+Q** on macOS. The Copilot key is pressed on its own: it's one tap, so nothing can be held with it. The installer sets it up; on Wayland your desktop asks once to allow it (if the key it shows isn't the Copilot key, press the Copilot key there). Without a Copilot key, set another under `[keys]` in `~/.config/mavis/config/settings.toml`, such as `power = "Ctrl+Alt+M"`: any letter, digit or F-key, with Super, Ctrl or Alt.
+**The power key** starts MAVIS when it's off and closes it when it's on, like a power button, with memory saved. It's the **Copilot key** on Linux and Windows, a key few people use and no window manager binds, and **Control+Option+Q** on macOS. The Copilot key is pressed on its own: it's one tap, so nothing can be held with it. The installer asks which key you want: the Copilot key (recommended), one of your own, or none. Your own needs Super, Ctrl or Alt with a letter, digit or F-key, such as Ctrl+Alt+M, so it's never pressed while typing. To change it: `bash scripts/install.sh --keys`. On Wayland your desktop asks once to allow it (if the key it shows isn't yours, press yours there).
 
 On Wayland the key goes through the desktop's shortcuts portal: KDE, GNOME 48 or later, Hyprland, and a recent niri with Dux Shell (DMS 2.2 or later) or GNOME Settings. Where there's none, the log says so; bind `scripts/mavis_power.sh` in your compositor instead, which does the same. In niri the Copilot key is `Mod+Shift+XF86Assistant` (on older keyboard data, `Mod+Shift+F23`; `wev` shows which). Like the rest of MAVIS, the power key is for Linux today; on Windows and macOS it's planned.
 
@@ -162,6 +165,7 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 ## Privacy
 
 - **Everything runs locally:** speech recognition, the language models and the voice.
+- **Unless you choose an online service.** Then what you say goes to it, with what MAVIS knows that helps it answer: what's open and playing, your project, and things it remembers about you. Hearing, the voice, memory and the safety rules stay on your computer, and your key is kept in the system keyring. Change your mind any time by running the installer again.
 - **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. The Arch news is fetched from archlinux.org only when you ask for it. Nothing about your computer is ever included.
 - **Private places stay private.** Keys, passwords, history and browser profiles are only read when you agree. The clipboard is never read.
 - **Your browser stays yours.** MAVIS opens it and controls what's playing in it, but never sees your tabs, pages or accounts.
@@ -177,7 +181,8 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 | `[voice]` | Always listening or push to talk |
 | `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter) |
 | `[card]` | How MAVIS shares the graphics card with games and other programs |
-| `[builtin]`, `[model]` | The everyday and work models |
+| `[builtin]`, `[model]` | The everyday and work models, in `chosen.toml` |
+| `[api]` | The online service, if you chose one (`url`, `model`), in `chosen.toml` |
 | `[worker]` | How much of the processor MAVIS may use |
 | `[context]` | What MAVIS knows about your screen and calendar |
 | `[sentinel]` | The System Sentinel |
@@ -186,7 +191,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 | `[backup]` | Where memory backups go (`folder`) and how often (`every`: `daily`, `weekly` or `never`), in `settings.toml` |
 | `[keys]` | The power key (`power`), in `settings.toml` |
 
-To change the models or the voice, run the installer again, or `python -m mavis.choose` in MAVIS's environment (`.venv`). A few settings can also be set for one run:
+To change how MAVIS thinks, the models or the voice, run the installer again, or `python -m mavis.choose` in MAVIS's environment (`.venv`). A few settings can also be set for one run:
 
 | Variable | Effect |
 |----------|--------|
@@ -204,6 +209,8 @@ To change the models or the voice, run the installer again, or `python -m mavis.
 **It mishears you.** Run the install line again, choose again, and pick Parakeet for hearing. If the log warns the input is above full scale, lower Capture and Mic Boost in `alsamixer`.
 
 **It interrupts itself.** Its own voice is reaching the microphone. Use headphones, lower the speakers, or turn on PipeWire's echo cancellation.
+
+**"I can't reach the online service."** The service didn't answer or refused the key. Check your connection, or run the installer again to enter the key or choose another model.
 
 **Replies are slow.** The model is probably running on the processor. If you've installed a graphics driver or CUDA since installing MAVIS, run the install line again so it builds for the card, and see `[card]` in the configuration.
 
