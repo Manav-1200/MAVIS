@@ -20,6 +20,7 @@ from mavis.inference import (
     ANSWER_ACTION,
     REPLY_GRAMMAR,
     SYSTEM_PROMPT,
+    ApiEngine,
     LlamaEngine,
     asked_again,
     build_chat_messages,
@@ -179,17 +180,26 @@ class WorkerServer:
             + (f", using at most {self.card.budget_mb} MB" if self.card.budget_mb else ""),
             flush=True,
         )
-        # Two models: the built-in one for everyday things; the work model
-        # for what it hands over, loaded only then.
-        self.builtin = _builtin_engine(self.config, share, self.card)
-        self.engine = LlamaEngine(
-            model_path=self.config.get("model.path"),
-            n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
-            n_ctx=self.config.get("model.n_ctx", 4096),
-            think=self.config.get("model.think", True),
-            threads=share,
-            card=self.card,
-        )
+        api_url = self.config.get("api.url")
+        if api_url:
+            # An online service, chosen at install, thinks: one engine for all.
+            self.builtin = None
+            self.engine = ApiEngine(
+                api_url, self.config.get("api.model", ""), self.config.get("api.name", "")
+            )
+            print(f"[worker] Thinking through {self.engine.name} ({self.engine.model})", flush=True)
+        else:
+            # Two models: the built-in one for everyday things; the work
+            # model for what it hands over, loaded only then.
+            self.builtin = _builtin_engine(self.config, share, self.card)
+            self.engine = LlamaEngine(
+                model_path=self.config.get("model.path"),
+                n_gpu_layers=self.config.get("model.n_gpu_layers", 20),
+                n_ctx=self.config.get("model.n_ctx", 4096),
+                think=self.config.get("model.think", True),
+                threads=share,
+                card=self.card,
+            )
         # [stt] in config.toml. "small.en" hears English better than
         # "small" at the same speed.
         stt_model = self.config.get("stt.model", "small.en")
