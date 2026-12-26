@@ -494,7 +494,7 @@ EOF
 
     # The power key: a small program from login that only listens for it.
     if have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
-        if [ -f "$KEY_SERVICE" ] || ask_yes "Use MAVIS's power key (Super+Shift+Q, which is Copilot+Q) to start and close it?" y; then
+        if [ -f "$KEY_SERVICE" ] || ask_yes "Use the Copilot key as MAVIS's power key, to start and close it?" y; then
             mkdir -p "$(dirname "$KEY_SERVICE")"
             cat >"$KEY_SERVICE" <<EOF
 [Unit]
@@ -528,8 +528,9 @@ EOF
 Start it with:  mavis
 Then say:       "Mavis, what can you do?"
 
-The power key (Super+Shift+Q, which is Copilot+Q) starts and closes MAVIS.
-Your desktop may ask once to allow it. Keys you can bind in your compositor:
+The Copilot key starts and closes MAVIS (without one, set another under [keys]
+in $SETTINGS). Your desktop may ask once to allow it.
+Keys you can bind in your compositor:
     bash $REPO/scripts/toggle_listen.sh   switches listening off and on
     bash $REPO/scripts/stop_mavis.sh      ends it at once, if it stops responding
 EOF
