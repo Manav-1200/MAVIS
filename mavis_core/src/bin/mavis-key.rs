@@ -123,7 +123,10 @@ fn x11(key: &mavis_core::power::Key, on_press: impl Fn()) -> anyhow::Result<()> 
     let map = conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
     let per = map.keysyms_per_keycode.max(1) as usize;
     let sym = key.keysym();
-    let code = map.keysyms.chunks(per).position(|syms| syms.contains(&sym)).map(|i| min + i as u8).context("this keyboard has no such key")?;
+    let code = match key.x11_keycode() {
+        Some(code) => code,
+        None => map.keysyms.chunks(per).position(|syms| syms.contains(&sym)).map(|i| min + i as u8).context("this keyboard has no such key")?,
+    };
     let mut mods = 0u16;
     for (on, mask) in [(key.shift, ModMask::SHIFT), (key.ctrl, ModMask::CONTROL), (key.alt, ModMask::M1), (key.super_key, ModMask::M4)] {
         if on {
