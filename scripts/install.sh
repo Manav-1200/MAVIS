@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash
 # Run again to update; --uninstall removes the command, menu entry, root service and
 # autostart (models and memory stay); --root-service installs only the root service;
-# --backups sets up memory backups again.
+# --backups sets up memory backups again; --keys chooses the power key again.
 set -euo pipefail
 
 REPO_URL="${MAVIS_REPO_URL:-https://github.com/Manav-1200/MAVIS.git}"
@@ -117,6 +117,37 @@ root_service_only() {
     exit 0
 }
 
+# A section of settings.toml written again; the rest of the file stays.
+write_section() { # write_section name "lines"
+    local rest=""
+    mkdir -p "$(dirname "$SETTINGS")"
+    [ -f "$SETTINGS" ] && rest="$(awk -v head="[$1]" '/^\[/{skip=($0==head)} !skip' "$SETTINGS" \
+        | grep -v '^# Your own MAVIS settings' | sed '/./,$!d' || true)"
+    {
+        echo "# Your own MAVIS settings, kept across reinstalls. Written by scripts/install.sh."
+        [ -n "$rest" ] && printf '%s\n\n' "$rest"
+        echo "[$1]"
+        printf '%s\n' "$2"
+    } >"$SETTINGS.partial" && mv "$SETTINGS.partial" "$SETTINGS"
+}
+
+# A numbered choice; Enter takes the first. Prints the number chosen.
+ask_number() { # ask_number "question" "option" ...
+    local question="$1" answer i
+    shift
+    echo "$question" >&2
+    for i in $(seq "$#"); do
+        echo "  $i. ${!i}" >&2
+    done
+    while :; do
+        read -r -p "Choose a number, or press Enter for 1: " answer || answer=""
+        answer="${answer:-1}"
+        [[ "$answer" =~ ^[0-9]+$ ]] && [ "$answer" -ge 1 ] && [ "$answer" -le "$#" ] && break
+        echo "That isn't one of the numbers." >&2
+    done
+    echo "$answer"
+}
+
 passphrase_set() {
     { have secret-tool && [ -n "$(secret-tool lookup service mavis purpose backup 2>/dev/null)" ]; } || [ -s "$PASSFILE" ]
 }
@@ -170,19 +201,63 @@ setup_backups() {
             echo "No keyring answered; kept in $PASSFILE (only you can read it)."
         fi
     fi
-    mkdir -p "$(dirname "$SETTINGS")" "$folder"
-    # Only [backup] is written again; anything else set there stays.
-    local rest=""
-    [ -f "$SETTINGS" ] && rest="$(awk '/^\[/{skip=($0=="[backup]")} !skip' "$SETTINGS" | grep -v '^# Your own MAVIS settings' || true)"
-    {
-        echo "# Your own MAVIS settings, kept across reinstalls. Written by scripts/install.sh."
-        echo "[backup]"
-        echo "folder = \"$folder\""
-        echo "# daily, weekly or never"
-        echo "every = \"$every\""
-        [ -n "$rest" ] && printf '\n%s\n' "$rest"
-    } >"$SETTINGS.partial" && mv "$SETTINGS.partial" "$SETTINGS"
+    mkdir -p "$folder"
+    write_section backup "folder = \"$folder\"
+# daily, weekly or never
+every = \"$every\""
     echo "Backups: $every, into $folder."
+}
+
+# The power key: the Copilot key (recommended), one of their own, or none.
+# Says whether there is one.
+choose_key() {
+    local current key choice
+    current="$(awk '/^\[/{inside=($0=="[keys]")} inside && /^power *=/' "$SETTINGS" 2>/dev/null \
+        | sed 's/^power *= *"\(.*\)"/\1/' | head -n1)"
+    if [ -n "$current" ] && [ "${1:-}" != again ]; then
+        echo "The power key is $current; 'bash scripts/install.sh --keys' changes it."
+        [ "$current" != none ]
+        return
+    fi
+    say "The power key"
+    echo "One key starts MAVIS when it's off and closes it when it's on."
+    choice="$(ask_number "Which key?" \
+        "The Copilot key (recommended: few people use it, and no window manager binds it)" \
+        "Another key of your own" \
+        "No power key")"
+    case "$choice" in
+        1) key=Copilot ;;
+        3) key=none ;;
+        *)
+            while :; do
+                read -r -p "Your key, such as Ctrl+Alt+M (Super, Ctrl or Alt, then a letter, digit or F-key): " key \
+                    || key=""
+                [ -z "$key" ] && continue
+                key="$("$REPO/mavis_core/target/release/mavis-key" --check "$key")" && break
+            done
+            ;;
+    esac
+    write_section keys "# Copilot, none, or a key such as Ctrl+Alt+M
+power = \"$key\""
+    echo "Power key: $key."
+    [ "$key" != none ]
+}
+
+# --keys: choose the power key again.
+keys_only() {
+    [ -x "$REPO/mavis_core/target/release/mavis-key" ] || die "MAVIS isn't built yet: run the whole installer first."
+    if choose_key again; then
+        if [ -f "$KEY_SERVICE" ]; then
+            systemctl --user restart mavis-key.service && echo "It's listening for the new key."
+        else
+            echo "Run the whole installer to start listening for it."
+        fi
+    elif [ -f "$KEY_SERVICE" ]; then
+        systemctl --user disable --now mavis-key.service >/dev/null 2>&1
+        rm -f "$KEY_SERVICE"
+        echo "The power key is off."
+    fi
+    exit 0
 }
 
 # --backups: set up memory backups again.
@@ -268,6 +343,7 @@ main() {
     [ "${1:-}" = "--uninstall" ] && uninstall
     [ "${1:-}" = "--root-service" ] && root_service_only
     [ "${1:-}" = "--backups" ] && backups_only
+    [ "${1:-}" = "--keys" ] && keys_only
     detect_packages
     # --- System packages --------------------------------------------------------
 
@@ -337,9 +413,41 @@ main() {
     [ -x "$VENV/bin/python" ] || "$PYTHON" -m venv "$VENV"
     "$VENV/bin/python" -m pip install --upgrade --quiet pip wheel
 
+    # --- Where MAVIS thinks ---------------------------------------------------------
+
+    chosen="${MAVIS_CONFIG_DIR:-$HOME/.config/mavis}/config/chosen.toml"
+    # Every model file this computer's choice names is on disk, or it thinks
+    # through an online service.
+    models_present() {
+        "$VENV/bin/python" - "$chosen" <<'PY'
+import sys, tomllib
+from pathlib import Path
+chosen = tomllib.loads(Path(sys.argv[1]).read_text())
+paths = [chosen.get(s, {}).get("path", "") for s in ("builtin", "model")]
+paths.append(chosen.get("stt", {}).get("parakeet_path", ""))
+online = bool(chosen.get("api", {}).get("url"))
+sys.exit(0 if (online or any(paths[:2])) and all(Path(p).expanduser().exists() for p in paths if p) else 1)
+PY
+    }
+    keep_models=n
+    think=local
+    if [ -f "$chosen" ] && models_present && ! ask_yes "Models are already chosen for this computer. Choose again?" n; then
+        keep_models=y
+        grep -q '^\[api\]' "$chosen" && think=api
+    else
+        say "How MAVIS thinks"
+        if [ "$(ask_number "How should MAVIS think?" \
+            "With a model on this computer (recommended): private, nothing you say leaves it" \
+            "Through an online service, with your API key")" = 2 ]; then
+            think=api
+        fi
+    fi
+
     # Which build of the model runtime suits this computer, decided by the same
-    # code that suggests the models.
+    # code that suggests the models. Thinking online, it's only built for the
+    # processor (the quickest build), in case a model here is chosen later.
     build="$(PYTHONPATH="$REPO/mavis_worker/src" "$VENV/bin/python" -m mavis.choose --build)"
+    [ "$think" = api ] && build=""
     cmake_args=""
     case "$build" in
         cuda)
@@ -365,7 +473,7 @@ main() {
         "${install_cmd[@]}" "${vulkan[@]}"
         cmake_args="-DGGML_VULKAN=on"
     fi
-    if [ -z "$build" ] && have lspci && lspci | grep -qi 'vga.*nvidia\|3d.*nvidia'; then
+    if [ -z "$build" ] && [ "$think" = local ] && have lspci && lspci | grep -qi 'vga.*nvidia\|3d.*nvidia'; then
         warn "An NVIDIA card is here, but its driver isn't working (nvidia-smi failed), so"
         warn "MAVIS will use the processor. Install the driver and run this again to use the card."
     fi
@@ -401,23 +509,11 @@ main() {
 
     # --- Models -------------------------------------------------------------------
 
-    chosen="${MAVIS_CONFIG_DIR:-$HOME/.config/mavis}/config/chosen.toml"
-    # Every model file this computer's choice names is on disk.
-    models_present() {
-        "$VENV/bin/python" - "$chosen" <<'PY'
-import sys, tomllib
-from pathlib import Path
-chosen = tomllib.loads(Path(sys.argv[1]).read_text())
-paths = [chosen.get(s, {}).get("path", "") for s in ("builtin", "model")]
-paths.append(chosen.get("stt", {}).get("parakeet_path", ""))
-sys.exit(0 if all(Path(p).expanduser().exists() for p in paths if p) else 1)
-PY
-    }
-    if [ -f "$chosen" ] && models_present && ! ask_yes "Models are already chosen for this computer. Choose again?" n; then
-        echo "Keeping them."
+    if [ "$keep_models" = y ]; then
+        echo "Keeping the models chosen before."
     else
         say "Choosing the models"
-        "$VENV/bin/python" -m mavis.choose
+        "$VENV/bin/python" -m mavis.choose "--$think" || die "No models were chosen; run this again to choose."
     fi
 
     # --- The core -------------------------------------------------------------------
@@ -494,7 +590,7 @@ EOF
 
     # The power key: a small program from login that only listens for it.
     if have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
-        if [ -f "$KEY_SERVICE" ] || ask_yes "Use the Copilot key as MAVIS's power key, to start and close it?" y; then
+        if choose_key; then
             mkdir -p "$(dirname "$KEY_SERVICE")"
             cat >"$KEY_SERVICE" <<EOF
 [Unit]
@@ -515,6 +611,9 @@ EOF
             # Restarted, so an update's new program is the one listening.
             systemctl --user restart mavis-key.service 2>/dev/null \
                 || echo "The power key starts at your next login."
+        elif [ -f "$KEY_SERVICE" ]; then
+            systemctl --user disable --now mavis-key.service >/dev/null 2>&1
+            rm -f "$KEY_SERVICE"
         fi
     fi
 
