@@ -74,6 +74,8 @@ What changed in MAVIS, and why, in plain words.
 ### Models and speed
 
 **Now:**
+- **Think with a model here, or an online service.** The installer asks first. A model on this computer stays the recommendation; an online service, with your own API key, is for computers too small for a good model. Any service with the OpenAI chat format works: OpenAI, Anthropic, Gemini, OpenRouter, Groq, Mistral, or a local server such as Ollama or LM Studio. MAVIS lists the service's models to pick from, checks the key with one short request before keeping it, and keeps it in the system keyring. The installer says plainly what goes to the service. Every action is still checked by MAVIS, and a call to anything not on offer is dropped. If the service can't be reached, MAVIS says so.
+- **Use a model you already have.** Instead of downloading, pick a model already on the computer: MAVIS finds those in its own folder, Ollama, LM Studio and the Hugging Face cache, or takes any GGUF file you type in, and says how it fits the graphics card and memory. Nothing is downloaded twice.
 - **Two models.**
   - **Built-in: Qwen3.5-2B,** always loaded. It handles what you want, named actions, chat, the yes check and summaries, and runs on any computer.
   - **Work: Qwen3.5-4B,** loaded only for what's handed to it (thinking, plans, and commands for anything more than a small job) and unloaded 90 seconds after its last job.
@@ -421,6 +423,7 @@ The yes/no word lists were replaced by the model.
 ### Reliability
 
 **Now:**
+- **Choose your own power key.** The installer asks: the Copilot key (recommended), a key of your own such as Ctrl+Alt+M, or none. A key that would be pressed while typing is refused. `install.sh --keys` changes it.
 - **The power key starts and closes MAVIS,** like a power button: the Copilot key (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
@@ -449,6 +452,7 @@ The yes/no word lists were replaced by the model.
 
 **Now:**
 - **One line installs MAVIS:** `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` (run again, it updates it) and runs the installer, asking its questions at the terminal; `bash scripts/install.sh` does the same from a clone. The installer works on Arch, Debian, Ubuntu, Fedora and openSUSE. It installs the system packages and Rust if needed, finds a Python the voice supports, builds the model runtime for the graphics card (CUDA where the toolkit is installed, Vulkan for other and older cards, the processor otherwise), installs the processor-only PyTorch for the voice, which runs on the processor (several GB smaller than the standard one), runs the chooser, builds MAVIS, and adds a `mavis` command, a menu entry and, if wanted, a start at login. Run again, it keeps what's already done and the models already chosen; `--uninstall` removes the command, entry, autostart and root service.
+- **The installer asks where MAVIS thinks before it builds:** thinking online, the model runtime is built for the processor only, which is much quicker.
 - **Your settings outlast a reinstall:** the installer writes backups to `~/.config/mavis/config/settings.toml`, beside the models in `chosen.toml`. MAVIS reads `chosen.toml`, then `settings.toml`, then `config/config.toml`.
 - **The root service** is offered by the installer: `mavis-root`, installed root-owned in `/usr/local/lib/mavis` with a system service, answering only your user.
 
