@@ -12,6 +12,18 @@ async fn main() -> anyhow::Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
+    // For the installer: whether a key can be the power key, as it's kept.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--check") {
+        match Key::parse(args.get(2).map(String::as_str).unwrap_or("")) {
+            Ok(key) => println!("{}", key.setting()),
+            Err(e) => {
+                eprintln!("{:#}", e);
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // One at a time: a second copy leaves.
     let lock = mavis_core::util::socket_dir().join("key.sock");
@@ -22,6 +34,10 @@ async fn main() -> anyhow::Result<()> {
     let _ = std::fs::remove_file(&lock);
     let _held = std::os::unix::net::UnixListener::bind(&lock)?;
 
+    if mavis_core::listen::setting("keys", "power").is_some_and(|k| k.trim().eq_ignore_ascii_case("none")) {
+        info!("No power key is set ([keys] power = \"none\").");
+        return Ok(());
+    }
     let (key, problem) = Key::configured();
     if let Some(problem) = problem {
         warn!("[keys] power: {}", problem);
