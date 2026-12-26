@@ -74,7 +74,7 @@
 ## Phases 1–2 — Foundation and runtime
 
 - Event bus with clean shutdown: the power key (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved.
-- The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. The Copilot key by default (Super+Shift+F23 in one tap: X11 key code 201, `SHIFT+LOGO+XF86Assistant` to the portal), Control+Option+Q on macOS, `[keys] power` in `settings.toml`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
+- The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. The Copilot key by default (Super+Shift+F23 in one tap: X11 key code 201, `SHIFT+LOGO+XF86Assistant` to the portal), Control+Option+Q on macOS; the user's own choice in `[keys] power` in `settings.toml` (`none` for no key), checked by `mavis-key --check`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
 - Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; the power key sends `quit`; `scripts/stop_mavis.sh` ends MAVIS at once.
 - The file watcher (`~/Downloads`, `~/Desktop`) feeds the context engine.
@@ -83,7 +83,9 @@
 
 - Started with MAVIS, checked every 30 s, restarted when stuck; models unloaded after 30 minutes of quiet.
 - llama-cpp-python, built for the card (CUDA or Vulkan) or the processor.
-- Models chosen per computer with `python -m mavis.choose` from the offer in `config/models.toml`, saved in `~/.config/mavis/config/chosen.toml`. On the development machine: Qwen3.5-2B (quick) and Qwen3.5-4B (work), one loaded at a time, with saved prompt states.
+- Where it thinks, chosen per computer with `python -m mavis.choose` and saved in `~/.config/mavis/config/chosen.toml`:
+  - **A model on this computer** (recommended): downloaded from the offer in `config/models.toml`, the best fit for the hardware suggested; or one already here (MAVIS's folder, Ollama, LM Studio, the Hugging Face cache, or any GGUF file, known by its first bytes). On the development machine: Qwen3.5-2B (quick) and Qwen3.5-4B (work), one loaded at a time, with saved prompt states.
+  - **An online service** (`[api]` url, model, name): `inference/api.py`, any OpenAI-format chat service. The key from the keyring (`secret-tool`, service `mavis`, purpose `api`) or `~/.config/mavis/api-key` (0600). One engine does everything; the yes check is asked on its own as with a local model, and calls to anything not on offer are dropped. Checked with one request before it's kept; https only, except to this computer.
 - `[card]` decides how the models share the graphics card: only while talking to MAVIS (default), always, or never.
 
 ## Phases 4–5 — Voice
@@ -220,7 +222,7 @@ To do:
 
 ## Phase 8.8 — Daily use
 
-- **Installer** (`scripts/install.sh`) for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, Python 3.12 or 3.11 (fetched with uv if needed), the model runtime for the card, processor-only PyTorch for the voice, the model chooser, the build, the root service (asked), a `mavis` command, menu entry and optional start at login. `--uninstall` removes them; `--root-service` installs only the root service.
+- **Installer** (`scripts/install.sh`) for Arch, Debian/Ubuntu, Fedora and openSUSE: system packages, Rust, Python 3.12 or 3.11 (fetched with uv if needed), where MAVIS thinks (asked first: a model here, or an online service), the model runtime for the card (for the processor only when thinking online), processor-only PyTorch for the voice, the chooser, the build, the root service (asked), memory backups, the power key (the Copilot key, one of the user's, or none), a `mavis` command, menu entry and optional start at login. `--uninstall` removes them; `--root-service` installs only the root service; `--backups` and `--keys` set those again.
 - **One line:** `curl -fsSL https://raw.githubusercontent.com/Manav-1200/MAVIS/main/scripts/install.sh | bash` fetches MAVIS into `~/.local/share/mavis/MAVIS` and installs; run again, it updates.
 - **Older hardware:** the chooser fits processor and memory as well as the card, suggests Vulkan for older cards, and Piper on older computers.
 - **The 2B/4B split:** code decides from the commands which model a job is for ([DECISIONS §4](DECISIONS.md#4-models)).
