@@ -31,11 +31,14 @@ from .states import PromptStates
 
 try:
     from llama_cpp import Llama
-except ImportError as e:
-    raise ImportError(
-        "llama-cpp-python not installed. Run:\n"
-        " CMAKE_ARGS='-DGGML_CUDA=on' pip install llama-cpp-python --force-reinstall --no-cache-dir"
-    ) from e
+except ImportError:
+    # Thinking through an online service needs no model runtime.
+    Llama = None
+
+MISSING_RUNTIME = (
+    "llama-cpp-python not installed. Run:\n"
+    " CMAKE_ARGS='-DGGML_CUDA=on' pip install llama-cpp-python --force-reinstall --no-cache-dir"
+)
 
 
 # How much of a reply is kept. Two sentences clipped replies; speech starts
@@ -207,6 +210,8 @@ class LlamaEngine:
         if self._llm is not None:
             return
 
+        if Llama is None:
+            raise ImportError(MISSING_RUNTIME)
         path = self._resolve_model_path()
         self._model_name_hint = self._detect_model_type(path)
         self._n_ctx = min(self._n_ctx, TRAINED_CONTEXT.get(self._model_name_hint, self._n_ctx))
