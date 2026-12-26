@@ -74,7 +74,7 @@
 ## Phases 1–2 — Foundation and runtime
 
 - Event bus with clean shutdown: the power key (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved.
-- The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. Super+Shift+Q (Copilot+Q) by default, Control+Option+Q on macOS, `[keys] power` in `settings.toml`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
+- The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. The Copilot key by default (Super+Shift+F23 in one tap: X11 key code 201, `SHIFT+LOGO+XF86Assistant` to the portal), Control+Option+Q on macOS, `[keys] power` in `settings.toml`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
 - Hotkey socket `$XDG_RUNTIME_DIR/mavis/hotkey.sock` (owner-only): `scripts/toggle_listen.sh` switches listening; the power key sends `quit`; `scripts/stop_mavis.sh` ends MAVIS at once.
 - The file watcher (`~/Downloads`, `~/Desktop`) feeds the context engine.
@@ -327,7 +327,7 @@ Core skills:
 ## Phase 12 — Cross-platform
 
 - **Models by task:** chat, code and vision each to the model that suits it, from a local registry, benchmarked on the machine.
-- **Windows:** window tracking through Win32, voice and hearing as on Linux; the power key through `RegisterHotKey` (Win+Shift+Q, Copilot+Q).
+- **Windows:** window tracking through Win32, voice and hearing as on Linux; the power key through `RegisterHotKey` (the Copilot key, Win+Shift+F23, if Windows' own Copilot setting leaves it free).
 - **macOS:** the accessibility API for windows, voice and hearing as on Linux; the power key through `RegisterEventHotKey` (Control+Option+Q).
 - The platform traits (`AudioCapture`, `WindowTracker`, `ScreenGrabber`) filled in per OS; the root service's operations for each OS's own package and backup tools.
 - **Personality kept in data,** shaping tone, humour and length, surviving model changes, and adapting to what the user prefers.
