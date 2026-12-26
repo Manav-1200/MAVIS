@@ -1254,7 +1254,7 @@ async fn wait_for_shutdown() {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => info!("Shutdown signal received."),
                 _ = term.recv() => info!("Terminate signal received."),
-                _ = util::quit_requested() => info!("Asked to close (scripts/mavis_power.sh)."),
+                _ = util::quit_requested() => info!("Asked to close (the power key)."),
             }
             return;
         }
