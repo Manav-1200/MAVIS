@@ -1,4 +1,5 @@
 # mavis_worker/src/mavis/inference/__init__.py
+from .api import ApiEngine
 from .engine import LlamaEngine
 from .prompts import (
     ANSWER_ACTION,
@@ -28,6 +29,7 @@ __all__ = [
     "ANSWER_ACTION",
     "REPLY_GRAMMAR",
     "SYSTEM_PROMPT",
+    "ApiEngine",
     "LlamaEngine",
     "asked_again",
     "build_chat_messages",
