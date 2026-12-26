@@ -102,9 +102,9 @@ Prefer push to talk? Set `listen_mode = "push"` under `[voice]` in `config/confi
 
 ### Keys
 
-**The power key** starts MAVIS when it's off and closes it when it's on, like a power button, with memory saved: **Super+Shift+Q** on Linux and Windows, which is what a laptop's **Copilot+Q** sends, and **Control+Option+Q** on macOS. The installer sets it up; on Wayland your desktop asks once to allow it, and may let you pick another key there. To use another key, set `power = "Ctrl+Alt+M"` (any letter, digit or F-key, with Super, Ctrl or Alt) under `[keys]` in `~/.config/mavis/config/settings.toml`. If Super+Shift+Q already closes windows in your setup, pick another one.
+**The power key** starts MAVIS when it's off and closes it when it's on, like a power button, with memory saved. It's the **Copilot key** on Linux and Windows, a key few people use and no window manager binds, and **Control+Option+Q** on macOS. The Copilot key is pressed on its own: it's one tap, so nothing can be held with it. The installer sets it up; on Wayland your desktop asks once to allow it (if the key it shows isn't the Copilot key, press the Copilot key there). Without a Copilot key, set another under `[keys]` in `~/.config/mavis/config/settings.toml`, such as `power = "Ctrl+Alt+M"`: any letter, digit or F-key, with Super, Ctrl or Alt.
 
-On Wayland the key goes through the desktop's shortcuts portal: KDE, GNOME 48 or later, Hyprland, and a recent niri with Dux Shell (DMS 2.2 or later) or GNOME Settings. Where there's none, the log says so; bind `scripts/mavis_power.sh` in your compositor instead, which does the same. Like the rest of MAVIS, the power key is for Linux today; on Windows and macOS it's planned.
+On Wayland the key goes through the desktop's shortcuts portal: KDE, GNOME 48 or later, Hyprland, and a recent niri with Dux Shell (DMS 2.2 or later) or GNOME Settings. Where there's none, the log says so; bind `scripts/mavis_power.sh` in your compositor instead, which does the same. In niri the Copilot key is `Mod+Shift+XF86Assistant` (on older keyboard data, `Mod+Shift+F23`; `wev` shows which). Like the rest of MAVIS, the power key is for Linux today; on Windows and macOS it's planned.
 
 Two more you can bind yourself:
 
