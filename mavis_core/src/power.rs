@@ -2,8 +2,9 @@
 //! MAVIS's power key: one key starts MAVIS when it's off and closes it when
 //! it's on, like a power button. `mavis-key` (src/bin/mavis-key.rs) runs
 //! from login and listens for it; this is the key itself and what a press
-//! does. Super+Shift+Q on Linux and Windows (what Copilot+Q sends),
-//! Control+Option+Q on macOS; `[keys] power` in settings.toml changes it.
+//! does. The Copilot key on Linux and Windows, which few people use
+//! otherwise and no window manager binds; Control+Option+Q on macOS.
+//! `[keys] power` in settings.toml changes it.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,11 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "macos")]
 pub const DEFAULT: &str = "Control+Option+Q";
 #[cfg(not(target_os = "macos"))]
-pub const DEFAULT: &str = "Super+Shift+Q";
+pub const DEFAULT: &str = "Copilot";
+
+/// The Copilot key has no key of its own: it sends Super+Shift+F23 as one
+/// tap. Its evdev code is F23's (193); X11 adds 8.
+const COPILOT_X11_KEYCODE: u8 = 201;
 
 /// A key with its modifiers.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +26,7 @@ pub struct Key {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
-    /// A letter or digit in upper case, or F1 to F24.
+    /// A letter or digit in upper case, F1 to F24, or COPILOT.
     pub key: String,
 }
 
@@ -37,6 +42,13 @@ impl Key {
                 _ if !key.key.is_empty() => bail!("\"{}\" has two keys; one key and its modifiers", text),
                 name => key.key = name.to_uppercase(),
             }
+        }
+        // A tap, so nothing can be held with it: the key alone.
+        if key.key == "COPILOT" {
+            if key.super_key || key.shift || key.ctrl || key.alt {
+                bail!("\"{}\": the Copilot key is a single tap, so it can't be combined", text);
+            }
+            return Ok(Key { super_key: true, shift: true, ctrl: false, alt: false, key: key.key });
         }
         let fine = match key.key.as_str() {
             k if k.len() == 1 => k.chars().all(|c| c.is_ascii_alphanumeric()),
@@ -62,8 +74,16 @@ impl Key {
         }
     }
 
-    /// As the desktop's shortcuts portal writes it: `LOGO+SHIFT+q`.
+    pub fn is_copilot(&self) -> bool {
+        self.key == "COPILOT"
+    }
+
+    /// As the desktop's shortcuts portal writes it: `SHIFT+LOGO+q`. The
+    /// Copilot key's F23 reads as XF86Assistant (xkeyboard-config 2.44 on).
     pub fn portal_trigger(&self) -> String {
+        if self.is_copilot() {
+            return "SHIFT+LOGO+XF86Assistant".into();
+        }
         let mut parts = Vec::new();
         for (on, name) in [(self.ctrl, "CTRL"), (self.alt, "ALT"), (self.shift, "SHIFT"), (self.super_key, "LOGO")] {
             if on {
@@ -72,6 +92,11 @@ impl Key {
         }
         parts.push(if self.key.len() == 1 { self.key.to_lowercase() } else { self.key.clone() });
         parts.join("+")
+    }
+
+    /// The Copilot key's X11 key code; other keys are found by their symbol.
+    pub fn x11_keycode(&self) -> Option<u8> {
+        self.is_copilot().then_some(COPILOT_X11_KEYCODE)
     }
 
     /// The X11 key symbol for the key.
@@ -85,6 +110,9 @@ impl Key {
 
 impl std::fmt::Display for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_copilot() {
+            return write!(f, "the Copilot key");
+        }
         let mut parts = Vec::new();
         for (on, name) in [(self.super_key, "Super"), (self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")] {
             if on {
@@ -202,6 +230,21 @@ mod tests {
         assert!(Key::parse("Super+Q+W").is_err());
         assert!(Key::parse("Super+F25").is_err());
         assert!(Key::parse("Super+Shift").is_err());
+    }
+
+    /// The Copilot key is Super+Shift+F23 in one tap: taken alone, never
+    /// with another key.
+    #[test]
+    fn the_copilot_key_is_taken_alone() {
+        let key = Key::parse("copilot").unwrap();
+        assert!(key.is_copilot() && key.super_key && key.shift);
+        assert_eq!(key.portal_trigger(), "SHIFT+LOGO+XF86Assistant");
+        assert_eq!(key.x11_keycode(), Some(201));
+        assert_eq!(key.to_string(), "the Copilot key");
+        assert!(Key::parse("Copilot+Q").is_err());
+        assert_eq!(Key::parse("Super+Shift+Q").unwrap().x11_keycode(), None);
+        #[cfg(not(target_os = "macos"))]
+        assert!(Key::parse(DEFAULT).unwrap().is_copilot());
     }
 
     /// The copy of MAVIS is found from where the program was built.
