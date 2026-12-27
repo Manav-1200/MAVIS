@@ -1,10 +1,19 @@
 # mavis_worker/src/mavis/tts/engine.py
 # TTS engine facade — delegates to Kokoro. Falls back to Piper if Kokoro fails.
+# Another language is spoken by Kokoro if it has it, else by a Piper voice
+# for it (tts/voices.py).
 
 import os
 import sys
 import time
 from pathlib import Path
+
+from mavis.languages import KOKORO
+from mavis.tts import voices
+
+# How long a reply waits for its language's voice to finish downloading;
+# the core gives up on a reply after 20 seconds.
+VOICE_WAIT = 12
 
 
 def voice_engine(configured: str = "kokoro") -> str:
@@ -15,6 +24,7 @@ def voice_engine(configured: str = "kokoro") -> str:
 class TTSEngine:
     def __init__(self, device: str = "auto", threads: int | None = None, engine: str = "kokoro"):
         self._engine = engine
+        self.engine = engine
         self._device = device
         self._threads = threads
         self.is_loaded = False
@@ -29,37 +39,53 @@ class TTSEngine:
             self._kokoro = KokoroEngine(device=self._device, threads=self._threads)
         return self._kokoro
 
-    def synthesize(self, text: str, voice=None, speed=1.0) -> str:
+    def synthesize(self, text: str, voice=None, speed=1.0, language: str = "en") -> str:
         """
-        Returns base64-encoded WAV audio.
-        Kokoro, unless Piper is chosen; Piper also when Kokoro fails.
+        Returns base64-encoded WAV audio, in `language`.
+        Kokoro, unless Piper is chosen or Kokoro doesn't speak the language;
+        Piper also when Kokoro fails.
         """
-        use_kokoro = voice_engine(self._engine) != "piper"
+        use_kokoro = voice_engine(self._engine) != "piper" and language in KOKORO
 
         if use_kokoro:
             try:
                 engine = self._init_kokoro()
-                b64 = engine.synthesize(text, voice=voice, speed=speed)
+                lang_code, own_voice = KOKORO[language]
+                # The voice asked for is an English one; another language has its own.
+                chosen = voice if language == "en" else own_voice
+                b64 = engine.synthesize(text, voice=chosen, speed=speed, lang_code=lang_code)
                 self.is_loaded = engine.is_loaded
                 self.last_activity = time.time()
                 return b64
             except (RuntimeError, OSError, ImportError, ValueError) as e:
                 print(f"[tts] Kokoro failed ({e}), falling back to Piper")
 
-        result = self._synthesize_piper(text)
+        result = self._synthesize_piper(text, language)
         self.last_activity = time.time()
         return result
 
-    def _synthesize_piper(self, text: str) -> str:
+    def _piper_voice(self, language: str) -> str:
+        """The Piper voice for a language: the chosen one for English, else
+        that language's, fetched if it isn't here yet."""
+        english = os.environ.get(
+            "MAVIS_VOICE_MODEL",
+            os.path.expanduser("~/.local/share/piper-voices/en_US-lessac-medium.onnx"),
+        )
+        if language == "en":
+            return english
+        voices.prepare(language)
+        found = voices.wait_for(language, VOICE_WAIT)
+        if found is None:
+            raise RuntimeError(f"no voice for {language} yet")
+        return str(found)
+
+    def _synthesize_piper(self, text: str, language: str = "en") -> str:
         """Use piper-tts as a fallback; returns WAV base64."""
         import base64
         import subprocess
         import tempfile
 
-        model = os.environ.get(
-            "MAVIS_VOICE_MODEL",
-            os.path.expanduser("~/.local/share/piper-voices/en_US-lessac-medium.onnx"),
-        )
+        model = self._piper_voice(language)
         config_path = model + ".json"
         if not os.path.exists(model) or not os.path.exists(config_path):
             raise RuntimeError(f"Piper model or config missing: {model}")
