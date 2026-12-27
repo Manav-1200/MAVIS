@@ -139,6 +139,24 @@ size_gb = 0.5
 about = "English and 24 other European languages."
 
 [[speech]]
+id = "whisper-small"
+name = "Whisper small, 99 languages"
+engine = "whisper"
+model = "small"
+languages = "any"
+size_gb = 0.5
+about = "Hears which language you speak. About a second on the processor, quicker on a graphics card."
+
+[[speech]]
+id = "whisper-turbo"
+name = "Whisper large-v3-turbo, 99 languages"
+engine = "whisper"
+model = "large-v3-turbo"
+languages = "any"
+size_gb = 1.6
+about = "The most accurate in most languages. Best with a graphics card of 8 GB or more; slow without one."
+
+[[speech]]
 id = "whisper-small-en"
 name = "Whisper small.en"
 engine = "whisper"
