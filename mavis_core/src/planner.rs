@@ -406,6 +406,7 @@ fn without_name(text: &str) -> String {
 
 pub fn says_name(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("mavis"))
+        || name_in_unspaced(text)
         || strip_address(text).len() != text.trim_start().len()
         || without_name(text) != text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -415,7 +416,41 @@ pub fn says_name(text: &str) -> bool {
 /// work however busy MAVIS is; waiting for the model, a stop could come
 /// after the reply it was meant to stop. Anything more ("stop the music")
 /// goes to the model as usual.
+/// "Stop" in other languages, said on its own (with the name or not).
+const STOP_ELSEWHERE: &[&str] = &[
+    // Spanish, French, German, Italian, Portuguese, Dutch, Turkish
+    "para", "basta", "detente", "cállate", "ya basta", "arrête", "arrêtez", "tais-toi", "ça suffit", "stopp",
+    "halt", "hör auf", "aufhören", "genug", "fermati", "smettila", "pare", "chega", "hou op", "genoeg", "dur",
+    "yeter",
+    // Russian, Hindi, Nepali (and as they're often written in Latin letters)
+    "стоп", "хватит", "замолчи", "रुको", "रुक जाओ", "बस", "बस करो", "बंद करो", "चुप", "रोक", "रोक्नुहोस्",
+    "पुग्यो", "चुप लाग", "ruko", "bas", "bas karo", "chup", "roka",
+    // Japanese, Chinese, Korean, Arabic
+    "やめて", "止めて", "ストップ", "停", "停止", "别说了", "够了", "그만", "멈춰", "توقف", "كفى", "اسكت",
+];
+
+/// Letters and digits only, in lower case: "Ça suffit !" and "ça suffit"
+/// read the same, in any script.
+fn squeezed(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
 pub fn is_stop(text: &str) -> bool {
+    let unnamed: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| {
+            let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+            !bare.eq_ignore_ascii_case("mavis") && !name_in_other_script(bare)
+        })
+        .collect();
+    let said = squeezed(&unnamed.join(" "));
+    if !said.is_empty() && STOP_ELSEWHERE.iter().any(|stop| squeezed(stop) == said) {
+        return true;
+    }
+    english_stop(text)
+}
+
+fn english_stop(text: &str) -> bool {
     const FILLER: &[&str] = &[
         "mavis", "please", "just", "now", "ok", "okay", "hey", "oh", "um", "uh", "would", "could", "can", "will",
         "you", "right", "already", "all", "of",
@@ -445,6 +480,9 @@ pub fn is_stop(text: &str) -> bool {
 /// m, b or v, then "a", ending in "s", five or six letters.
 /// Only ever counted where it's set off as who's being spoken to.
 fn is_misheard_name(word: &str) -> bool {
+    if name_in_other_script(word.trim()) {
+        return true;
+    }
     let w = word.trim().to_lowercase();
     if !(4..=6).contains(&w.len()) || !w.chars().all(|c| c.is_ascii_alphabetic()) {
         return false;
@@ -454,6 +492,40 @@ fn is_misheard_name(word: &str) -> bool {
         && w.as_bytes()[1] == b'a'
         && w.ends_with('s');
     edit_distance(&w, "mavis") <= 1 || sounds_like
+}
+
+/// "Mavis" written in another script, as speech recognition writes it in
+/// that language (मेभिस, Мавис, メイビス, 梅维斯): read in Latin letters,
+/// its consonants are m, v (or b, w, f) and s.
+fn name_in_other_script(word: &str) -> bool {
+    if word.is_empty() || word.is_ascii() {
+        return false;
+    }
+    // "sh", "ch" and "zh" are sounds of their own, not an s.
+    let latin = any_ascii::any_ascii(word).to_lowercase().replace("sh", "x").replace("ch", "x").replace("zh", "x");
+    let sounds: String = latin
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic() && !"aeiouyh".contains(*c))
+        .map(|c| match c {
+            'b' | 'w' | 'f' => 'v',
+            'z' => 's',
+            c => c,
+        })
+        .collect();
+    sounds == "mvs"
+}
+
+/// Its name anywhere in another script, including those written without
+/// spaces (Japanese, Chinese, Thai), where it's looked for inside each run.
+fn name_in_unspaced(text: &str) -> bool {
+    let unspaced = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{0e00}'..='\u{0e7f}');
+    text.split(|c: char| !c.is_alphanumeric() || c.is_ascii()).filter(|run| !run.is_empty()).any(|run| {
+        let chars: Vec<char> = run.chars().collect();
+        if !chars.iter().any(|c| unspaced(*c)) {
+            return name_in_other_script(run);
+        }
+        (0..chars.len()).any(|i| (2..=4).any(|n| i + n <= chars.len() && name_in_other_script(&chars[i..i + n].iter().collect::<String>())))
+    })
 }
 
 /// Levenshtein distance; inputs here are a single short word.
@@ -3866,6 +3938,19 @@ mod tests {
         assert!(!says_name("mavisalpha beta"));
     }
 
+    /// Its name as speech recognition writes it in another language counts
+    /// too; other words in those scripts don't.
+    #[test]
+    fn its_name_is_heard_in_other_scripts() {
+        for named in ["मेभिस, बत्ती बन्द गर", "मेविस, alpha", "Мавис, открой alpha", "メイビス、alpha", "梅维斯 alpha", "메이비스 alpha"] {
+            assert!(says_name(named), "{}", named);
+        }
+        assert_eq!(without_name("बत्ती बन्द गर, मेभिस?"), "बत्ती बन्द गर?");
+        for not in ["नमस्ते, कस्तो छ?", "Привет, как дела?", "मौसम कस्तो छ?", "बस, alpha", "这个美味是真的"] {
+            assert!(!says_name(not), "{}", not);
+        }
+    }
+
     /// The name said in passing comes out; the name as a word stays.
     #[test]
     fn its_name_in_passing_is_not_part_of_the_request() {
@@ -4451,6 +4536,13 @@ mod tests {
             assert!(is_stop(stop), "{}", stop);
         }
         for not in ["stop the music", "don't stop", "can you stop the timer at five", "stop watch"] {
+            assert!(!is_stop(not), "{}", not);
+        }
+        // In other languages, with the name or without, in any script.
+        for stop in ["¡Basta!", "Mavis, ça suffit.", "Hör auf!", "रोक", "मेभिस, चुप लाग।", "बस करो", "Стоп!", "やめて", "够了", "Ruko"] {
+            assert!(is_stop(stop), "{}", stop);
+        }
+        for not in ["para la música", "रोक्नुहोस् गीत", "basta con alpha", "bas alpha"] {
             assert!(!is_stop(not), "{}", not);
         }
     }
