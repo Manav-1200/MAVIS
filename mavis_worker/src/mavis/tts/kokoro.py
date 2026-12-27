@@ -40,6 +40,8 @@ class KokoroEngine:
         self.is_loaded = False
         self.last_activity = 0.0
         self._pipeline = None
+        # Other languages' pipelines, sharing the one model.
+        self._others: dict[str, object] = {}
         self._lang_code = "a"  # American English
         self._wanted = device
         self._device = None
@@ -78,9 +80,11 @@ class KokoroEngine:
             print(f"[kokoro] Failed to load pipeline: {e}")
             raise RuntimeError(f"Kokoro init failed: {e}") from e
 
-    def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0) -> str:
+    def synthesize(
+        self, text: str, voice: str | None = None, speed: float = 1.0, lang_code: str = "a"
+    ) -> str:
         """
-        Synthesize text to speech.
+        Synthesize text to speech, in Kokoro's language `lang_code`.
         Returns: base64-encoded WAV bytes (RIFF header, 24 kHz, mono, PCM_16).
         """
         self._load()
@@ -91,7 +95,7 @@ class KokoroEngine:
         speed = max(0.5, min(speed, 2.0))
 
         try:
-            segments = self._speak(text, voice, speed)
+            segments = self._speak(text, voice, speed, lang_code)
         except Exception as e:
             if self._device != "cuda" or not out_of_memory(e):
                 raise RuntimeError(f"Kokoro synthesis failed: {e}") from e
@@ -99,7 +103,7 @@ class KokoroEngine:
             print("[kokoro] Graphics card is full; speaking from the processor from now on.")
             self._move_to_cpu()
             try:
-                segments = self._speak(text, voice, speed)
+                segments = self._speak(text, voice, speed, lang_code)
             except Exception as e2:
                 raise RuntimeError(f"Kokoro synthesis failed: {e2}") from e2
 
@@ -134,15 +138,35 @@ class KokoroEngine:
             # kokoro releases before repo_id and device existed.
             return pipeline_class(lang_code=self._lang_code)
 
-    def _speak(self, text: str, voice: str, speed: float) -> list[np.ndarray]:
+    def _pipeline_for(self, lang_code: str):
+        """The pipeline for a language; another language's reads its words its
+        own way, with the same model."""
+        if lang_code == self._lang_code:
+            return self._pipeline
+        if lang_code not in self._others:
+            from kokoro import KPipeline
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                self._others[lang_code] = KPipeline(
+                    lang_code=lang_code,
+                    repo_id="hexgrad/Kokoro-82M",
+                    model=self._pipeline.model,
+                    device=self._device,
+                )
+        return self._others[lang_code]
+
+    def _speak(self, text: str, voice: str, speed: float, lang_code: str = "a") -> list[np.ndarray]:
         segments: list[np.ndarray] = []
-        for _gs, _ps, audio in self._pipeline(text, voice=voice, speed=speed):
+        pipeline = self._pipeline_for(lang_code)
+        for _gs, _ps, audio in pipeline(text, voice=voice, speed=speed):
             if audio is not None and len(audio) > 0:
                 segments.append(audio)
         return segments
 
     def _move_to_cpu(self) -> None:
         self._pipeline = None
+        self._others.clear()
         self._device = "cpu"
         try:
             import torch
@@ -154,6 +178,7 @@ class KokoroEngine:
 
     def unload(self) -> None:
         self._pipeline = None
+        self._others.clear()
         self.is_loaded = False
         print("[kokoro] Unloaded.")
 
