@@ -182,9 +182,12 @@ class KokoroEngine:
         self.is_loaded = False
         print("[kokoro] Unloaded.")
 
-    def warm_up(self) -> None:
-        """Pre-load spaCy model and warm the torch cache."""
+    def warm_up(self, voice: str = "af_heart") -> None:
+        """Pre-load spaCy model and warm the torch cache, with the voice
+        that will speak (a British one reads words the British way)."""
+        from mavis.languages import kokoro_language
+
         self._load()
         # Synthesize one silent token to force lazy init
-        self.synthesize("hello", voice="af_heart")
+        self.synthesize("hello", voice=voice, lang_code=kokoro_language(voice))
         print("[kokoro] Warm-up complete.")
