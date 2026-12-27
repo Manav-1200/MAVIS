@@ -181,6 +181,12 @@ pub fn passphrase() -> Option<String> {
 }
 
 fn run(program: &str, args: &[&str], input: Option<&str>) -> Result<()> {
+    run_for(program, args, input, None)
+}
+
+/// As `run`, given up on after `limit`: a passphrase window nobody answers
+/// doesn't hold MAVIS's start forever.
+fn run_for(program: &str, args: &[&str], input: Option<&str>, limit: Option<Duration>) -> Result<()> {
     use std::io::Write;
     let mut child = std::process::Command::new(program)
         .args(args)
@@ -192,11 +198,38 @@ fn run(program: &str, args: &[&str], input: Option<&str>) -> Result<()> {
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         writeln!(stdin, "{}", text)?;
     }
+    if let Some(limit) = limit {
+        let until = std::time::Instant::now() + limit;
+        while child.try_wait()?.is_none() {
+            if std::time::Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("{} wasn't answered in {} seconds", program, limit.as_secs());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
     let out = child.wait_with_output()?;
     if !out.status.success() {
         bail!("{} failed: {}", program, String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
+}
+
+/// A folder for the unencrypted copy while it's packed or unpacked: beside
+/// the memory, so only the user can read it and it's on the same drive,
+/// never in the shared /tmp.
+fn private_work(memory: &Path, what: &str) -> Result<PathBuf> {
+    let work = memory.parent().unwrap_or(memory).join(format!(".{}-{}", what, std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&work)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&work)?;
+    Ok(work)
 }
 
 /// Make one backup now: the memory copied, packed and encrypted, written
@@ -205,8 +238,7 @@ fn run(program: &str, args: &[&str], input: Option<&str>) -> Result<()> {
 pub fn back_up(memory: &Path, folder: &Path, secret: Option<&str>) -> Result<PathBuf> {
     let secret = secret.context("no backup passphrase is set (bash scripts/install.sh --backups sets one)")?;
     std::fs::create_dir_all(folder)?;
-    let work = std::env::temp_dir().join(format!("mavis-backup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    let work = private_work(memory, "backing-up")?;
     let copy = work.join("memory");
     let packed = work.join("memory.tar.gz");
     let result = (|| -> Result<PathBuf> {
@@ -242,11 +274,37 @@ pub fn dropped(data: &Path) -> Option<PathBuf> {
 
 /// Restore a dropped backup before memory is loaded. What was there is
 /// moved aside first (`memory.before-restore-<time>`), never deleted, and
-/// put back if the restore fails. The dropped file goes to the backups.
+/// put back if the restore fails. The dropped file goes to the backups; one
+/// that couldn't be restored is renamed `.not-restored`, so it isn't tried
+/// again at every start.
 pub fn restore(file: &Path, memory: &Path, folder: &Path, secret: Option<&str>) -> Result<()> {
-    let work = std::env::temp_dir().join(format!("mavis-restore-{}", std::process::id()));
+    let result = restore_from(file, memory, folder, secret);
+    if result.is_err() && file.exists() {
+        let mut aside = file.as_os_str().to_owned();
+        aside.push(".not-restored");
+        let _ = std::fs::rename(file, PathBuf::from(aside));
+    }
+    result
+}
+
+fn restore_from(file: &Path, memory: &Path, folder: &Path, secret: Option<&str>) -> Result<()> {
+    let work = private_work(memory, "restoring")?;
+    let result = unpack(file, &work, secret).and_then(|unpacked| put_in_place(&unpacked, memory));
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)?;
+    let had = result?;
+    std::fs::create_dir_all(folder)?;
+    let kept = folder.join(file.file_name().unwrap_or_default());
+    if std::fs::rename(file, &kept).is_err() {
+        let _ = std::fs::copy(file, &kept).map(|_| std::fs::remove_file(file));
+    }
+    if let Some(aside) = had {
+        info!("Backup: memory restored from {}; what was there is in {}", kept.display(), aside.display());
+    }
+    Ok(())
+}
+
+/// The backup opened and unpacked into `work`; the unpacked memory.
+fn unpack(file: &Path, work: &Path, secret: Option<&str>) -> Result<PathBuf> {
     let packed = work.join("memory.tar.gz");
     let out = packed.to_string_lossy().into_owned();
     let input = file.to_string_lossy().into_owned();
@@ -255,40 +313,34 @@ pub fn restore(file: &Path, memory: &Path, folder: &Path, secret: Option<&str>) 
         Some(secret) => run("gpg", &["--batch", "--yes", "--quiet", "--pinentry-mode", "loopback", "--passphrase-fd", "0", "-o", &out, "--decrypt", &input], Some(secret)),
         None => Err(anyhow::anyhow!("no passphrase saved")),
     }
-    .or_else(|_| run("gpg", &["--yes", "--quiet", "-o", &out, "--decrypt", &input], None));
+    .or_else(|_| run_for("gpg", &["--yes", "--quiet", "-o", &out, "--decrypt", &input], None, Some(Duration::from_secs(120))));
     if let Err(e) = decrypted {
-        let _ = std::fs::remove_dir_all(&work);
         bail!("it couldn't be opened ({}); the memory is unchanged", e);
     }
     let unpacked = work.join("memory");
     std::fs::create_dir_all(&unpacked)?;
     run("tar", &["-C", &unpacked.to_string_lossy(), "-xzf", &out, "--no-same-owner", "--no-same-permissions"], None)?;
     if !unpacked.join("recall.db").exists() && !unpacked.join("working_memory.json").exists() {
-        let _ = std::fs::remove_dir_all(&work);
         bail!("it holds no memory; the memory is unchanged");
     }
+    Ok(unpacked)
+}
+
+/// The unpacked memory moved into place (the same drive, so it's one
+/// rename), what was there moved aside first. Says where that went.
+fn put_in_place(unpacked: &Path, memory: &Path) -> Result<Option<PathBuf>> {
     let aside = memory.with_file_name(format!("memory.before-restore-{}", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
     let had = memory.exists();
     if had {
         std::fs::rename(memory, &aside)?;
     }
-    if let Err(e) = std::fs::rename(&unpacked, memory).or_else(|_| copy_tree(&unpacked, memory).map_err(std::io::Error::other)) {
+    if let Err(e) = std::fs::rename(unpacked, memory) {
         if had {
             let _ = std::fs::rename(&aside, memory);
         }
-        let _ = std::fs::remove_dir_all(&work);
         bail!("it couldn't be put in place ({}); the memory is unchanged", e);
     }
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(folder)?;
-    let kept = folder.join(file.file_name().unwrap_or_default());
-    if std::fs::rename(file, &kept).is_err() {
-        let _ = std::fs::copy(file, &kept).map(|_| std::fs::remove_file(file));
-    }
-    if had {
-        info!("Backup: memory restored from {}; what was there is in {}", kept.display(), aside.display());
-    }
-    Ok(())
+    Ok(had.then_some(aside))
 }
 
 /// Back up on the schedule: checked two minutes after start, then hourly.
@@ -430,6 +482,43 @@ mod tests {
         assert_eq!(aside.len(), 1);
         assert_eq!(std::fs::read(aside[0].path().join("working_memory.json")).unwrap(), br#"{"name":"Beta"}"#);
         assert!(folder.join("mavis-memory-2026-01-01-0900.backup").exists() && !file.exists());
+        let left: Vec<_> = std::fs::read_dir(dir.join("data")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty(), "no copy left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The unencrypted copy is made beside the memory, readable by the user
+    /// alone, never in the shared /tmp.
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_being_packed_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("private");
+        let memory = dir.join("data/memory");
+        std::fs::create_dir_all(&memory).unwrap();
+        let work = private_work(&memory, "backing-up").unwrap();
+        assert!(work.starts_with(dir.join("data")));
+        assert_eq!(std::fs::metadata(&work).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dropped file that isn't a backup changes nothing, and is set aside
+    /// so it isn't tried at every start. Needs gpg; skipped without it.
+    #[test]
+    fn a_backup_that_cant_be_opened_changes_nothing() {
+        if !std::process::Command::new("gpg").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let dir = scratch("unopened");
+        let memory = dir.join("data/memory");
+        std::fs::create_dir_all(&memory).unwrap();
+        std::fs::write(memory.join("working_memory.json"), br#"{"name":"Alpha"}"#).unwrap();
+        let file = dir.join("data/mavis-memory-2026-01-01-0900.backup");
+        std::fs::write(&file, b"beta, not a backup").unwrap();
+        assert!(restore(&file, &memory, &dir.join("backups"), Some("gamma")).is_err());
+        assert_eq!(std::fs::read(memory.join("working_memory.json")).unwrap(), br#"{"name":"Alpha"}"#);
+        assert!(dir.join("data/mavis-memory-2026-01-01-0900.backup.not-restored").exists());
+        assert_eq!(dropped(&dir.join("data")), None, "not tried again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
