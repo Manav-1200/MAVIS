@@ -232,9 +232,8 @@ struct EnergyVad {
     calibration_left: usize,
     calibration: Vec<f32>,
     smoothed: f32,
-    /// Samples from the last callback that didn't fill a whole frame.
-    /// Previously appended to the buffer unanalysed, which also shifted
-    /// every later frame boundary.
+    /// Samples from the last callback that didn't fill a whole frame, kept
+    /// for the next one so every frame is analysed and frames stay aligned.
     pending: Vec<f32>,
     buffer: VecDeque<f32>,
     /// Per frame since speech started: (buffer length after it, smoothed
@@ -746,9 +745,8 @@ impl SttManager {
     /// Start listening.
     ///
     /// Returns Err rather than panicking when audio is unavailable: a
-    /// missing or busy microphone should cost MAVIS its ears, not its life.
-    /// Previously any of these failures aborted the whole process, taking
-    /// memory, context and the orb down with them.
+    /// missing or busy microphone should cost MAVIS its ears, not its life,
+    /// so memory, context and the orb keep running.
     pub fn start(
         self,
         bus: Arc<EventBus>,
