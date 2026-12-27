@@ -41,10 +41,13 @@ from mavis.inference import (
     user_name,
     with_tools,
 )
+from mavis.languages import KOKORO, voice_language
+from mavis.languages import note as language_note
 from mavis.resources import DEFAULT_SHARE, Usage, threads
 from mavis.stt.engine import STTEngine
 from mavis.stt.parakeet import ParakeetEngine
 from mavis.stt.parakeet import missing as parakeet_missing
+from mavis.tts import voices
 from mavis.tts.engine import TTSEngine, voice_engine
 from mavis.web import describe, known_location, look_up
 
@@ -216,6 +219,8 @@ class WorkerServer:
             None if parakeet is not None else stt_model,
             self.config.get("voice_out.engine", "kokoro"),
         )
+        # "auto": the language is heard, and answered in.
+        language = self.config.get("stt.language", "en")
         self.stt_engine = parakeet or STTEngine(
             model_size=stt_model,
             device="cpu" if stt_device == "auto" else stt_device,
@@ -224,6 +229,7 @@ class WorkerServer:
             else self.config.get("stt.compute_type", "int8"),
             confidence_threshold=0.45,
             threads=share,
+            language=language,
         )
         self.stt_gpu = (
             STTEngine(
@@ -231,6 +237,7 @@ class WorkerServer:
                 device="cuda",
                 compute_type="int8_float16",
                 confidence_threshold=0.45,
+                language=language,
             )
             if stt_device == "auto" and parakeet is None
             else None
@@ -266,6 +273,8 @@ class WorkerServer:
         # whether or not a question is open (confirm and cancel).
         self.actions: dict[str, str] = {}
         self.tools: tuple[list[str], list[str]] | None = None
+        # The language last heard (with [stt] language = "auto").
+        self.spoken: str | None = None
         # Raised by "stop": requests from before it are dropped.
         self.epoch = 0
         # Replies waiting for the model: a summary gives way to them.
@@ -400,6 +409,8 @@ class WorkerServer:
         where = describe(known_location())
         if where:
             working_memory = [*working_memory, {"source": "location", "content": where}]
+        if spoken := language_note(self.spoken):
+            working_memory = [*working_memory, {"source": "language", "content": spoken}]
         actions = payload.get("actions") or []
 
         if not messages:
@@ -514,14 +525,28 @@ class WorkerServer:
         return _make_event({"type": "cancelled"})
 
     def _hear(self, audio: bytes, active_listen: bool, hints: str) -> tuple[str, float]:
+        """What was said, and the language it was said in, kept for the
+        answer and its voice."""
+        heard, engine = self._transcribe(audio, active_listen, hints)
+        if heard[0]:
+            self.spoken = engine.last_language
+            # A voice Kokoro doesn't have is fetched while the answer is thought of.
+            if self.spoken and (
+                self.spoken not in KOKORO or voice_engine(self.tts_engine.engine) == "piper"
+            ):
+                voices.prepare(self.spoken)
+        return heard
+
+    def _transcribe(self, audio: bytes, active_listen: bool, hints: str):
         """Transcribe on the graphics card when its copy is there, else on
-        the processor."""
+        the processor. Says which engine heard."""
         with self.stt_gpu_lock:
             if self.stt_gpu is not None and self.stt_gpu.is_loaded():
                 try:
-                    return self.stt_gpu.transcribe(
+                    heard = self.stt_gpu.transcribe(
                         audio, sample_rate=16000, bypass_confidence=active_listen, hints=hints
                     )
+                    return heard, self.stt_gpu
                 # A missing CUDA library shows only at the first transcription:
                 # that utterance is heard on the processor, and so is the rest.
                 except Exception as exc:  # noqa: BLE001
@@ -531,9 +556,10 @@ class WorkerServer:
                     )
                     self.stt_gpu.unload()
                     self.stt_gpu = None
-        return self.stt_engine.transcribe(
+        heard = self.stt_engine.transcribe(
             audio, sample_rate=16000, bypass_confidence=active_listen, hints=hints
         )
+        return heard, self.stt_engine
 
     def _gpu_hearing(self) -> None:
         """Hearing back on the graphics card, unless the work model has it.
@@ -896,7 +922,9 @@ class WorkerServer:
             loop = asyncio.get_event_loop()
             audio_b64 = await loop.run_in_executor(
                 self.tts_executor,
-                lambda: self.tts_engine.synthesize(text, voice=voice, speed=speed),
+                lambda: self.tts_engine.synthesize(
+                    text, voice=voice, speed=speed, language=voice_language(text, self.spoken)
+                ),
             )
             return _make_event(
                 {
