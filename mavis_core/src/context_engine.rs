@@ -29,7 +29,8 @@ impl ContextEngine {
         Ok(Self {
             memory,
             bus,
-            last_save: Mutex::new(Instant::now() - Duration::from_secs(10)),
+            // Saved at the first chance; just after boot the clock can't go back 10 s.
+            last_save: Mutex::new(Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now)),
             last_entity_signature: Mutex::new(None),
             last_context_log: Mutex::new(None),
         })
