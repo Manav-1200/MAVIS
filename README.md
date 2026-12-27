@@ -25,6 +25,8 @@ Most assistants live in a browser tab and send everything you say to someone els
 
 **Natural conversation.** Speak the way you normally would. MAVIS answers only what's said to it, follows up without needing its name again, and stops mid-sentence when you talk over it.
 
+**Your language.** Speak any of 99 languages: MAVIS hears which one, and answers and speaks in it. No setting per language.
+
 **Knows your computer.** Open apps and windows, volume, brightness, battery, Wi-Fi, Bluetooth, what's playing, and what's using the processor, memory and graphics card, always up to date.
 
 **Gets things done.** Opens and closes apps, plays music and videos, changes settings, arranges windows across workspaces, looks things up online when a question needs it, and works through bigger jobs step by step.
@@ -51,7 +53,7 @@ The installer:
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
 - asks how MAVIS should think: with a model on this computer (recommended), or through an online service with your API key;
 - for a model on this computer, looks at your processor, memory and graphics card and suggests the models that fit, or uses a model you already have (from Ollama, LM Studio, the Hugging Face cache, or any GGUF file);
-- suggests what hears and the voice, and downloads what's needed;
+- asks whether you'll speak English or any language, suggests what hears and the voice, and downloads what's needed;
 - asks which key starts and closes MAVIS: the Copilot key (recommended), one of your own, or none;
 - asks where and how often to back up MAVIS's memory, and for the passphrase the backups are encrypted with;
 - builds MAVIS and adds a `mavis` command, a menu entry and the power key, and can start MAVIS when you log in.
@@ -166,7 +168,7 @@ MAVIS can act on your computer, so its limits are built into its code. The langu
 
 - **Everything runs locally:** speech recognition, the language models and the voice.
 - **Unless you choose an online service.** Then what you say goes to it, with what MAVIS knows that helps it answer: what's open and playing, your project, and things it remembers about you. Hearing, the voice, memory and the safety rules stay on your computer, and your key is kept in the system keyring. Change your mind any time by running the installer again.
-- **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. The Arch news is fetched from archlinux.org only when you ask for it. Nothing about your computer is ever included.
+- **Online only when you ask** something that needs the internet. Then only the search words go to DuckDuckGo, and your rough location comes from your connection, checked at most every six hours. The Arch news is fetched from archlinux.org only when you ask for it. A voice for a language is fetched from Piper's collection the first time you speak it. Nothing about your computer is ever included.
 - **Private places stay private.** Keys, passwords, history and browser profiles are only read when you agree. The clipboard is never read.
 - **Your browser stays yours.** MAVIS opens it and controls what's playing in it, but never sees your tabs, pages or accounts.
 - **Speech not meant for MAVIS is forgotten** as soon as it's heard.
@@ -180,6 +182,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 |---------|------|
 | `[voice]` | Always listening or push to talk |
 | `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter) |
+| `[stt]` | What hears you, and `language`: `"en"`, or `"auto"` to hear which language is spoken and answer in it |
 | `[card]` | How MAVIS shares the graphics card with games and other programs |
 | `[builtin]`, `[model]` | The everyday and work models, in `chosen.toml` |
 | `[api]` | The online service, if you chose one (`url`, `model`), in `chosen.toml` |
@@ -206,7 +209,11 @@ To change how MAVIS thinks, the models or the voice, run the installer again, or
 
 **It doesn't hear you.** Keep quiet for a moment after starting while it measures the room. If it still misses you, raise the microphone: `wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.5`.
 
-**It mishears you.** Run the install line again, choose again, and pick Parakeet for hearing. If the log warns the input is above full scale, lower Capture and Mic Boost in `alsamixer`.
+**It answers in the wrong language.** Short phrases are hardest to tell apart; a full sentence settles it. Whisper large-v3-turbo tells languages apart best, if your graphics card has room.
+
+**The first answer in a new language is silent.** Its voice was still downloading (tens of MB); the next one speaks.
+
+**It mishears you.** Run the install line again, choose again, and pick Parakeet for hearing (in English) or Whisper large-v3-turbo (in any language). If the log warns the input is above full scale, lower Capture and Mic Boost in `alsamixer`.
 
 **It interrupts itself.** Its own voice is reaching the microphone. Use headphones, lower the speakers, or turn on PipeWire's echo cancellation.
 
