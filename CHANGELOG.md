@@ -110,6 +110,7 @@ What changed in MAVIS, and why, in plain words.
 8. **Models chosen, not written in (December 2026).** Model files, download links and fallbacks were in the code. They're now a list in `config/models.toml`, and the choice, including one model or two, is made with `python -m mavis.choose`.
 
 **Fixed:**
+- Thinking online, MAVIS's own instructions to the service (answer with the action only, or in words) were sent as a system message after the conversation, which some services refuse. They're added to the last message instead, and a reply in an unexpected shape is taken as the service being unreachable rather than stopping the request.
 - A model download the server reported as already whole was taken as whole even when the piece on disk wasn't that file's size. It's checked against the size now, and started again if it doesn't match.
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
 - The work model running mostly on the processor: two language models and the voice didn't fit on a 6 GB card.
@@ -207,6 +208,8 @@ What changed in MAVIS, and why, in plain words.
 - **Restoring is putting a file back.** A backup dropped in `~/.local/share/mavis/` is restored at start. What was there is kept in `memory.before-restore-…`, and a backup that can't be opened changes nothing. Keeping backups on GitHub is yours to do; MAVIS never uploads them.
 
 **Fixed:**
+- While a backup was made, the unencrypted copy of the memory sat in the shared `/tmp`, readable by other users of the computer. It's made beside the memory now, in a folder only you can read, and removed once packed. Restoring unpacks there too.
+- A dropped backup that couldn't be opened (the wrong passphrase, or not a backup) was tried again at every start, and gpg's passphrase window could hold MAVIS's start for as long as nobody answered it. The window is given up on after two minutes, and a file that couldn't be restored is renamed `….not-restored`, so it isn't tried again; rename it back to try once more.
 - Days were UTC days, not yours. "What was I doing today?" missed the first hours after your midnight (five and three-quarters at UTC+5:45, ten in Brisbane), because a window on your clock was compared as text with times stored in UTC. A day's summary also covered the wrong hours, and left out its last second. Both use your own midnight now.
 - A fresh start answering with the last session's conversation, clipboard and windows.
 - Recall feeding back old commands, your own questions, and MAVIS's own guesses as if they were facts.
@@ -428,6 +431,7 @@ The yes/no word lists were replaced by the model.
 - **The power key starts and closes MAVIS,** like a power button: the Copilot key (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
+- MAVIS started within 10 seconds of the computer booting (logging in automatically) would stop at once: the time of the last save was set 10 seconds before the clock's start.
 - The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
 - `[logging] level` did nothing: the worker always logged at INFO. It's applied now, and a mistyped level is told and taken as INFO instead of stopping the worker.
 - Without `config/config.toml`, the worker ignored the models chosen for this computer, so it had none to answer with. The choice is read either way now.
