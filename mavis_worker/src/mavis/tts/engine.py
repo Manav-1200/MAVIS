@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from mavis.languages import KOKORO
+from mavis.languages import KOKORO, kokoro_language
 from mavis.tts import voices
 
 # How long a reply waits for its language's voice to finish downloading;
@@ -22,9 +22,19 @@ def voice_engine(configured: str = "kokoro") -> str:
 
 
 class TTSEngine:
-    def __init__(self, device: str = "auto", threads: int | None = None, engine: str = "kokoro"):
+    def __init__(
+        self,
+        device: str = "auto",
+        threads: int | None = None,
+        engine: str = "kokoro",
+        voice: str = "af_heart",
+        piper_voice: str = "en_US-lessac-medium",
+    ):
         self._engine = engine
         self.engine = engine
+        # The English voices ([voice_out] voice, piper_voice): the accent.
+        self.voice = voice or "af_heart"
+        self.piper_voice = piper_voice or "en_US-lessac-medium"
         self._device = device
         self._threads = threads
         self.is_loaded = False
@@ -52,7 +62,9 @@ class TTSEngine:
                 engine = self._init_kokoro()
                 lang_code, own_voice = KOKORO[language]
                 # The voice asked for is an English one; another language has its own.
-                chosen = voice if language == "en" else own_voice
+                chosen = (voice or self.voice) if language == "en" else own_voice
+                if language == "en":
+                    lang_code = kokoro_language(chosen)
                 b64 = engine.synthesize(text, voice=chosen, speed=speed, lang_code=lang_code)
                 self.is_loaded = engine.is_loaded
                 self.last_activity = time.time()
@@ -68,8 +80,7 @@ class TTSEngine:
         """The Piper voice for a language: the chosen one for English, else
         that language's, fetched if it isn't here yet."""
         english = os.environ.get(
-            "MAVIS_VOICE_MODEL",
-            os.path.expanduser("~/.local/share/piper-voices/en_US-lessac-medium.onnx"),
+            "MAVIS_VOICE_MODEL", str(voices.FOLDER / f"{self.piper_voice}.onnx")
         )
         if language == "en":
             return english
@@ -130,7 +141,7 @@ class TTSEngine:
         if voice_engine(self._engine) == "piper":
             return
         try:
-            self._init_kokoro().warm_up()
+            self._init_kokoro().warm_up(self.voice)
             self.last_activity = time.time()
         except (RuntimeError, OSError, ImportError, ValueError) as e:
             print(f"[tts] Warm-up failed: {e}")
