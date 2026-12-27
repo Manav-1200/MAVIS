@@ -225,6 +225,8 @@ To change how MAVIS thinks, the models or the voice, run the installer again, or
 
 **The power key does nothing.** Run `journalctl --user -u mavis-key` to see why. Usually the desktop has no shortcuts portal, or another program has the key: set another under `[keys]`, or bind `scripts/mavis_power.sh` in your compositor.
 
+**A backup wasn't restored.** It couldn't be opened, usually with another passphrase than the one set now. The log says why, and the file is renamed `….not-restored`; set the passphrase it was made with (`bash scripts/install.sh --backups`), rename the file back, and start MAVIS again.
+
 **A backup wasn't made.** The log says why. Usually no passphrase is set: run `bash scripts/install.sh --backups`.
 
 **The log says commands run without a sandbox.** Install `bubblewrap` from your distribution (on Arch it can go with Flatpak): `sudo pacman -S bubblewrap`, `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
