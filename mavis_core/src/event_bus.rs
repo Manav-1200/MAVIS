@@ -147,7 +147,7 @@ mod tests {
         })
         .join();
 
-        // Previously: every call below panicked with PoisonError.
+        // A poisoned lock mustn't make the bus unusable.
         let mut rx = bus.subscribe();
         bus.publish(test_event());
         assert_eq!(rx.try_recv().expect("bus still usable").source, "test");
