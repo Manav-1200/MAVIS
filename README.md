@@ -53,7 +53,7 @@ The installer:
 - builds the model runtime for your graphics card (CUDA, Vulkan, or the processor alone);
 - asks how MAVIS should think: with a model on this computer (recommended), or through an online service with your API key;
 - for a model on this computer, looks at your processor, memory and graphics card and suggests the models that fit, or uses a model you already have (from Ollama, LM Studio, the Hugging Face cache, or any GGUF file);
-- asks whether you'll speak English or any language, suggests what hears and the voice, and downloads what's needed;
+- asks whether you'll speak English or any language, suggests what hears and the voice, asks for an American or British accent, and downloads what's needed;
 - asks which key starts and closes MAVIS: the Copilot key (recommended), one of your own, or none;
 - asks where and how often to back up MAVIS's memory, and for the passphrase the backups are encrypted with;
 - builds MAVIS and adds a `mavis` command, a menu entry and the power key, and can start MAVIS when you log in.
@@ -181,7 +181,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 | Section | Sets |
 |---------|------|
 | `[voice]` | Always listening or push to talk |
-| `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter) |
+| `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter), and which of its voices (`voice`, `piper_voice`): American, or British (a woman's or a man's) |
 | `[stt]` | What hears you, and `language`: `"en"`, or `"auto"` to hear which language is spoken and answer in it |
 | `[card]` | How MAVIS shares the graphics card with games and other programs |
 | `[builtin]`, `[model]` | The everyday and work models, in `chosen.toml` |
