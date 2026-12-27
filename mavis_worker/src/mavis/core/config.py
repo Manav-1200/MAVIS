@@ -103,7 +103,12 @@ class AppConfig:
                 "work_idle_timeout": 90,
             },
             "stt": {"engine": "parakeet", "model": "small.en", "device": "auto"},
-            "voice_out": {"device": "cpu", "engine": "kokoro"},
+            "voice_out": {
+                "device": "cpu",
+                "engine": "kokoro",
+                "voice": "af_heart",
+                "piper_voice": "en_US-lessac-medium",
+            },
             "card": {"mode": "free", "budget_mb": 0, "reserve_mb": 1024, "release_after": 60},
         }
 
