@@ -72,6 +72,9 @@ parakeet_path = ""
 # Whisper, with engine = "whisper" or without Parakeet's files.
 # "small.en" is English-only (downloaded once, about 460 MB).
 model = "small.en"
+# "en", or "auto": a multilingual Whisper ("small", "large-v3-turbo") hears
+# which language is spoken, and MAVIS answers and speaks in it.
+language = "en"
 # "auto": Whisper on the graphics card beside the quick model, on the
 # processor while the work model is loaded. "cpu" or "cuda" keep it there.
 device = "auto"
