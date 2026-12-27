@@ -88,6 +88,17 @@ def offered(grammar: str | None) -> tuple[set[str], list[str], bool]:
     return names, apps, grammar.startswith("root ::= calls")
 
 
+def with_note(messages: list[dict[str, str]], note: str) -> list[dict[str, str]]:
+    """The messages with a note added to the last one. Not a message of its
+    own: some services refuse a system message after the conversation's
+    start, or two user messages in a row."""
+    last = messages[-1]
+    return [
+        *messages[:-1],
+        {**last, "content": f"{last['content']}\n\n[Not from the user: {note}]"},
+    ]
+
+
 def checked_calls(text: str, names: set[str], apps: list[str]) -> str:
     """The calls in a reply that are on offer and well formed, as the tags
     LlamaEngine reads; empty if there are none."""
@@ -160,7 +171,10 @@ class ApiEngine(LlamaEngine):
         reply = post(f"{self.url}/chat/completions", self._key, body)
         if self._halt():
             raise Cancelled
+        # A reply that isn't in the expected shape is a TypeError, caught as unreachable.
         text = (reply.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        if not isinstance(text, str):
+            raise TypeError("the reply had no text")
         return THOUGHT.sub("", text).strip()
 
     def _unreachable(self, error: Exception, started: float) -> dict[str, Any]:
@@ -191,9 +205,7 @@ class ApiEngine(LlamaEngine):
                     return self._answered(answer == "yes", started)
                 grammar = without_confirm(grammar)
             names, apps, calls_only = offered(grammar)
-            wanted = list(messages)
-            if calls_only:
-                wanted.append({"role": "system", "content": ONLY_CALLS})
+            wanted = with_note(messages, ONLY_CALLS) if calls_only else list(messages)
             # Room for a service that thinks before it answers.
             text = self.ask(wanted, max(max_tokens, 1024), temperature)
             calls = checked_calls(text, names, apps) if names else ""
@@ -208,10 +220,17 @@ class ApiEngine(LlamaEngine):
                 print(f"[api] Calls not on offer dropped: {text[:160]!r}", flush=True)
                 text = CALL.sub("", text).strip()
                 if not text and not calls_only:
-                    words = [*messages, {"role": "system", "content": IN_WORDS}]
+                    words = with_note(messages, IN_WORDS)
                     text = CALL.sub("", self.ask(words, max(max_tokens, 1024), temperature))
             return self._result((text.strip(), "stop", 0, None), started, raw)
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as error:
+        except (
+            urllib.error.URLError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
             return self._unreachable(error, started)
 
     def _work(
@@ -245,7 +264,14 @@ class ApiEngine(LlamaEngine):
         """Plain text for a prompt, in llama.cpp's shape."""
         try:
             text = self.ask([{"role": "user", "content": prompt}], max_tokens, temperature)
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as error:
+        except (
+            urllib.error.URLError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
             print(f"[api] {self.name} failed: {error}", flush=True)
             text = ""
         return {"choices": [{"text": text, "finish_reason": "stop"}]}
