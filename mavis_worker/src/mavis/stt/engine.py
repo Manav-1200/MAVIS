@@ -157,8 +157,16 @@ class STTEngine:
         compute_type: str = "int8",
         confidence_threshold: float = 0.45,
         threads: int = 0,
+        language: str = "en",
     ) -> None:
         self.model_size = model_size
+        # "auto": Whisper hears which language it is. An English-only model
+        # (".en") can't, so it stays English.
+        self.language = language if not model_size.endswith(".en") else "en"
+        if language == "auto" and self.language == "en":
+            logger.warning("STT: %s hears English only; language stays English", model_size)
+        # The language of the last thing heard, with "auto"; else the set one.
+        self.last_language: str | None = None if self.language == "auto" else self.language
         # Processor threads for recognition; 0 lets it pick (all cores).
         self.threads = threads
         self.device = device
@@ -340,7 +348,7 @@ class STTEngine:
             # time for no difference observed in the transcripts.
             patience=1.0,
             temperature=0.0,
-            language="en",
+            language=None if self.language == "auto" else self.language,
             condition_on_previous_text=False,
             # Whisper sees only the speech regions (see SPEECH_GATE_OPTIONS).
             vad_filter=gate,
@@ -396,6 +404,11 @@ class STTEngine:
                 self.confidence_threshold,
             )
             return "", 0.0
+
+        if self.language == "auto":
+            # A guess this unsure isn't worth answering in.
+            sure = info.language_probability >= 0.5
+            self.last_language = info.language if sure else None
 
         # No words in the log: what wasn't said to MAVIS isn't kept, and
         # only the core knows who it was said to. It logs what was.
