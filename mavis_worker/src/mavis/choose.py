@@ -341,21 +341,47 @@ def system_language() -> str:
     return "en"
 
 
-# Piper's voice, where the core and the worker look for it.
-PIPER_VOICE = Path("~/.local/share/piper-voices/en_US-lessac-medium.onnx").expanduser()
-PIPER_URL = (
-    "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/"
-    "en_US-lessac-medium.onnx"
-)
+# Piper's voices, where the core and the worker look for them.
+PIPER_FOLDER = Path("~/.local/share/piper-voices").expanduser()
+PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
+
+# The accents on offer: Kokoro's voice and Piper's for each. Kokoro's
+# British voices also read words the British way.
+ACCENTS = {
+    "american": ("af_heart", "en_US-lessac-medium", "American"),
+    "british": ("bf_emma", "en_GB-alba-medium", "British, a woman's voice"),
+    "british-man": ("bm_george", "en_GB-northern_english_male-medium", "British, a man's voice"),
+}
 
 
-def fetch_piper_voice() -> None:
-    PIPER_VOICE.parent.mkdir(parents=True, exist_ok=True)
-    for suffix in ("", ".json"):
-        target = Path(f"{PIPER_VOICE}{suffix}")
+def fetch_piper_voice(name: str = "en_US-lessac-medium") -> None:
+    """A Piper voice by its name (en_GB-alba-medium), from where Piper keeps
+    it: language, region, speaker, quality."""
+    language_region, speaker, quality = name.split("-", 2)
+    folder = f"{language_region.split('_')[0]}/{language_region}/{speaker}/{quality}/"
+    PIPER_FOLDER.mkdir(parents=True, exist_ok=True)
+    for suffix in (".onnx", ".onnx.json"):
+        target = PIPER_FOLDER / f"{name}{suffix}"
         if not target.exists():
             print(f"Downloading {target.name}")
-            download(PIPER_URL + suffix, target)
+            download(PIPER_BASE + folder + name + suffix, target)
+
+
+def fetch_kokoro_voice(voice: str) -> None:
+    """One of Kokoro's voices, downloaded now: once MAVIS has its models it
+    stops going online for them."""
+    from huggingface_hub import hf_hub_download
+
+    hf_hub_download("hexgrad/Kokoro-82M", f"voices/{voice}.pt")
+
+
+def system_region() -> str:
+    """This computer's region (GB in en_GB.UTF-8), if set."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        found = os.environ.get(name, "")
+        if "_" in found:
+            return found.split("_")[1].split(".")[0].upper()
+    return ""
 
 
 def is_gguf(path: Path) -> bool:
@@ -633,6 +659,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work", metavar="ID", help="the work model")
     parser.add_argument("--language", choices=["en", "auto"], help="English, or any language")
     parser.add_argument("--speech", metavar="ID", help="what hears")
+    parser.add_argument("--accent", choices=list(ACCENTS), help="MAVIS's English accent")
     parser.add_argument("--voice", choices=["kokoro", "piper"], help="which voice speaks")
     parser.add_argument(
         "--yes", action="store_true", help="take the suggestion for anything not given"
@@ -786,6 +813,18 @@ def main(argv: list[str] | None = None) -> int:
             voice,
         )
 
+    # The accent: British where English is British (Britain, Ireland,
+    # Australia, New Zealand), else American.
+    british = system_region() in ("GB", "IE", "AU", "NZ")
+    accent = args.accent or ("british" if british else "american")
+    if not args.accent and not args.yes:
+        accent = ask(
+            "Which accent should MAVIS speak English with?",
+            [(key, label) for key, (_, _, label) in ACCENTS.items()],
+            accent,
+        )
+    kokoro_voice, piper_voice, _ = ACCENTS[accent]
+
     for chosen in (quick_id, work_id):
         if chosen and chosen not in models:
             print(f"There's no language model called {chosen!r} in {CATALOGUE}.")
@@ -806,7 +845,9 @@ def main(argv: list[str] | None = None) -> int:
     if heard["engine"] == "parakeet" and not args.no_download:
         fetch_speech(heard, folder)
     if voice == "piper" and not args.no_download:
-        fetch_piper_voice()
+        fetch_piper_voice(piper_voice)
+    if voice == "kokoro" and not args.no_download:
+        fetch_kokoro_voice(kokoro_voice)
     if heard["engine"] == "whisper" and not args.no_download:
         fetch_whisper(heard["model"])
     if language == "auto" and not args.no_download:
@@ -818,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
         "builtin": {"path": paths.get("builtin", "")},  # empty: one model
         "model": {"path": paths.get("model", "")},
         "stt": {"engine": heard["engine"], "language": language},
-        "voice_out": {"engine": voice},
+        "voice_out": {"engine": voice, "voice": kokoro_voice, "piper_voice": piper_voice},
     }
     if service:
         chosen["api"] = service
@@ -840,7 +881,8 @@ def main(argv: list[str] | None = None) -> int:
     elif own:
         names = [own.name]
     print(
-        f"\nMAVIS will think with {' and '.join(names)}, hear with {heard['name']}, and speak with {voice}."
+        f"\nMAVIS will think with {' and '.join(names)}, hear with {heard['name']}, and speak with"
+        f" {voice} ({ACCENTS[accent][2]})."
     )
     if language == "auto":
         print(
