@@ -92,9 +92,14 @@
 
 - **Hearing:** Parakeet TDT 0.6B (sherpa-onnx) on the processor, or Whisper (`small.en`). Silero speech detection decides what's speech; the detector follows the room's noise floor.
 - **Speaking:** Kokoro (default) or Piper, a sentence at a time while the next is made.
+- **Any language** (`[stt] language = "auto"`, asked at install): a multilingual Whisper (`small`, or `large-v3-turbo` with a card of 8 GB or more) hears which language it is, and how sure (under 0.5, it's not used). The notes tell the model to answer in it; the system message says to answer in the language spoken. The voice follows the text (`languages.py`): Kokoro for English, Spanish, French, Hindi, Italian and Portuguese, otherwise a Piper voice for the language, picked from Piper's list (this region's first, then by quality), fetched in the background as soon as the language is heard (`tts/voices.py`, md5-checked) and waited for up to 12 s. A text in plain English (written by code) is spoken in English. In the core, the name in other scripts (read in Latin letters: m, v, s) and "stop" in common languages.
 - **Listening:** `always` (answers only what's said to it: its name anywhere in a sentence, or a follow-up within 20 s) or `push`. During a call, only its name counts. Speech not meant for MAVIS is dropped, never kept or logged.
 - **Interrupting:** talking over MAVIS pauses its voice; "stop" works at once, without the model. Media pauses while MAVIS speaks and resumes after.
 - `MAVIS_AUDIO_DEVICE` and `MAVIS_AUDIO_OUTPUT` pick the microphone and speakers.
+
+**Next:**
+- What code says (safety questions, file lists, its "on it" lines, errors) in the language spoken: exact wording per language, a few languages at a time.
+- Kokoro's Japanese and Chinese (they need extra packages); a voice for Japanese.
 
 ## Phase 6 — Context
 
@@ -280,6 +285,7 @@ To do:
 ## Waiting for a hardware run
 
 Built and tested, but not yet run on real hardware:
+- Phases 4–5: hearing any language and answering in it (Whisper's detection, Kokoro's other languages, a Piper voice fetched for a new one).
 
 - Phase 8.8: the installer on Arch and Fedora; the older laptop.
 - Phase 8.9: identifying software, `--help` reading, media seeking.
