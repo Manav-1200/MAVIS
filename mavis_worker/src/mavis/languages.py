@@ -60,6 +60,12 @@ ENGLISH = re.compile(
 )
 
 
+def kokoro_language(voice: str) -> str:
+    """Kokoro's language for one of its English voices: its first letter
+    ("b" for bf_emma: British pronunciation, not only a British voice)."""
+    return voice[:1] if voice[:1] in ("a", "b") else "a"
+
+
 def name(code: str | None) -> str:
     return NAMES.get(code or "", code or "")
 
