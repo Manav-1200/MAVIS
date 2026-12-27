@@ -43,6 +43,8 @@ opt-level = 3
 smithay-client-toolkit = { version = "0.21", default-features = false }
 # MAVIS's power key (src/bin/mavis-key.rs): the desktop's global-shortcuts
 # portal on Wayland, a key grab on X11.
+# "Mavis" in another script, read in Latin letters (src/planner.rs).
+any_ascii = "0.3"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts"] }
 futures-util = "0.3"
 x11rb = "0.14"
