@@ -344,17 +344,10 @@ fn misheard_app<'a>(spoken: &str, apps: &'a [AppEntry]) -> Option<&'a AppEntry> 
 /// Strip a leading address to MAVIS so "MAVIS, open webby" matches the
 /// same as "open webby".
 ///
-/// Uses `get(..n)` rather than `[..n]`. The old form indexed by raw byte
-/// offset, which panics when a multi-byte character straddles the prefix
-/// length — `strip_address("ééé mavis ...")` panicked on byte 5, inside
-/// the second 'é'. Whisper produces non-ASCII regularly (curly
-/// apostrophes, em-dashes, accented loanwords), and because a panic in a
-/// spawned task ends that task silently, the effect was not a crash but a
-/// planner that stopped answering for the rest of the session while
-/// everything else kept running.
-///
-/// `get` returns None on a non-boundary instead of panicking, which
-/// correctly means "this prefix doesn't match here".
+/// Uses `get(..n)` rather than `[..n]`: indexing by byte panics inside a
+/// multi-byte character ("ééé mavis"), and speech is often not ASCII. A
+/// panic here would end the planner's task silently. `get` gives None on a
+/// non-boundary, which rightly means "this prefix doesn't match here".
 fn strip_address(text: &str) -> &str {
     let t = text.trim_start();
     for prefix in ["hey mavis", "ok mavis", "okay mavis", "mavis"] {
