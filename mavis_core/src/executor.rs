@@ -1198,8 +1198,10 @@ impl TtsQueue {
         paused: &Arc<AtomicBool>,
     ) -> Result<bool> {
         let home = std::env::var("HOME").unwrap_or_default();
-        let voice_model = std::env::var("MAVIS_VOICE_MODEL")
-            .unwrap_or_else(|_| format!("{}/.local/share/piper-voices/en_US-lessac-medium.onnx", home));
+        let voice_model = std::env::var("MAVIS_VOICE_MODEL").unwrap_or_else(|_| {
+            let name = chosen_voice(None, crate::listen::setting("voice_out", "piper_voice"), "en_US-lessac-medium");
+            format!("{}/.local/share/piper-voices/{}.onnx", home, name)
+        });
         let model_path = Path::new(&voice_model);
         let json_path = model_path.with_extension("onnx.json");
 
@@ -1399,6 +1401,18 @@ async fn spawn_audio_player(path: &Path) -> Result<tokio::process::Child> {
     ))
 }
 
+/// The voice that speaks, and so its accent: the environment's, else the
+/// chosen one (`[voice_out] voice` or `piper_voice`), else the default.
+/// Only a plain voice name is taken; it ends up in a file path.
+fn chosen_voice(env: Option<String>, setting: Option<String>, default: &str) -> String {
+    [env, setting]
+        .into_iter()
+        .flatten()
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or_else(|| default.to_string())
+}
+
 /// Which voice speaks: MAVIS_TTS_ENGINE, else `[voice_out] engine` (as
 /// chosen for this computer), else Kokoro.
 pub fn voice_engine() -> String {
@@ -1467,12 +1481,9 @@ async fn run_piper_to_file(text: &str, voice_model: &str, wav_path: &Path) -> Re
 
 /// Fallback TTS via spd-say or espeak. Blocks until speech has finished.
 ///
-/// Each binary is tried in turn. Previously a missing `spd-say` returned
-/// an error straight out of the loop, so `espeak` was never tried — the
-/// common case on minimal installs, which ship espeak-ng without
-/// speech-dispatcher. `spd-say` gets `--wait`: without it, it hands the
-/// text to speech-dispatcher and exits at once, so the microphone reopened
-/// while MAVIS was still talking and heard itself.
+/// Each one is tried in turn: minimal installs often have espeak-ng without
+/// speech-dispatcher. `spd-say` gets `--wait`, or it hands the text over and
+/// exits at once, and the microphone would hear MAVIS still talking.
 async fn fallback_say_blocking(text: &str) -> Result<()> {
     let candidates: [(&str, &[&str]); 3] =
         [("spd-say", &["--wait"]), ("espeak-ng", &[]), ("espeak", &[])];
@@ -1503,14 +1514,17 @@ async fn fallback_say_blocking(text: &str) -> Result<()> {
 
 /// Split a reply into sentences to speak one by one. Fragments under 25
 /// characters ride along with the next ("Okay." "Dr. Smith") so speech
-/// isn't chopped into pieces.
+/// isn't chopped into pieces. Other scripts' sentence ends count too: the
+/// danda (।) and Arabic question mark before a space, and the full-width
+/// marks of Chinese and Japanese, which have no space after them.
 fn speakable_sentences(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut current = String::new();
     let chars: Vec<char> = text.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
         current.push(c);
-        let ends = matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_none_or(|n| n.is_whitespace());
+        let ends = (matches!(c, '.' | '!' | '?' | '।' | '॥' | '؟') && chars.get(i + 1).is_none_or(|n| n.is_whitespace()))
+            || matches!(c, '。' | '！' | '？');
         if ends && current.trim().chars().count() >= 25 {
             out.push(current.trim().to_string());
             current.clear();
@@ -1537,7 +1551,7 @@ async fn synthesize_via_worker(text: &str) -> Result<Vec<u8>> {
     use tokio::net::UnixStream;
     use tokio::time::{timeout, Duration};
 
-    let voice = std::env::var("MAVIS_KOKORO_VOICE").unwrap_or_else(|_| "af_heart".to_string());
+    let voice = chosen_voice(std::env::var("MAVIS_KOKORO_VOICE").ok(), crate::listen::setting("voice_out", "voice"), "af_heart");
 
     let request = serde_json::json!({
         "type": "WorkerRequest",
@@ -1700,6 +1714,18 @@ mod tests {
         assert!(loudness(&[]).is_empty());
     }
 
+    /// The accent comes from the setting unless the environment says
+    /// otherwise; a name that isn't a plain voice name isn't used.
+    #[test]
+    fn the_chosen_voice_speaks() {
+        assert_eq!(chosen_voice(None, Some("bf_emma".into()), "af_heart"), "bf_emma");
+        assert_eq!(chosen_voice(Some("bm_george".into()), Some("bf_emma".into()), "af_heart"), "bm_george");
+        assert_eq!(chosen_voice(None, None, "af_heart"), "af_heart");
+        assert_eq!(chosen_voice(None, Some(" ".into()), "af_heart"), "af_heart");
+        assert_eq!(chosen_voice(None, Some("../../alpha".into()), "en_US-lessac-medium"), "en_US-lessac-medium");
+        assert_eq!(chosen_voice(None, Some("en_GB-alba-medium".into()), "en_US-lessac-medium"), "en_GB-alba-medium");
+    }
+
     #[test]
     fn what_mavis_said_is_timed_from_when_it_finished() {
         let log = SpokenLog::default();
@@ -1775,6 +1801,11 @@ mod tests {
         assert_eq!(speakable_sentences("Volume is at 0.5 now."), ["Volume is at 0.5 now."]);
         assert_eq!(speakable_sentences("Paused."), ["Paused."]);
         assert!(speakable_sentences("   ").is_empty());
+        // Other scripts end sentences their own way.
+        let nepali = speakable_sentences("आल्फा फाइल बन्द गरिएको छ, अब के गर्ने? बिटा फोल्डर पनि सफा गरिएको छ।");
+        assert_eq!(nepali.len(), 2, "{:?}", nepali);
+        let chinese = speakable_sentences("阿尔法文件已经关闭了，现在还需要做什么吗我可以继续帮忙。贝塔文件夹也已经整理好了，所有的东西都放回原来的地方了，没有其他问题了吗？");
+        assert_eq!(chinese.len(), 2, "{:?}", chinese);
     }
 
     #[test]
