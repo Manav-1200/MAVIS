@@ -39,6 +39,8 @@ class ParakeetEngine:
         self._model = None
         # True while warm-up loads the model.
         self.loading = False
+        # Parakeet doesn't say which language it heard.
+        self.last_language: str | None = None
 
     def is_loaded(self) -> bool:
         return self._model is not None
