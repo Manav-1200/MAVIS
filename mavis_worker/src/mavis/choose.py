@@ -300,6 +300,47 @@ def fetch_speech(s: dict, folder: Path) -> Path:
     return target
 
 
+def fetch_whisper(model: str) -> None:
+    """A Whisper model, downloaded now rather than when MAVIS first hears."""
+    from huggingface_hub import snapshot_download
+
+    from mavis.stt.engine import STTEngine
+
+    print(f"Downloading Whisper {model}...")
+    snapshot_download(STTEngine.repo_for(model))
+
+
+def fetch_language_voices(voice: str, spoken: str) -> None:
+    """For any language: Kokoro's voices for its languages, and a Piper
+    voice for this computer's own language if Kokoro doesn't speak it.
+    Others are fetched the first time they're heard."""
+    from mavis.languages import KOKORO
+    from mavis.tts import voices
+
+    if voice == "kokoro":
+        from huggingface_hub import hf_hub_download
+
+        for _, name in KOKORO.values():
+            hf_hub_download("hexgrad/Kokoro-82M", f"voices/{name}.pt")
+    if spoken != "en" and (voice == "piper" or spoken not in KOKORO):
+        try:
+            if voices.fetch(spoken) is None:
+                print(f"Piper has no voice for {spoken}; MAVIS will answer it in an English voice.")
+        except OSError as exc:
+            print(
+                f"The voice for {spoken} couldn't be fetched now ({exc}); it's tried when it's heard."
+            )
+
+
+def system_language() -> str:
+    """This computer's language (ne in ne_NP.UTF-8), English if unset."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        found = os.environ.get(name, "")
+        if found and found not in ("C", "POSIX") and not found.startswith("C."):
+            return found.split("_")[0].split(".")[0].lower()
+    return "en"
+
+
 # Piper's voice, where the core and the worker look for it.
 PIPER_VOICE = Path("~/.local/share/piper-voices/en_US-lessac-medium.onnx").expanduser()
 PIPER_URL = (
@@ -590,6 +631,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--one", metavar="ID", help="one language model for everything")
     parser.add_argument("--quick", metavar="ID", help="the quick, everyday model")
     parser.add_argument("--work", metavar="ID", help="the work model")
+    parser.add_argument("--language", choices=["en", "auto"], help="English, or any language")
     parser.add_argument("--speech", metavar="ID", help="what hears")
     parser.add_argument("--voice", choices=["kokoro", "piper"], help="which voice speaks")
     parser.add_argument(
@@ -707,11 +749,26 @@ def main(argv: list[str] | None = None) -> int:
                 [(m["id"], label(m, card, ram)) for m in everyone],
                 work_id,
             )
-    speech_id = args.speech or next(iter(speech))
+    # English, or any language, heard and answered in.
+    here = system_language()
+    language = args.language or ("en" if here == "en" else "auto")
+    if not args.language and not args.yes:
+        language = ask(
+            "Which language will you speak to MAVIS?",
+            [
+                ("en", "English: the most accurate hearing"),
+                ("auto", "Any language: MAVIS hears which one you speak, and answers in it"),
+            ],
+            language,
+        )
+    hearing = [s for s in speech.values() if (s.get("languages") == "any") == (language == "auto")]
+    speech_id = args.speech or hearing[0]["id"]
+    if language == "auto" and not args.speech and card >= 8:
+        speech_id = next((s["id"] for s in hearing if "turbo" in s["id"]), speech_id)
     if not args.speech and not args.yes:
         speech_id = ask(
             "What hears you?",
-            [(s["id"], f"{s['name']}. {s['about']}") for s in speech.values()],
+            [(s["id"], f"{s['name']}. {s['about']}") for s in hearing],
             speech_id,
         )
 
@@ -750,13 +807,17 @@ def main(argv: list[str] | None = None) -> int:
         fetch_speech(heard, folder)
     if voice == "piper" and not args.no_download:
         fetch_piper_voice()
+    if heard["engine"] == "whisper" and not args.no_download:
+        fetch_whisper(heard["model"])
+    if language == "auto" and not args.no_download:
+        fetch_language_voices(voice, here)
 
     # This computer's choice goes beside config.toml, never into it: the
     # repository's copy is everyone's.
     chosen = {
         "builtin": {"path": paths.get("builtin", "")},  # empty: one model
         "model": {"path": paths.get("model", "")},
-        "stt": {"engine": heard["engine"]},
+        "stt": {"engine": heard["engine"], "language": language},
         "voice_out": {"engine": voice},
     }
     if service:
@@ -781,6 +842,10 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"\nMAVIS will think with {' and '.join(names)}, hear with {heard['name']}, and speak with {voice}."
     )
+    if language == "auto":
+        print(
+            "It answers in the language you speak, and fetches a voice for a new one when it first hears it."
+        )
     print(f"Written to {config}.")
     return 0
 
