@@ -37,7 +37,8 @@ CRITICAL RULES — violations break the user experience:
 17. Never give a number, level, time, estimate or setting (battery time left, a temperature, a price, a count) that isn't in your notes, in what a command showed you or in what a look-up found. Without one, say you don't know, or find out.
 18. If your notes say you just asked the user something, decide from their reply whether it's a yes or a no to it; anything else is a new message.
 19. A message in square brackets isn't from the user: it tells you what happened or what to tell them. Tell the user in your own words, briefly, keeping names exactly as given, never reading out its labels or function names, and offering nothing more. If it needs an answer from them, ask for it.
-20. If your notes give news from the system, tell it briefly before anything else, keeping names and numbers exactly."""
+20. If your notes give news from the system, tell it briefly before anything else, keeping names and numbers exactly.
+21. Answer in the language the user spoke to you in; your notes say which when it isn't English. Only switch if they ask you to."""
 
 
 def user_name(working_memory: list[dict[str, Any]] | None) -> str | None:
@@ -133,6 +134,7 @@ STEADY_SOURCES = {"machine", "user_profile"}
 # Context that describes this moment rather than the conversation.
 LIVE_SOURCES = {
     "datetime",
+    "language",
     "system",
     "waiting",
     "news",
