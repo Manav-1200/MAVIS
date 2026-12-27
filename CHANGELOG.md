@@ -127,6 +127,7 @@ What changed in MAVIS, and why, in plain words.
 ### Hearing
 
 **Now:**
+- **Any language, heard and answered in.** Choose "any language" at install and MAVIS hears which of 99 languages you speak (Whisper small, or large-v3-turbo on a bigger graphics card), answers in it, and speaks it. Kokoro speaks English, Spanish, French, Hindi, Italian and Portuguese; for other languages a Piper voice is fetched by itself the first time you speak one. Its name is heard in other scripts too (मेभिस, Мавис, メイビス), and "stop" in common languages. What MAVIS's own code says, like safety questions, is still in English.
 - **When speech starts and stops:** an energy detector in the core, with thresholds that follow the room's noise above fixed minimums.
 - **What counts as speech:** Silero, in the worker. Only audio Silero marks as speech is transcribed.
 - **Transcribing is NVIDIA's Parakeet TDT 0.6B,** on the processor, in about 0.3 seconds. It's more accurate than Whisper large-v3, and it reads the audio in one pass, so it doesn't invent sentences over silence. Whisper is the other choice, and the fallback when Parakeet's files are missing (`engine` under `[stt]`).
