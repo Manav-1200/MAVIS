@@ -178,7 +178,7 @@ What changed in MAVIS, and why, in plain words.
 ### Speaking
 
 **Now:**
-- **A British accent.** The installer asks: American, or British with a woman's or a man's voice (suggested where English is British). Kokoro's British voices also pronounce words the British way, not only sound British; Piper has British voices to match. Any other Kokoro voice can be set in `[voice_out] voice`.
+- **A British accent.** The installer asks: American or British, a woman's voice in both, as MAVIS is (British is suggested where English is British). Kokoro's British voices also pronounce words the British way, not only sound British; Piper has British voices to match. Any other Kokoro voice can be set in `[voice_out] voice`.
 - **The voice is Kokoro,** spoken a sentence at a time, on the processor (`[voice_out]`).
 - **Media pauses** while MAVIS speaks.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
