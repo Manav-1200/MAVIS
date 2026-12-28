@@ -57,6 +57,19 @@ const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1000)
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
+    // One MAVIS at a time; a second start (the menu while it's running) leaves.
+    #[cfg(unix)]
+    let _one = match util::claim("core") {
+        Ok(Some(held)) => Some(held),
+        Ok(None) => {
+            eprintln!("MAVIS is already running.");
+            return Ok(());
+        }
+        Err(e) => {
+            warn!("Couldn't check for another MAVIS ({}); starting anyway", e);
+            None
+        }
+    };
     info!("MAVIS starting...");
 
     let bus = Arc::new(EventBus::new());
