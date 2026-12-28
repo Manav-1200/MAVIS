@@ -1719,11 +1719,11 @@ mod tests {
     #[test]
     fn the_chosen_voice_speaks() {
         assert_eq!(chosen_voice(None, Some("bf_emma".into()), "af_heart"), "bf_emma");
-        assert_eq!(chosen_voice(Some("bm_george".into()), Some("bf_emma".into()), "af_heart"), "bm_george");
+        assert_eq!(chosen_voice(Some("af_heart".into()), Some("bf_emma".into()), "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, None, "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, Some(" ".into()), "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, Some("../../alpha".into()), "en_US-lessac-medium"), "en_US-lessac-medium");
-        assert_eq!(chosen_voice(None, Some("en_GB-alba-medium".into()), "en_US-lessac-medium"), "en_GB-alba-medium");
+        assert_eq!(chosen_voice(None, Some("en_GB-cori-medium".into()), "en_US-lessac-medium"), "en_GB-cori-medium");
     }
 
     #[test]
