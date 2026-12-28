@@ -73,6 +73,7 @@
 
 ## Phases 1–2 — Foundation and runtime
 
+- One MAVIS at a time: a lock socket (`util::claim`) in the runtime folder; a second start leaves, and a lock left by a crash is taken over.
 - Event bus with clean shutdown: the power key (or Ctrl+C in its terminal) closes it, every subsystem stops, and working memory is saved.
 - The power key: `mavis-key` (`src/bin/mavis-key.rs`, logic in `src/power.rs`), a user service from login that only listens for the key and starts or closes MAVIS. The Copilot key by default (Super+Shift+F23 in one tap: X11 key code 201, `SHIFT+LOGO+XF86Assistant` to the portal), Control+Option+Q on macOS; the user's own choice in `[keys] power` in `settings.toml` (`none` for no key), checked by `mavis-key --check`. Wayland through the GlobalShortcuts portal (app id `io.github.Manav1200.MAVIS`), X11 by a root-window grab; `scripts/mavis_power.sh` does the same from a compositor binding.
 - The orb: a layer-shell overlay on Wayland (above every window, on every workspace, never taking focus), a window on GNOME and X11. Drag anywhere; `MAVIS_ORB_POS` sets where it starts.
