@@ -184,6 +184,27 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 
+/// Claims the name for this program while it runs, so a second copy
+/// doesn't start beside it (two cores would both listen and answer). A
+/// socket is the claim: it can't be taken while the first copy listens, and
+/// one left by a crash is taken over. Keep what's returned for as long as
+/// the claim should hold. None when another copy is running.
+#[cfg(unix)]
+pub fn claim(name: &str) -> std::io::Result<Option<std::os::unix::net::UnixListener>> {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let path = socket_dir().join(format!("{}.lock", name));
+    if UnixStream::connect(&path).is_ok() {
+        return Ok(None);
+    }
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(held) => Ok(Some(held)),
+        // Two starting at once: the other one bound first.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Closing asked for from outside (the power key): MAVIS shuts down as on
 /// Ctrl+C, memory saved.
 static QUIT: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
@@ -221,6 +242,21 @@ pub fn hotkey_socket() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    /// A second claim on the same name fails while the first is held, and
+    /// succeeds once it's let go, or after a crash left it behind.
+    #[cfg(unix)]
+    #[test]
+    fn only_one_copy_runs_at_a_time() {
+        let name = format!("test-claim-{}", std::process::id());
+        let first = claim(&name).unwrap();
+        assert!(first.is_some());
+        assert!(claim(&name).unwrap().is_none(), "a second copy leaves");
+        drop(first);
+        // The socket file is still there, as after a crash: taken over.
+        assert!(claim(&name).unwrap().is_some());
+        let _ = std::fs::remove_file(socket_dir().join(format!("{}.lock", name)));
+    }
+
 
     /// The sockets are in MAVIS's own folder, which only this user can
     /// open, never loose in the shared /tmp.
