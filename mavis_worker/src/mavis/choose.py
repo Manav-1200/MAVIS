@@ -343,19 +343,19 @@ def system_language() -> str:
 
 # Piper's voices, where the core and the worker look for them.
 PIPER_FOLDER = Path("~/.local/share/piper-voices").expanduser()
-PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
+PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 
-# The accents on offer: Kokoro's voice and Piper's for each. Kokoro's
-# British voices also read words the British way.
+# The accents on offer: Kokoro's voice and Piper's for each, a woman's
+# voice in both, as MAVIS is. Kokoro's British voice also reads words the
+# British way; Piper's is English, not Scottish (alba) or northern.
 ACCENTS = {
     "american": ("af_heart", "en_US-lessac-medium", "American"),
-    "british": ("bf_emma", "en_GB-alba-medium", "British, a woman's voice"),
-    "british-man": ("bm_george", "en_GB-northern_english_male-medium", "British, a man's voice"),
+    "british": ("bf_emma", "en_GB-cori-medium", "British"),
 }
 
 
 def fetch_piper_voice(name: str = "en_US-lessac-medium") -> None:
-    """A Piper voice by its name (en_GB-alba-medium), from where Piper keeps
+    """A Piper voice by its name (en_GB-cori-medium), from where Piper keeps
     it: language, region, speaker, quality."""
     language_region, speaker, quality = name.split("-", 2)
     folder = f"{language_region.split('_')[0]}/{language_region}/{speaker}/{quality}/"
