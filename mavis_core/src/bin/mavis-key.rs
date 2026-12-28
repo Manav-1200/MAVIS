@@ -26,13 +26,10 @@ async fn main() -> anyhow::Result<()> {
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // One at a time: a second copy leaves.
-    let lock = mavis_core::util::socket_dir().join("key.sock");
-    if std::os::unix::net::UnixStream::connect(&lock).is_ok() {
+    let Some(_held) = mavis_core::util::claim("key")? else {
         info!("The power key is already listening.");
         return Ok(());
-    }
-    let _ = std::fs::remove_file(&lock);
-    let _held = std::os::unix::net::UnixListener::bind(&lock)?;
+    };
 
     if mavis_core::listen::setting("keys", "power").is_some_and(|k| k.trim().eq_ignore_ascii_case("none")) {
         info!("No power key is set ([keys] power = \"none\").");
