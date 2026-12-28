@@ -184,6 +184,7 @@ What changed in MAVIS, and why, in plain words.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
 **Fixed:**
+- MAVIS's clean-up of the model's replies only knew English sentences: a reply in Nepali or Chinese wasn't held to three sentences, a long one with no "." was cut mid-word, and a line ending in "।" or "。" got a "." added after it. Other scripts' sentence ends count now, and Chinese and Japanese sentences are joined without spaces.
 - A reply in Nepali, Hindi, Chinese or Japanese was spoken as one long piece, so its first word came late: only ".", "!" and "?" before a space ended a sentence. The danda (।), the Arabic question mark and the full-width marks (。！？) end one too now.
 - Piper had no time limit: one that hung kept MAVIS silent for the rest of the run. It's stopped after a minute now.
 - Piper not found unless MAVIS was started from inside its own environment: both the core and the worker looked for it only on PATH, while the Piper that comes with the worker is in the worker's environment. They look there first now.
@@ -433,6 +434,7 @@ The yes/no word lists were replaced by the model.
 - **The power key starts and closes MAVIS,** like a power button: the Copilot key (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
+- A second MAVIS could start beside the first (the menu while it ran from login, say): two orbs, both listening and answering, the second taking the hotkey socket. A second start now says MAVIS is already running and leaves. The power key's listener uses the same claim.
 - MAVIS started within 10 seconds of the computer booting (logging in automatically) would stop at once: the time of the last save was set 10 seconds before the clock's start.
 - The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
 - `[logging] level` did nothing: the worker always logged at INFO. It's applied now, and a mistyped level is told and taken as INFO instead of stopping the worker.
