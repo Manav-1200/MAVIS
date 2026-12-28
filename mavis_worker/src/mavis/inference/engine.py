@@ -44,6 +44,9 @@ MISSING_RUNTIME = (
 # How much of a reply is kept. Two sentences clipped replies; speech starts
 # with the first sentence, so a third costs no waiting.
 MAX_SENTENCES = 3
+# Sentence ends in other scripts: the danda, the Arabic question mark, and
+# Chinese and Japanese full-width marks (no space follows those).
+OTHER_ENDS = "।॥؟。！？"
 # What ends a plain reply, in place of a grammar.
 REPLY_STOPS = ["<tool_call>", "<think>", "</think>"]
 MAX_CHARS = 320
@@ -507,7 +510,9 @@ class LlamaEngine:
         text = joined_list(text)
         lines = [line.strip() for line in text.split("\n")]
         text = " ".join(
-            line if re.search(r"[.!?:;,]$", line) else line + "." for line in lines if line
+            line if re.search(rf"[.!?:;,{OTHER_ENDS}،、，]$", line) else line + "."
+            for line in lines
+            if line
         )
 
         # 3. Strip markdown artifacts (bullets, numbering, headers, links, code)
@@ -535,15 +540,27 @@ class LlamaEngine:
 
         # 6. Truncate to the first few sentences (a list's items aren't
         # sentences: "(46.2-3). 2." cut a list after its first item).
-        sentences = re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+(?=[A-Z\"“])", text)
-        text = " ".join(sentences)
-        if len(sentences) > MAX_SENTENCES:
-            text = " ".join(sentences[:MAX_SENTENCES])
+        sentences = [
+            s
+            for s in re.split(
+                r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+(?=[A-Z\"“])|(?<=[।॥؟])\s+|(?<=[。！？])\s*",
+                text,
+            )
+            if s
+        ]
+
+        def joined(kept: list[str]) -> str:
+            # Chinese and Japanese put no space between sentences.
+            return "".join(
+                s if i == 0 or kept[i - 1][-1:] in "。！？" else " " + s for i, s in enumerate(kept)
+            )
+
+        text = joined(sentences[:MAX_SENTENCES])
 
         # 7. Hard cap, ending at a sentence boundary if possible
         limit = LIST_CHARS if listing else MAX_CHARS
         if len(text) > limit:
-            match = re.search(rf".{{1,{limit}}}[.!?]", text)
+            match = re.search(rf".{{1,{limit}}}[.!?{OTHER_ENDS}]", text)
             text = match.group(0) if match else text[:limit]
 
         return text.strip()
