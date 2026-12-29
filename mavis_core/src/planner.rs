@@ -470,21 +470,43 @@ fn english_stop(text: &str) -> bool {
 
 /// A word heard where its name was said: one letter off ("Mavus"), or its
 /// sound with its consonants misheard, as speech recognition writes it:
-/// m, b or v, then "a", ending in "s", five or six letters.
+/// m, b or v, then "a", ending in "s", five or six letters; or its
+/// consonants alone ("Mahabas", "Mohabius", "Navis").
 /// Only ever counted where it's set off as who's being spoken to.
 fn is_misheard_name(word: &str) -> bool {
     if name_in_other_script(word.trim()) {
         return true;
     }
     let w = word.trim().to_lowercase();
-    if !(4..=6).contains(&w.len()) || !w.chars().all(|c| c.is_ascii_alphabetic()) {
+    if !(4..=8).contains(&w.len()) || !w.chars().all(|c| c.is_ascii_alphabetic()) {
         return false;
     }
-    let sounds_like = w.len() >= 5
+    let sounds_like = (5..=6).contains(&w.len())
         && matches!(w.as_bytes()[0], b'm' | b'b' | b'v')
         && w.as_bytes()[1] == b'a'
         && w.ends_with('s');
-    edit_distance(&w, "mavis") <= 1 || sounds_like
+    let same_consonants = w.len() >= 5 && name_consonants(&w) == "mvs" && !SOUNDS_LIKE_NAME.contains(&w.as_str());
+    (w.len() <= 6 && edit_distance(&w, "mavis") <= 1) || sounds_like || same_consonants
+}
+
+/// Real words with the name's consonants: said set off, they're still words.
+const SOUNDS_LIKE_NAME: &[&str] = &["moves", "movies", "maybes", "navies", "naves", "novas", "mauves"];
+
+/// A word's consonants as they sound, first letter n heard as m and b, w
+/// or f as v, h and vowels left out, a doubled one once: "mahabas" is "mvs".
+fn name_consonants(word: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in word.chars().enumerate() {
+        let c = match c {
+            'n' if i == 0 => 'm',
+            'b' | 'w' | 'f' => 'v',
+            c => c,
+        };
+        if !"aeiouyh".contains(c) && !out.ends_with(c) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// "Mavis" written in another script, as speech recognition writes it in
@@ -1091,6 +1113,7 @@ const ACTIONS: &[Action] = &[
     act("web_search", "<what>", "open a web search in the browser for the user to read; you don't see the results", None, false),
     act("look_up_online", "<search words>", "search the internet and read what it says, to answer: news, release dates, prices, weather, opening times, sports, anything outside this computer", None, false),
     act("update_system", "", "update the whole system through its package manager; no password is needed. What it would change is read first, and anything risky is asked about", None, false),
+    act("pending_updates", "", "find out which updates are waiting to install, and how many; it installs nothing", None, false),
     act("read_news", "", "read the distribution's official news online (Arch news) and tell them what's new; only when they ask for the news", None, false),
     act("install_packages", "<names>", "install packages from the system's repositories, names separated by spaces; no password is needed", None, false),
     act("remove_packages", "<names>", "remove installed packages, names separated by spaces; they're asked about first, with everything else that would go", None, false),
@@ -1108,7 +1131,7 @@ const ACTIONS: &[Action] = &[
     act("stop", "", "stop talking, or pause what's playing if you're quiet", None, false),
     act("confirm", "", "yes to the question you just asked", None, false),
     act("cancel", "", "no to the question you just asked", None, false),
-    act("system_changes", "<number>", "look up what already changed on the system (updates, installs, removals) over that many days counting today (1 is today only; yesterday needs 2), to answer a question about it; updates still waiting to install are found with run_command", None, false),
+    act("system_changes", "<number>", "look up what already changed on the system (updates, installs, removals) over that many days counting today (1 is today only; yesterday needs 2), to answer a question about it; updates still waiting to install are pending_updates", None, false),
     act("update_details", "", "look up the details of the system update you last mentioned, or the latest one, with the names of the packages, to answer a question about it", None, false),
     act("user_history", "<number>", "look up what the user did over that many days, to answer a question about their past", None, false),
     act("remember", "<fact>", "keep a lasting fact the user told you about themselves", None, false),
@@ -1148,6 +1171,111 @@ fn action_menu(question_open: bool) -> Vec<String> {
 /// Whether an app or site the model named was mentioned by the user, by
 /// name or by kind ("the browser"). "Open About Desk" for "what is open on
 /// workspace one" is rejected: the model made it up.
+/// Updates waiting to install: from the root service, which syncs the
+/// package lists first where it has to, or read as the user.
+async fn waiting_updates() -> String {
+    use crate::privileged::packages::Manager;
+    if crate::privileged::available() {
+        if let Ok(reply) = crate::privileged::ask(&crate::privileged::Request::PreviewUpdate).await {
+            if reply.ok {
+                return waiting_told(&reply.pending, reply.stale);
+            }
+        }
+    }
+    let Some(manager) = Manager::detect() else {
+        return "No package manager you know was found on this system.".into();
+    };
+    // Only root syncs apt's lists, so as the user they're as of the last sync.
+    let steps: Vec<Vec<String>> = manager.preview_update().into_iter().filter(|step| step.get(1).map(String::as_str) != Some("update")).collect();
+    let mut text = String::new();
+    for step in steps {
+        let run = tokio::process::Command::new(&step[0]).args(&step[1..]).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+        let out = match tokio::time::timeout(std::time::Duration::from_secs(120), run).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(e)) => return format!("Waiting updates couldn't be read: {} didn't run ({}).", step[0], e),
+            Err(_) => return format!("Waiting updates couldn't be read: {} took too long.", step[0]),
+        };
+        // checkupdates ends with 2 when nothing waits, pacman -Qu with 1, dnf with 100 when something does.
+        let code = out.status.code();
+        let nothing = match manager {
+            Manager::Pacman if manager.preview_is_fresh() => code == Some(2),
+            Manager::Pacman => code == Some(1),
+            Manager::Dnf => code == Some(100),
+            _ => false,
+        };
+        if !out.status.success() && !nothing {
+            let said = String::from_utf8_lossy(&out.stderr);
+            return format!("Waiting updates couldn't be read: {}", crate::util::truncate_bytes(said.trim(), 200));
+        }
+        text = String::from_utf8_lossy(&out.stdout).into_owned();
+    }
+    waiting_told(&manager.read_update(&text), !manager.preview_is_fresh() || manager == Manager::Apt)
+}
+
+/// How many updates wait and which, the first few with their versions.
+fn waiting_told(pending: &[crate::privileged::packages::updates::Pending], stale: bool) -> String {
+    const SHOWN: usize = 15;
+    let when = if stale { " as of the last sync of the package lists" } else { "" };
+    let named: Vec<String> = pending
+        .iter()
+        .take(SHOWN)
+        .map(|p| match (&p.old, &p.new, p.removed) {
+            (_, _, true) => format!("{} (removed)", p.name),
+            (Some(old), Some(new), _) => format!("{} {} to {}", p.name, old, new),
+            (None, Some(new), _) => format!("{} {}", p.name, new),
+            _ => p.name.clone(),
+        })
+        .collect();
+    let more = pending.len().saturating_sub(SHOWN);
+    let more = if more > 0 { format!(", and {} more", more) } else { String::new() };
+    match pending.len() {
+        0 => format!("No updates are waiting{}.", when),
+        1 => format!("1 update is waiting{}: {}.", when, named.join(", ")),
+        n => format!("{} updates are waiting{}: {}{}.", n, when, named.join(", "), more),
+    }
+}
+
+/// Words that ask for something to be opened.
+const OPENING: &[&str] = &["open", "reopen", "start", "launch", "run", "load", "visit", "go", "bring", "fire", "pull", "show", "take", "try"];
+/// Words that point at something said before: "open another one".
+const POINTING: &[&str] = &["one", "it", "that", "this", "again", "another", "same", "too", "back"];
+
+/// Whether what was just said can ask to open `target`: it names the app
+/// ("Firefox, please"), or asks to open and points back at one named
+/// before ("open another one").
+fn asks_to_open(said: &str, target: &str, apps: &[AppEntry]) -> bool {
+    let words = normalize(said);
+    let words: Vec<&str> = words.split_whitespace().collect();
+    grounded(target, said, apps) || (words.iter().any(|w| OPENING.contains(w)) && words.iter().any(|w| POINTING.contains(w)))
+}
+
+/// A command that would end MAVIS itself: one that kills or stops
+/// processes, naming its own (mavis_core, mavis.worker, mavis-key).
+fn ends_mavis(command: &str) -> bool {
+    let lower = command.to_lowercase();
+    let stops = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`' | '$'))
+        .any(|w| matches!(w, "kill" | "pkill" | "killall" | "xkill" | "stop" | "restart" | "kill-session"));
+    stops && lower.contains("mavis")
+}
+
+/// A word spelled out letter by letter: "M-A-N-A-V" or "M A N A V".
+fn spelled(said: &str) -> Option<String> {
+    let letter = |w: &str| w.len() == 1 && w.chars().all(|c| c.is_ascii_alphabetic());
+    for word in said.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let parts: Vec<&str> = word.split(['-', '.']).collect();
+        if parts.len() >= 3 && parts.iter().all(|p| letter(p)) {
+            return Some(parts.concat());
+        }
+    }
+    let words: Vec<&str> = said.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).collect();
+    words
+        .split(|w| !letter(w))
+        .find(|run| run.len() >= 3)
+        .map(|run| run.concat())
+}
+
 fn grounded(target: &str, said: &str, apps: &[AppEntry]) -> bool {
     // An app's action: the app was named, and something of the action
     // ("a private window in Surfy").
@@ -2277,6 +2405,17 @@ impl Planner {
             .and_then(|n| n.clone())
             .is_some_and(|name| name.eq_ignore_ascii_case(arg));
         let lately = self.said_lately(said);
+        // An app named a moment ago isn't asked for by whatever is said
+        // next ("never mind that").
+        let english = crate::listen::setting("stt", "language").is_none_or(|l| l == "en");
+        if matches!(name, "open" | "open_website") && english && !asks_to_open(said, arg, &self.apps) {
+            info!("Planner: model chose \"{}\", which they didn't ask to open — ignored", line);
+            return Err("Nothing was opened: they didn't ask to open anything. Answer what they said.".into());
+        }
+        if name == "run_command" && ends_mavis(arg) {
+            info!("Planner: model chose a command that would end MAVIS itself — refused");
+            return Err("Nothing ran: that command would end you yourself. You never stop your own processes; tell them they can close you with your key.".into());
+        }
         if action.names_target && !just_opened && !grounded(arg, &lately, &self.apps) {
             info!("Planner: model chose \"{}\", naming something never said — ignored", line);
             return Err(format!("Nothing was done: they never named {}. Ask which one they mean.", arg));
@@ -2586,6 +2725,7 @@ impl Planner {
                     None => Ok(serde_json::json!([step])),
                 }
             }
+            "pending_updates" => record(waiting_updates().await),
             "update_details" => match self.sentinel_answer(None).await {
                 Some(text) => record(text),
                 None => Err("Nothing to tell: you aren't watching the system right now.".into()),
@@ -2632,13 +2772,19 @@ impl Planner {
                 Ok(serde_json::json!([{"type": "shell", "command": command, "description": command}]))
             }
             "user_name" => {
-                // Only a name they actually said, as they said it.
+                // Only a name they actually said, as they said it; spelled
+                // out, the spelling ("Manov. M-A-N-A-V" is Manav).
                 let name = said
                     .split(|c: char| !c.is_alphabetic() && c != '\'' && c != '-')
-                    .find(|w| w.eq_ignore_ascii_case(arg));
+                    .find(|w| w.eq_ignore_ascii_case(arg))
+                    .map(str::to_string);
+                let name = match spelled(said) {
+                    Some(word) if name.is_some() || edit_distance(&word.to_lowercase(), &arg.to_lowercase()) <= 2 => Some(word),
+                    _ => name.filter(|n| !n.contains('-')),
+                };
                 let stored = match name {
                     Some(name) => {
-                        let mut name = name.to_string();
+                        let mut name = name.to_lowercase();
                         if let Some(first) = name.get_mut(0..1) {
                             first.make_ascii_uppercase();
                         }
@@ -4218,6 +4364,20 @@ mod tests {
         assert_eq!(strip_address("Magic, show me"), "Magic, show me");
     }
 
+    /// The name as Parakeet wrote it, set off as who's spoken to.
+    #[test]
+    fn the_name_misheard_by_its_sound_is_still_the_name() {
+        assert_eq!(strip_address("Mohabius, why so slow?"), "why so slow?");
+        assert_eq!(strip_address("Navis. open notes"), "open notes");
+        assert!(says_name("why so slow, Mahabas?"));
+        assert!(says_name("alpha, Mabis?"));
+        // Real words with its sound stay words.
+        assert!(!says_name("Movies? I'm not watching any."));
+        assert!(!says_name("I love movies."));
+        assert!(!says_name("so, moves?"));
+        assert!(!says_name("well, mobs."));
+    }
+
     #[tokio::test]
     async fn stop_pauses_media_only_when_mavis_is_silent() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -5019,6 +5179,56 @@ mod tests {
         planner.handle_event(model_did("open Snapkeep", "okay, try again")).await.unwrap();
         assert!(plans(&mut rx).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An app named a moment ago isn't opened by whatever is said next.
+    #[tokio::test]
+    async fn an_app_named_before_is_opened_only_when_asked() {
+        let (planner, mut rx, dir) = planner_with_pending_change("open_unasked");
+        planner.handle_event(utterance("open webby please")).await.unwrap();
+        for said in ["never mind that, I still need to work on it", "come start", "but not close, okay"] {
+            planner.handle_event(utterance(said)).await.unwrap();
+            drain(&mut rx);
+            planner.handle_event(model_did("open Webby", said)).await.unwrap();
+            assert!(plans(&mut rx).is_empty(), "opened for \"{}\"", said);
+        }
+        for said in ["open another one", "webby, please", "try it again"] {
+            planner.handle_event(utterance("open webby please")).await.unwrap();
+            planner.handle_event(utterance(said)).await.unwrap();
+            drain(&mut rx);
+            planner.handle_event(model_did("open Webby", said)).await.unwrap();
+            assert_eq!(plans(&mut rx).len(), 1, "not opened for \"{}\"", said);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn waiting_updates_are_counted_and_named() {
+        use crate::privileged::packages::updates::Pending;
+        let pending = |name: &str| Pending { name: name.into(), old: Some("1.0".into()), new: Some("1.1".into()), removed: false };
+        assert_eq!(waiting_told(&[], false), "No updates are waiting.");
+        assert_eq!(waiting_told(&[pending("alpha")], false), "1 update is waiting: alpha 1.0 to 1.1.");
+        let many: Vec<Pending> = (0..20).map(|i| pending(&format!("p{}", i))).collect();
+        let told = waiting_told(&many, true);
+        assert!(told.starts_with("20 updates are waiting as of the last sync"), "{}", told);
+        assert!(told.contains("p14 1.0 to 1.1") && !told.contains("p15") && told.ends_with(", and 5 more."), "{}", told);
+    }
+
+    #[test]
+    fn a_command_ending_mavis_is_known() {
+        assert!(ends_mavis("pkill -f mavis_core"));
+        assert!(ends_mavis("kill $(pgrep -f mavis.worker)"));
+        assert!(ends_mavis("systemctl --user stop mavis-key"));
+        assert!(!ends_mavis("pkill alpha"));
+        assert!(!ends_mavis("ls ~/Projects/MAVIS"));
+    }
+
+    #[test]
+    fn a_spelled_name_is_read_letter_by_letter() {
+        assert_eq!(spelled("my name is Manov. M-A-N-A-V is how it is spelled.").as_deref(), Some("MANAV"));
+        assert_eq!(spelled("it's alpha, A L P H A").as_deref(), Some("ALPHA"));
+        assert_eq!(spelled("call me Sam"), None);
+        assert_eq!(spelled("a well-known x-ray"), None);
     }
 
     /// "Stop" ends a task: its next step, arriving afterwards, isn't run.
