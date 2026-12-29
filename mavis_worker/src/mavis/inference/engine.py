@@ -122,7 +122,9 @@ WRAP_UP = (
 # keep must be what they said, a name one they said). Thought through, a
 # look-up or "remember this" loaded the work model for seconds.
 TOLD = {"remember", "user_name"}
-QUICK_DO = {"look_up_online", *TOLD}
+# Look-ups that only read, named actions: used as picked.
+READS = {"pending_updates", "check_system", "list_snapshots", "read_news"}
+QUICK_DO = {"look_up_online", *TOLD, *READS}
 
 # Qwen3's recommended sampling: top_p by mode, top_k 20.
 QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95, "top_k": 20}}
@@ -468,6 +470,25 @@ class LlamaEngine:
                 dropped += 1
         if dropped:
             print(f"[engine] Context: {dropped} oldest turn(s) left out to fit", flush=True)
+        # Still too long (a long search result under a long tool list): the
+        # longest message after the system one loses its middle, keeping
+        # how it starts and the instruction it ends with.
+        for _ in range(4):
+            over = self._tokens(fitted) - budget
+            if over <= 0 or len(fitted) < 2:
+                break
+            longest = max(range(1, len(fitted)), key=lambda i: len(fitted[i].get("content", "")))
+            content = fitted[longest].get("content", "")
+            keep = max(0, len(content) - over * 4 - 200)
+            head, tail = (
+                content[: keep * 2 // 3],
+                content[len(content) - keep // 3 :] if keep >= 3 else "",
+            )
+            fitted[longest] = {**fitted[longest], "content": f"{head} … {tail}"}
+            print(
+                f"[engine] Context: a message cut by {len(content) - keep} characters to fit",
+                flush=True,
+            )
         return fitted
 
     def _get_stop_tokens(self) -> list[str]:
