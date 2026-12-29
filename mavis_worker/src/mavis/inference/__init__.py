@@ -21,6 +21,7 @@ from .prompts import (
     tidy,
     tool_grammar,
     unbacked_messages,
+    unfit,
     user_name,
     with_tools,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "tidy",
     "tool_grammar",
     "unbacked_messages",
+    "unfit",
     "user_name",
     "with_tools",
 ]
