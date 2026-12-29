@@ -75,28 +75,13 @@ impl Default for SttConfig {
     }
 }
 
-// Thresholds — absolute minimums plus a noise-relative part.
-//
-// The minimums are the old fixed thresholds, measured in a quiet room on
-// this machine (silence median 0.033, peak 0.058; speech onset ~0.15,
-// quiet syllables dipping to 0.04). They still decide everything there,
-// because the relative part only takes over once the room is louder.
-//
-// Fixed thresholds alone failed the moment the room wasn't quiet: with the
-// mic at 0.6 and fans spinning up while the model loaded, ambient sat
-// above the 0.06 end threshold, so MAVIS never heard the user stop — it
-// recorded to the 45 s hard ceiling and Whisper invented a Tube outro
-// from the noise. The old noise floor couldn't follow: it was capped at
-// 0.045 and reset to 0.035 after every utterance.
-//
-// Ratios: in the quiet room 1.8x and 1.5x of the 0.033 floor land at 0.059
-// and 0.050 — under the minimums, so behaviour there is unchanged. Higher
-// ratios were tried in simulation and went deaf to speech only ~2.4x louder
-// than the room; these still catch it, and steady noise that wobbles ±90%
-// frame to frame produced no false utterances over a minute.
-// Lowered from 0.075 and 0.06: with the microphone a step quieter, speech
-// at 0.05-0.07 never started an utterance and MAVIS seemed not to listen.
-// Confirmation frames and the worker's own speech check keep noise out.
+// Thresholds: absolute minimums plus a part relative to the room's noise.
+// The minimums decide in a quiet room (silence about 0.03, speech onset
+// about 0.15, quiet syllables down to 0.04); in a louder one the ratios
+// take over, so steady noise never reads as speech and the end of speech
+// is still heard. Higher ratios went deaf to speech a little louder than
+// the room. Confirmation frames and the worker's own speech check keep
+// noise out.
 const SPEECH_START_MIN: f32 = 0.05;
 const SPEECH_END_MIN: f32 = 0.04;
 const START_RATIO: f32 = 1.8;
@@ -107,6 +92,10 @@ const END_RATIO: f32 = 1.5;
 const QUIET_BURSTS: usize = 4;
 const QUIET_WINDOW_SECS: u64 = 30;
 const QUIET_MIN: f32 = 0.008;
+
+/// Below this the whole time, the input gives digital silence: any working
+/// microphone hears more than that in a quiet room.
+const SILENT: f32 = 0.002;
 
 /// Where the floor starts before calibration: the measured silence median.
 const INITIAL_NOISE_FLOOR: f32 = 0.035;
@@ -261,6 +250,9 @@ struct EnergyVad {
     quiet_bursts: VecDeque<u64>,
     warned_quiet: bool,
     pub too_quiet: bool,
+    /// Nothing at all while measuring the room: no microphone is behind
+    /// this input (a headset's that isn't on, or one muted).
+    pub silent: bool,
 }
 
 impl EnergyVad {
@@ -311,6 +303,7 @@ impl EnergyVad {
             quiet_bursts: VecDeque::new(),
             warned_quiet: false,
             too_quiet: false,
+            silent: false,
         }
     }
 
@@ -430,8 +423,11 @@ impl EnergyVad {
             if self.calibration_left == 0 {
                 let mut sorted = self.calibration.clone();
                 sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                let median = sorted[sorted.len() / 2];
-                self.noise_floor = median.clamp(0.001, MAX_NOISE_FLOOR);
+                // The quieter part of the second, so someone talking as
+                // MAVIS starts doesn't set the floor at their voice.
+                let quiet = sorted[sorted.len() / 5];
+                self.noise_floor = quiet.clamp(0.001, MAX_NOISE_FLOOR);
+                self.silent = sorted.last().is_some_and(|&loudest| loudest < SILENT);
                 self.calibration = Vec::new();
                 info!(
                     "VAD: calibrated — noise_floor={:.4}, start={:.4}, end={:.4}",
@@ -1078,7 +1074,7 @@ impl Capture {
             let _ = self.energy_tx.try_send(frame_energy);
         }
 
-        let (was_speaking, result, max_energy, now_speaking, loud, too_quiet, cut) = {
+        let (was_speaking, result, max_energy, now_speaking, loud, too_quiet, cut, silent) = {
             let mut g = match self.vad.lock() {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
@@ -1086,11 +1082,16 @@ impl Capture {
             let was = g.is_speaking;
             let r = g.process(&resampled);
             let quiet = std::mem::take(&mut g.too_quiet);
+            let silent = std::mem::take(&mut g.silent);
             // Cut short as MAVIS started: sent on first.
             let cut = g.cut_short.take();
             let is_cut = cut.is_some();
-            (was, cut.or(r), g.last_max_energy, g.is_speaking, g.loud_frames(), quiet, is_cut)
+            (was, cut.or(r), g.last_max_energy, g.is_speaking, g.loud_frames(), quiet, is_cut, silent)
         };
+        if silent {
+            warn!("VAD: the microphone gives no sound at all — check which input is chosen (wpctl status, then wpctl set-default <id>)");
+            self.publish_notice("You can't hear anything at all: the microphone chosen gives no sound, so it's probably the wrong one, or muted.");
+        }
         if too_quiet {
             warn!(
                 "VAD: sound keeps arriving below the speech threshold — the mic is probably too quiet \
@@ -1595,6 +1596,23 @@ mod vad_tests {
         let got = feed(&mut v, &noise(0.09, 200, &mut s));
         assert!(got.is_empty());
         assert!(!v.is_speaking);
+    }
+
+    /// Someone talking while the room is measured doesn't set the floor at
+    /// their voice; an input giving nothing at all is told.
+    #[test]
+    fn the_room_is_measured_from_its_quiet_part() {
+        let mut s = 9;
+        let mut v = vad();
+        let mut audio = noise(0.02, 10, &mut s);
+        audio.extend(noise(0.3, 20, &mut s));
+        feed(&mut v, &audio);
+        assert!(v.noise_floor < 0.05, "floor at the voice: {}", v.noise_floor);
+        assert!(!v.silent);
+
+        let mut v = vad();
+        feed(&mut v, &noise(0.0005, 40, &mut s));
+        assert!(v.silent);
     }
 
     #[test]
