@@ -42,6 +42,10 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
+- An app named a moment ago was opened by whatever came next ("never mind that", "come start"). Opening now needs the app named in what you just said, or an opening word pointing back at it ("open another one").
+- "How many updates are waiting?" read the update history instead. There's now an action for updates still waiting: it counts them and names them, with versions, read as you (or through the root service where it's installed), installing nothing.
+- Questions that only need a look (the waiting updates, the system check, the snapshots, the distribution's news) were answered in words without looking. They're now used as picked.
+- "Do you know who created you?" was searched for online. MAVIS knows what it is and who made it, and answers that itself.
 - "What time is it?" looked up online, and "how much battery is left?" read the update history. Choosing among some 45 functions, the quick model picked the wrong kind. A question is now first sorted by where its answer is (one word: facts, computer or online), and the time and device state are repeated right before what you asked. What the computer is (its system and tools) used to crowd them out of that note; it's now kept apart.
 - A part that was already so ("already on workspace 2") stopped the rest of the request. It now counts as done, and the next part runs.
 - "Stop" said when MAVIS wasn't talking was answered with "I'll stop talking"; it's now taken as something to do.
@@ -110,6 +114,8 @@ What changed in MAVIS, and why, in plain words.
 8. **Models chosen, not written in (December 2026).** Model files, download links and fallbacks were in the code. They're now a list in `config/models.toml`, and the choice, including one model or two, is made with `python -m mavis.choose`.
 
 **Fixed:**
+- A look-up's result with the full list of actions overflowed the quick model's context ("Requested tokens (8482) exceed context window of 8192"). When leaving out old turns isn't enough, the longest message now loses its middle, keeping how it starts and what it asks.
+- Why a reply was worded again is now in the log ("not fit to say (their words said back)"), so a slow answer can be traced.
 - Thinking online, MAVIS's own instructions to the service (answer with the action only, or in words) were sent as a system message after the conversation, which some services refuse. They're added to the last message instead, and a reply in an unexpected shape is taken as the service being unreachable rather than stopping the request.
 - A model download the server reported as already whole was taken as whole even when the piece on disk wasn't that file's size. It's checked against the size now, and started again if it doesn't match.
 - "Hello, Mavis" taking 3 seconds: hearing took 1.1–1.5 s on the processor, and every spoken reply paid for a grammar. Hearing now runs on the graphics card while there's room, and replies run without a grammar.
@@ -154,6 +160,9 @@ What changed in MAVIS, and why, in plain words.
 5. **Whisper to Parakeet (December 2026).** Whisper `small.en` misheard app names ("open Timeshift" as "open time"), and needed the graphics card to be quick. Parakeet hears better on the processor alone, which also ends the juggling of the card between hearing and the work model.
 
 **Fixed:**
+- Its name heard as "Mahabas", "Mohabius" or "Navis" wasn't taken as its name, so what you said was dropped. A word with its name's sounds (m or n, then v, b or w, then s) counts when it's set off as who you're talking to; real words with those sounds ("movies", "moves") don't.
+- Talking while MAVIS started set the room's noise level at your voice, so quieter speech went unheard for a while. The room is now measured from the quieter part of that first second.
+- A microphone giving no sound at all (a Bluetooth headset's input chosen by default) left MAVIS silently deaf. It now tells you the input is probably the wrong one.
 - Hearing on the graphics card failed with "libcublas.so.12 not found": the CUDA libraries PyTorch brings weren't on the system's library path. They're now loaded from PyTorch's own packages first.
 - "Stop" never working: a lone "stop" (about half a second) was dropped as too short (under 0.8 seconds) before it was transcribed. The minimum is now 0.3 seconds; the worker's speech check still drops clicks. Stopping also ends a running task, so a step already on its way isn't run.
 - 60-second replies: listening never ended in a noisy room, Whisper invented sentences, and the model generated far more than it kept.
@@ -211,6 +220,8 @@ What changed in MAVIS, and why, in plain words.
 - **Restoring is putting a file back.** A backup dropped in `~/.local/share/mavis/` is restored at start. What was there is kept in `memory.before-restore-…`, and a backup that can't be opened changes nothing. Keeping backups on GitHub is yours to do; MAVIS never uploads them.
 
 **Fixed:**
+- "M-A-N-A-V" spelled out was ignored and the name kept as heard ("Manov"). A spelled-out name is now the one kept, and telling it your name counts as something to do.
+- "My notes say your name is Azazel": the computer account's name, read from a path, used as yours, and its notes named out loud. A name in a path or a window title isn't what to call you, and a reply naming "my notes" is worded again.
 - While a backup was made, the unencrypted copy of the memory sat in the shared `/tmp`, readable by other users of the computer. It's made beside the memory now, in a folder only you can read, and removed once packed. Restoring unpacks there too.
 - A dropped backup that couldn't be opened (the wrong passphrase, or not a backup) was tried again at every start, and gpg's passphrase window could hold MAVIS's start for as long as nobody answered it. The window is given up on after two minutes, and a file that couldn't be restored is renamed `….not-restored`, so it isn't tried again; rename it back to try once more.
 - Days were UTC days, not yours. "What was I doing today?" missed the first hours after your midnight (five and three-quarters at UTC+5:45, ten in Brisbane), because a window on your clock was compared as text with times stored in UTC. A day's summary also covered the wrong hours, and left out its last second. Both use your own midnight now.
@@ -271,6 +282,7 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- A command to kill MAVIS's own processes (`pkill -f mavis_core`) could be planned as a step of closing a window. Any command that kills or stops a process named for MAVIS is now refused outright.
 - MAVIS's sockets were in the shared `/tmp`, where another user on the computer could make `/tmp/mavis_worker.sock` first and answer in the worker's place, or stop MAVIS from starting. They're in the session's private runtime folder now, and the hotkey socket, which takes typed requests, is the owner's only.
 - Deleting could still get through in other guises: `git clean`, archivers that move files in (`tar --remove-files`, `zip -m`, `7z -sdel`), `rclone sync/delete/purge`, `trash-put` or a move into the Trash folder by hand (which skipped what MAVIS's own trash keeps safe), and deleting code inside an interpreter (`python3 -c "shutil.rmtree(…)"`, `node -e "fs.rmSync(…)"`). All are refused now.
 - Code that can't be read first ran when asked: a download or a decoded string piped into a shell (`curl … | sh`, `base64 -d | bash`). Refused now. Editors given commands to run (`vim -c ':!…'`, `emacs --eval`) are asked like any code, and ending the session (`loginctl terminate-user`) is asked out loud.
