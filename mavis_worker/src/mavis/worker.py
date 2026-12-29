@@ -38,6 +38,7 @@ from mavis.inference import (
     tidy,
     tool_grammar,
     unbacked_messages,
+    unfit,
     user_name,
     with_tools,
 )
@@ -718,7 +719,8 @@ class WorkerServer:
             # Not fit to say (its notes named, their words or its last reply
             # said back, a label): the same model answers again, told so.
             # Only if that's still unfit does the work model word it.
-            print("[worker] Reply not fit to say — worded again", flush=True)
+            why = unfit(said, _heard(messages), _before(messages))
+            print(f"[worker] Reply not fit to say ({why}) — worded again", flush=True)
             again = everyday.chat(
                 messages=reword_messages(messages, said),
                 max_tokens=max_tokens,
@@ -730,7 +732,8 @@ class WorkerServer:
             worded = again.get("choices", [{}])[0].get("message", {}).get("content", "")
             if spoken(worded, _heard(messages), _before(messages)):
                 return again
-            print("[worker] Still not fit to say — the work model words it", flush=True)
+            why = unfit(worded, _heard(messages), _before(messages))
+            print(f"[worker] Still not fit to say ({why}) — the work model words it", flush=True)
             self._room_for_work()
             self.work_last_used = time.time()
             with Usage("work model"):
@@ -771,7 +774,8 @@ class WorkerServer:
                     messages, grammar, "think", max_tokens, temperature, halt=halt
                 )
         if not spoken(said, _heard(messages), _before(messages)) and self.engine.is_loaded:
-            print("[worker] Reply not fit to say — worded again", flush=True)
+            why = unfit(said, _heard(messages), _before(messages))
+            print(f"[worker] Reply not fit to say ({why}) — worded again", flush=True)
             with Usage("work model"):
                 return self.engine.chat(
                     messages=reword_messages(messages, said),
