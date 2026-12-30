@@ -42,6 +42,7 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
+- Talk ("my system's stable, I can't complain", "why are you so slow?") was taken as a question about the system and answered with its history ("nothing changed today"). Remarks are now told apart from questions, and questions about MAVIS itself or the conversation are answered from them.
 - An app named a moment ago was opened by whatever came next ("never mind that", "come start"). Opening now needs the app named in what you just said, or an opening word pointing back at it ("open another one").
 - "How many updates are waiting?" read the update history instead. There's now an action for updates still waiting: it counts them and names them, with versions, read as you (or through the root service where it's installed), installing nothing.
 - Questions that only need a look (the waiting updates, the system check, the snapshots, the distribution's news) were answered in words without looking. They're now used as picked.
@@ -282,6 +283,7 @@ What changed in MAVIS, and why, in plain words.
 The yes/no word lists were replaced by the model.
 
 **Fixed:**
+- A command could reach MAVIS's own sockets: one talking to the root service could have installed or removed packages without asking or showing a terminal, since the service answers any program of yours. Inside the sandbox those folders are now empty, and a command naming them is refused.
 - A command to kill MAVIS's own processes (`pkill -f mavis_core`) could be planned as a step of closing a window. Any command that kills or stops a process named for MAVIS is now refused outright.
 - MAVIS's sockets were in the shared `/tmp`, where another user on the computer could make `/tmp/mavis_worker.sock` first and answer in the worker's place, or stop MAVIS from starting. They're in the session's private runtime folder now, and the hotkey socket, which takes typed requests, is the owner's only.
 - Deleting could still get through in other guises: `git clean`, archivers that move files in (`tar --remove-files`, `zip -m`, `7z -sdel`), `rclone sync/delete/purge`, `trash-put` or a move into the Trash folder by hand (which skipped what MAVIS's own trash keeps safe), and deleting code inside an interpreter (`python3 -c "shutil.rmtree(…)"`, `node -e "fs.rmSync(…)"`). All are refused now.
@@ -446,6 +448,7 @@ The yes/no word lists were replaced by the model.
 - **The power key starts and closes MAVIS,** like a power button: the Copilot key (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
+- A sound server or media tool that didn't answer could hold up what was heard, or a volume change, for good. They now have a few seconds.
 - A second MAVIS could start beside the first (the menu while it ran from login, say): two orbs, both listening and answering, the second taking the hotkey socket. A second start now says MAVIS is already running and leaves. The power key's listener uses the same claim.
 - MAVIS started within 10 seconds of the computer booting (logging in automatically) would stop at once: the time of the last save was set 10 seconds before the clock's start.
 - The repository's own Python project (`pyproject.toml`, `.python-version`, `uv.lock`) asked for Python 3.14, while the worker runs on 3.11 or 3.12 in the same `.venv`: `uv sync` in the repository would have rebuilt `.venv` on 3.14, where the voice can't install. They say 3.12 now. A stale `requirements.txt`, which named the wrong voice package and Python 3.14, is gone.
