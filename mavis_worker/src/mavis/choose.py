@@ -350,9 +350,9 @@ PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 # British way; Piper's is English, not Scottish (alba) or northern.
 ACCENTS = {
     "american": ("af_heart", "en_US-lessac-medium", "American"),
-    # Heart's voice, reading words the British way, with a little of a
-    # British voice in it.
-    "british": ("af_heart*0.75+bf_isabella*0.25", "en_GB-cori-medium", "British"),
+    # Mostly Isabella, with a quarter of Heart's warmth: Heart alone can't
+    # say British sounds, and "here" came out as "hewe".
+    "british": ("af_heart*0.25+bf_isabella*0.75", "en_GB-cori-medium", "British"),
 }
 
 
