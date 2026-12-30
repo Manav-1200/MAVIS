@@ -253,6 +253,7 @@ class WorkerServer:
             engine=self.config.get("voice_out.engine", "kokoro"),
             voice=self.config.get("voice_out.voice", "af_heart"),
             piper_voice=self.config.get("voice_out.piper_voice", "en_US-lessac-medium"),
+            accent=self.config.get("voice_out.accent", ""),
         )
 
         # Separate executors so STT never blocks behind TTS warm-up or LLM inference.
