@@ -188,13 +188,14 @@ What changed in MAVIS, and why, in plain words.
 ### Speaking
 
 **Now:**
-- **A British accent.** The installer asks: American or British, a woman's voice in both, as MAVIS is (British is suggested where English is British). British is the American voice (Heart) reading words the British way, with a little of a British voice (Isabella) mixed in; the accent is its own setting (`[voice_out] accent`), so the voice stays the one you like. Voices can be mixed by shares in `[voice_out] voice` ("af_heart*0.75+bf_isabella*0.25"). Piper has British voices to match.
+- **A British accent.** The installer asks: American or British, a woman's voice in both, as MAVIS is (British is suggested where English is British). British is mostly the British voice Isabella, with a quarter of the American voice Heart for warmth; the accent is its own setting (`[voice_out] accent`). Voices can be mixed by shares in `[voice_out] voice` ("af_heart*0.25+bf_isabella*0.75"). Piper has British voices to match.
 - **The voice is Kokoro,** spoken a sentence at a time, on the processor (`[voice_out]`).
 - **Media pauses** while MAVIS speaks.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
 **Fixed:**
-- The British voice (Emma) sounded haughty. British now keeps Heart's voice, reading words the British way with a little of Isabella.
+- The British voice (Emma) sounded haughty, and Heart reading British words said "here" as "hewe". British is now three quarters Isabella, one quarter Heart.
+- MAVIS cut itself off mid-sentence: its own voice, heard back with an "Ah" in front, wasn't recognised as its own and was answered. Sounds like "ah" and "oh" are now left out when telling its voice from yours.
 - MAVIS's clean-up of the model's replies only knew English sentences: a reply in Nepali or Chinese wasn't held to three sentences, a long one with no "." was cut mid-word, and a line ending in "।" or "。" got a "." added after it. Other scripts' sentence ends count now, and Chinese and Japanese sentences are joined without spaces.
 - A reply in Nepali, Hindi, Chinese or Japanese was spoken as one long piece, so its first word came late: only ".", "!" and "?" before a space ended a sentence. The danda (।), the Arabic question mark and the full-width marks (。！？) end one too now.
 - Piper had no time limit: one that hung kept MAVIS silent for the rest of the run. It's stopped after a minute now.
