@@ -857,9 +857,12 @@ pub fn is_echo(transcript: &str, spoken: &SpokenLog) -> bool {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    // A sound the microphone adds before or after ("Ah, ready to keep.")
+    // isn't something it said, so it's left out.
     let heard = words(transcript);
+    let heard = heard.split(' ').filter(|w| !matches!(*w, "ah" | "oh" | "uh" | "um" | "hmm" | "mm")).collect::<Vec<_>>().join(" ");
     let compact = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase() };
-    let heard_compact = compact(transcript);
+    let heard_compact = compact(&heard);
     let one_word = heard.split(' ').count() < 2;
     let recent = spoken.lock().unwrap_or_else(|p| p.into_inner());
     recent
@@ -1792,6 +1795,10 @@ mod tests {
         assert!(is_echo("Ask me what change...", &log));
         assert!(!is_echo("What changed on my system?", &log));
         assert!(!is_echo("Ask", &log), "one word says too little");
+
+        log.lock().unwrap().push_back(("There you are. Ready to keep things moving?".into(), std::time::Instant::now(), false));
+        assert!(is_echo("Ah, ready to keep.", &log));
+        assert!(!is_echo("Ah, I'm ready.", &log));
     }
 
     /// A file name read out comes back as a piece of itself.
