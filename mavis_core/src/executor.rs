@@ -1747,7 +1747,7 @@ mod tests {
         assert_eq!(chosen_voice(None, Some(" ".into()), "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, Some("../../alpha".into()), "en_US-lessac-medium"), "en_US-lessac-medium");
         // A mix of voices by their shares.
-        let mix = "af_heart*0.75+bf_isabella*0.25";
+        let mix = "af_heart*0.25+bf_isabella*0.75";
         assert_eq!(chosen_voice(None, Some(mix.into()), "af_heart"), mix);
         assert_eq!(chosen_voice(None, Some("en_GB-cori-medium".into()), "en_US-lessac-medium"), "en_GB-cori-medium");
     }
