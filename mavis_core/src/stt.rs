@@ -170,8 +170,10 @@ const ECHO_FLOOR: f32 = 0.8;
 /// 25 frames is 750 ms of real sound.
 const PLAYBACK_GRACE_FRAMES: usize = 25;
 
-/// How long MAVIS's echo is still allowed for after it stops speaking.
-const POST_TTS_ECHO: Duration = Duration::from_millis(250);
+/// How long MAVIS's echo is still allowed for after it stops speaking:
+/// a Bluetooth speaker is still playing the last word a few hundred
+/// milliseconds after playback has ended here.
+const POST_TTS_ECHO: Duration = Duration::from_millis(600);
 
 /// Pre-roll kept while MAVIS is speaking. The full second used the rest of
 /// the time would hand Whisper a second of MAVIS's own voice.
