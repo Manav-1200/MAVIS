@@ -56,7 +56,8 @@ const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1000)
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    env_logger::init();
+    // Info unless RUST_LOG says otherwise, so a run by hand shows what it does.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // One MAVIS at a time; a second start (the menu while it's running) leaves.
     #[cfg(unix)]
     let _one = match util::claim("core") {
