@@ -301,7 +301,11 @@ fn player_name(player: &str) -> &str {
 async fn first_of(commands: &[&[&str]]) -> Result<String> {
     for command in commands {
         let (program, args) = command.split_first().expect("a command");
-        match Command::new(program).args(args).output().await {
+        let run = Command::new(program).args(args).kill_on_drop(true).output();
+        let Ok(ran) = tokio::time::timeout(std::time::Duration::from_secs(10), run).await else {
+            return Err(anyhow::anyhow!("{} didn't answer", program));
+        };
+        match ran {
             Ok(out) if out.status.success() => return Ok(format!("{} {}", program, args.join(" "))),
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
