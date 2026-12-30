@@ -52,7 +52,9 @@ pub fn without_name(
 /// that can't be told.
 pub async fn other_app_recording() -> Option<String> {
     async fn read(what: &str) -> Option<serde_json::Value> {
-        let out = tokio::process::Command::new("pactl").args(["-f", "json", "list", what]).output().await.ok()?;
+        // A sound server that doesn't answer mustn't hold up what was heard.
+        let run = tokio::process::Command::new("pactl").args(["-f", "json", "list", what]).kill_on_drop(true).output();
+        let out = tokio::time::timeout(std::time::Duration::from_secs(3), run).await.ok()?.ok()?;
         serde_json::from_slice(&out.stdout).ok()
     }
     let (streams, sources) = (read("source-outputs").await?, read("sources").await?);
