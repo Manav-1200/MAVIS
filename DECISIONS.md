@@ -1,3 +1,4 @@
+<!-- DECISIONS.md -->
 # MAVIS — Decisions
 
 The major decisions behind MAVIS: what was chosen, why, and what was tried and dropped. It's here so nobody undoes a decision without knowing the problem it solved.
@@ -121,7 +122,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 ## 5. Hearing and speaking
 
-- **The accent is chosen, not fixed** (December 2026, the user's choice). American or British, asked at install. A British voice is only half of an accent: Kokoro's pronunciation is set from the voice (its British voices read "schedule" and "tomato" the British way), so the two can't disagree. The core and the worker read the same setting, and the core takes only a plain voice name, since it becomes part of a file path.
+- **The accent is chosen, not fixed** (December 2026, the user's choice). American or British, asked at install. The accent and the voice are separate settings: Kokoro's pronunciation (British reads "schedule" and "tomato" the British way) is set by `accent`, so British keeps the voice the user liked (Heart, with a quarter of Isabella; Emma alone sounded haughty). Without an accent, pronunciation follows the voice's first letter. The core and the worker read the same setting, and the core takes only voice names or a mix of them, never a path, since a name becomes part of a file path.
 - **Any language, detected, not chosen** (December 2026, the user's choice). So that anyone can use MAVIS, it hears which language is spoken and answers and speaks in it, with no setting per language; the installer only asks English or any language. English stays its own choice because English-only hearing (Parakeet) is the most accurate for it. The model answers in the language because it's told which one was heard; what code says itself (safety questions, file lists) stays English for now, and is spoken in English, since a safety question must be worded exactly. Voices for other languages come from Piper's own list, fetched the first time a language is heard rather than all at install (one each, tens of MB). The name and "stop" are known in other scripts by sound, not by a list of spellings, except a short list of stop words.
 - **When speech starts and ends: an energy detector in the core.** Its thresholds follow the room above fixed minimums, since fixed values failed as soon as the room got louder. It waits 500 ms of silence before ending an utterance: the longest pause measured inside real speech was 450 ms.
 - **What is speech: Silero, in the worker.** Whisper only hears audio Silero marks as speech. This replaced lists of Whisper's hallucinations ("thank you for watching"), which only ever grew.
