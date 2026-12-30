@@ -29,11 +29,14 @@ class TTSEngine:
         engine: str = "kokoro",
         voice: str = "af_heart",
         piper_voice: str = "en_US-lessac-medium",
+        accent: str = "",
     ):
         self._engine = engine
         self.engine = engine
-        # The English voices ([voice_out] voice, piper_voice): the accent.
+        # The English voices ([voice_out] voice, piper_voice) and how words
+        # are read ([voice_out] accent; else the voice's own).
         self.voice = voice or "af_heart"
+        self.accent = accent
         self.piper_voice = piper_voice or "en_US-lessac-medium"
         self._device = device
         self._threads = threads
@@ -64,7 +67,7 @@ class TTSEngine:
                 # The voice asked for is an English one; another language has its own.
                 chosen = (voice or self.voice) if language == "en" else own_voice
                 if language == "en":
-                    lang_code = kokoro_language(chosen)
+                    lang_code = kokoro_language(chosen, self.accent)
                 b64 = engine.synthesize(text, voice=chosen, speed=speed, lang_code=lang_code)
                 self.is_loaded = engine.is_loaded
                 self.last_activity = time.time()
@@ -141,7 +144,7 @@ class TTSEngine:
         if voice_engine(self._engine) == "piper":
             return
         try:
-            self._init_kokoro().warm_up(self.voice)
+            self._init_kokoro().warm_up(self.voice, kokoro_language(self.voice, self.accent))
             self.last_activity = time.time()
         except (RuntimeError, OSError, ImportError, ValueError) as e:
             print(f"[tts] Warm-up failed: {e}")
