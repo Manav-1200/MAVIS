@@ -1415,15 +1415,16 @@ async fn spawn_audio_player(path: &Path) -> Result<tokio::process::Child> {
     ))
 }
 
-/// The voice that speaks, and so its accent: the environment's, else the
-/// chosen one (`[voice_out] voice` or `piper_voice`), else the default.
-/// Only a plain voice name is taken; it ends up in a file path.
+/// The voice that speaks: the environment's, else the chosen one
+/// (`[voice_out] voice` or `piper_voice`), else the default. Only voice
+/// names, or a mix of them by shares, are taken: no slashes, as a name
+/// ends up in a file path.
 fn chosen_voice(env: Option<String>, setting: Option<String>, default: &str) -> String {
     [env, setting]
         .into_iter()
         .flatten()
         .map(|v| v.trim().to_string())
-        .find(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .find(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "_-*+.".contains(c)))
         .unwrap_or_else(|| default.to_string())
 }
 
@@ -1742,6 +1743,9 @@ mod tests {
         assert_eq!(chosen_voice(None, None, "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, Some(" ".into()), "af_heart"), "af_heart");
         assert_eq!(chosen_voice(None, Some("../../alpha".into()), "en_US-lessac-medium"), "en_US-lessac-medium");
+        // A mix of voices by their shares.
+        let mix = "af_heart*0.75+bf_isabella*0.25";
+        assert_eq!(chosen_voice(None, Some(mix.into()), "af_heart"), mix);
         assert_eq!(chosen_voice(None, Some("en_GB-cori-medium".into()), "en_US-lessac-medium"), "en_GB-cori-medium");
     }
 
