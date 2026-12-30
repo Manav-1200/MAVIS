@@ -65,7 +65,7 @@ ACCENTS = {"american": "a", "british": "b"}
 
 
 def voice_parts(voice: str) -> list[tuple[str, float]]:
-    """A voice and its share: "af_heart*0.75+bf_isabella*0.25" mixes two,
+    """A voice and its share: "af_heart*0.25+bf_isabella*0.75" mixes two,
     "af_heart" is one."""
     parts = []
     for part in voice.split("+"):
