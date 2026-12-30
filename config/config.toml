@@ -41,11 +41,14 @@ enabled = true
 # computers). `python -m mavis.choose` sets it for this computer;
 # MAVIS_TTS_ENGINE overrides it.
 engine = "kokoro"
-# Which of the engine's voices, and so the accent (a woman's voice, as MAVIS
-# is): Kokoro's "af_heart" (American) or "bf_emma" (British); Piper's
-# "en_US-lessac-medium" or "en_GB-cori-medium". The installer asks.
+# Which of the engine's voices (a woman's, as MAVIS is): Kokoro's
+# "af_heart", or a mix by shares ("af_heart*0.75+bf_isabella*0.25");
+# Piper's "en_US-lessac-medium" or "en_GB-cori-medium". The installer asks.
 voice = "af_heart"
 piper_voice = "en_US-lessac-medium"
+# How Kokoro reads English words: "american" or "british". Empty: the
+# voice's own (a "b" voice is British).
+accent = ""
 # Where MAVIS's voice (Kokoro) runs. "cpu" leaves the graphics card to the
 # language model and to everything else; "auto" uses the card when it has
 # room. The voice is the same either way.
