@@ -60,10 +60,30 @@ ENGLISH = re.compile(
 )
 
 
-def kokoro_language(voice: str) -> str:
-    """Kokoro's language for one of its English voices: its first letter
-    ("b" for bf_emma: British pronunciation, not only a British voice)."""
-    return voice[:1] if voice[:1] in ("a", "b") else "a"
+# The English accents Kokoro reads words in.
+ACCENTS = {"american": "a", "british": "b"}
+
+
+def voice_parts(voice: str) -> list[tuple[str, float]]:
+    """A voice and its share: "af_heart*0.75+bf_isabella*0.25" mixes two,
+    "af_heart" is one."""
+    parts = []
+    for part in voice.split("+"):
+        name, _, share = part.strip().partition("*")
+        try:
+            parts.append((name.strip(), float(share) if share else 1.0))
+        except ValueError:
+            parts.append((name.strip(), 1.0))
+    return [(n, s) for n, s in parts if n and s > 0] or [("af_heart", 1.0)]
+
+
+def kokoro_language(voice: str, accent: str = "") -> str:
+    """Kokoro's language for English: the chosen accent ([voice_out] accent),
+    else the first voice's first letter ("b" for a British one)."""
+    if accent in ACCENTS:
+        return ACCENTS[accent]
+    first = voice_parts(voice)[0][0]
+    return first[:1] if first[:1] in ("a", "b") else "a"
 
 
 def name(code: str | None) -> str:
