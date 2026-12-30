@@ -1,3 +1,4 @@
+<!-- PHASES.md -->
 # MAVIS — Phases
 
 > **Goal:** a local-first, privacy-first desktop AI companion. Rust owns the runtime (about 50 MB, always on); Python owns the AI (models, hearing, voice).
@@ -93,7 +94,7 @@
 
 - **Hearing:** Parakeet TDT 0.6B (sherpa-onnx) on the processor, or Whisper (`small.en`). Silero speech detection decides what's speech; the detector follows the room's noise floor.
 - **Speaking:** Kokoro (default) or Piper, a sentence at a time while the next is made.
-- **Accent** (`[voice_out] voice`, `piper_voice`, asked at install, British suggested where English is British): American (Kokoro `af_heart`, Piper `en_US-lessac-medium`) or British (Kokoro `bf_emma`, Piper `en_GB-cori-medium`), a woman's voice in each, as MAVIS is. Kokoro's language follows the voice's first letter, so a British voice also pronounces words the British way. The core asks for the chosen voice; only a plain voice name is taken.
+- **Accent** (`[voice_out] accent`, `voice`, `piper_voice`, asked at install, British suggested where English is British): American (Kokoro `af_heart`, Piper `en_US-lessac-medium`) or British (Kokoro `af_heart*0.75+bf_isabella*0.25` read the British way, Piper `en_GB-cori-medium`), a woman's voice in each, as MAVIS is. Without an accent set, Kokoro's pronunciation follows the voice's first letter. The core asks for the chosen voice: names or a mix of them, never a path.
 - **Any language** (`[stt] language = "auto"`, asked at install): a multilingual Whisper (`small`, or `large-v3-turbo` with a card of 8 GB or more) hears which language it is, and how sure (under 0.5, it's not used). The notes tell the model to answer in it; the system message says to answer in the language spoken. The voice follows the text (`languages.py`): Kokoro for English, Spanish, French, Hindi, Italian and Portuguese, otherwise a Piper voice for the language, picked from Piper's list (this region's first, then by quality), fetched in the background as soon as the language is heard (`tts/voices.py`, md5-checked) and waited for up to 12 s. A text in plain English (written by code) is spoken in English. In the core, the name in other scripts (read in Latin letters: m, v, s) and "stop" in common languages.
 - **Listening:** `always` (answers only what's said to it: its name anywhere in a sentence, or a follow-up within 20 s) or `push`. During a call, only its name counts. Speech not meant for MAVIS is dropped, never kept or logged.
 - **Interrupting:** talking over MAVIS pauses its voice; "stop" works at once, without the model. Media pauses while MAVIS speaks and resumes after.
