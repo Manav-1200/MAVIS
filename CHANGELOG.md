@@ -161,6 +161,7 @@ What changed in MAVIS, and why, in plain words.
 5. **Whisper to Parakeet (December 2026).** Whisper `small.en` misheard app names ("open Timeshift" as "open time"), and needed the graphics card to be quick. Parakeet hears better on the processor alone, which also ends the juggling of the card between hearing and the work model.
 
 **Fixed:**
+- The last word of a reply, still coming out of a Bluetooth speaker after playback had ended, could be heard as you and answered. Its echo is now allowed for 600 ms after it stops, not 250.
 - Its name heard as "Mahabas", "Mohabius" or "Navis" wasn't taken as its name, so what you said was dropped. A word with its name's sounds (m or n, then v, b or w, then s) counts when it's set off as who you're talking to; real words with those sounds ("movies", "moves") don't.
 - Talking while MAVIS started set the room's noise level at your voice, so quieter speech went unheard for a while. The room is now measured from the quieter part of that first second.
 - A microphone giving no sound at all (a Bluetooth headset's input chosen by default) left MAVIS silently deaf. It now tells you the input is probably the wrong one.
@@ -223,6 +224,7 @@ What changed in MAVIS, and why, in plain words.
 - **Restoring is putting a file back.** A backup dropped in `~/.local/share/mavis/` is restored at start. What was there is kept in `memory.before-restore-…`, and a backup that can't be opened changes nothing. Keeping backups on GitHub is yours to do; MAVIS never uploads them.
 
 **Fixed:**
+- Replies to things nobody said ("You're very welcome" to its name misheard), or carrying on its own last line, sounded like MAVIS talking to itself. It answers only what was just said, and its name alone gets a short "I'm listening".
 - "M-A-N-A-V" spelled out was ignored and the name kept as heard ("Manov"). A spelled-out name is now the one kept, and telling it your name counts as something to do.
 - "My notes say your name is Azazel": the computer account's name, read from a path, used as yours, and its notes named out loud. A name in a path or a window title isn't what to call you, and a reply naming "my notes" is worded again.
 - While a backup was made, the unencrypted copy of the memory sat in the shared `/tmp`, readable by other users of the computer. It's made beside the memory now, in a folder only you can read, and removed once packed. Restoring unpacks there too.
