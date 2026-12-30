@@ -350,7 +350,9 @@ PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 # British way; Piper's is English, not Scottish (alba) or northern.
 ACCENTS = {
     "american": ("af_heart", "en_US-lessac-medium", "American"),
-    "british": ("bf_emma", "en_GB-cori-medium", "British"),
+    # Heart's voice, reading words the British way, with a little of a
+    # British voice in it.
+    "british": ("af_heart*0.75+bf_isabella*0.25", "en_GB-cori-medium", "British"),
 }
 
 
@@ -368,11 +370,14 @@ def fetch_piper_voice(name: str = "en_US-lessac-medium") -> None:
 
 
 def fetch_kokoro_voice(voice: str) -> None:
-    """One of Kokoro's voices, downloaded now: once MAVIS has its models it
-    stops going online for them."""
+    """Kokoro's voices (each of a mix), downloaded now: once MAVIS has its
+    models it stops going online for them."""
     from huggingface_hub import hf_hub_download
 
-    hf_hub_download("hexgrad/Kokoro-82M", f"voices/{voice}.pt")
+    from mavis.languages import voice_parts
+
+    for name, _ in voice_parts(voice):
+        hf_hub_download("hexgrad/Kokoro-82M", f"voices/{name}.pt")
 
 
 def system_region() -> str:
@@ -859,7 +864,12 @@ def main(argv: list[str] | None = None) -> int:
         "builtin": {"path": paths.get("builtin", "")},  # empty: one model
         "model": {"path": paths.get("model", "")},
         "stt": {"engine": heard["engine"], "language": language},
-        "voice_out": {"engine": voice, "voice": kokoro_voice, "piper_voice": piper_voice},
+        "voice_out": {
+            "engine": voice,
+            "voice": kokoro_voice,
+            "piper_voice": piper_voice,
+            "accent": accent,
+        },
     }
     if service:
         chosen["api"] = service
