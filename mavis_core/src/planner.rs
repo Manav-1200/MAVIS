@@ -1249,14 +1249,22 @@ fn asks_to_open(said: &str, target: &str, apps: &[AppEntry]) -> bool {
     grounded(target, said, apps) || (words.iter().any(|w| OPENING.contains(w)) && words.iter().any(|w| POINTING.contains(w)))
 }
 
-/// A command that would end MAVIS itself: one that kills or stops
-/// processes, naming its own (mavis_core, mavis.worker, mavis-key).
+/// A command that would end MAVIS itself: one that kills processes, or
+/// stops a service, naming its own (mavis_core, mavis.worker, mavis-key).
 fn ends_mavis(command: &str) -> bool {
     let lower = command.to_lowercase();
-    let stops = lower
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`' | '$'))
-        .any(|w| matches!(w, "kill" | "pkill" | "killall" | "xkill" | "stop" | "restart" | "kill-session"));
-    stops && lower.contains("mavis")
+    let words: Vec<&str> = lower.split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`' | '$')).collect();
+    let kills = words.iter().any(|w| matches!(*w, "kill" | "pkill" | "killall" | "xkill"));
+    let stops = words.contains(&"systemctl") && words.iter().any(|w| matches!(*w, "stop" | "restart" | "kill"));
+    (kills || stops) && lower.contains("mavis")
+}
+
+/// A command naming MAVIS's own sockets: the root service there installs
+/// and removes packages, which only its actions may ask for. (Sandboxed,
+/// those folders are empty anyway; this covers commands run without it.)
+fn reaches_own_socket(command: &str) -> bool {
+    let lower = command.to_lowercase();
+    ["/run/mavis", "root.sock", "worker.sock", "hotkey.sock"].iter().any(|s| lower.contains(s))
 }
 
 /// A word spelled out letter by letter: "M-A-N-A-V" or "M A N A V".
@@ -2412,6 +2420,10 @@ impl Planner {
             info!("Planner: model chose \"{}\", which they didn't ask to open — ignored", line);
             return Err("Nothing was opened: they didn't ask to open anything. Answer what they said.".into());
         }
+        if name == "run_command" && reaches_own_socket(arg) {
+            info!("Planner: model chose a command that talks to MAVIS's own sockets — refused");
+            return Err("Nothing ran: commands never talk to your own services; use your actions for that.".into());
+        }
         if name == "run_command" && ends_mavis(arg) {
             info!("Planner: model chose a command that would end MAVIS itself — refused");
             return Err("Nothing ran: that command would end you yourself. You never stop your own processes; tell them they can close you with your key.".into());
@@ -2778,9 +2790,10 @@ impl Planner {
                     .split(|c: char| !c.is_alphabetic() && c != '\'' && c != '-')
                     .find(|w| w.eq_ignore_ascii_case(arg))
                     .map(str::to_string);
+                let close = |word: &str| edit_distance(&word.to_lowercase(), &arg.replace(['-', '.'], "").to_lowercase()) <= (word.len() / 4).max(1);
                 let name = match spelled(said) {
-                    Some(word) if name.is_some() || edit_distance(&word.to_lowercase(), &arg.to_lowercase()) <= 2 => Some(word),
-                    _ => name.filter(|n| !n.contains('-')),
+                    Some(word) if close(&word) => Some(word),
+                    _ => name,
                 };
                 let stored = match name {
                     Some(name) => {
@@ -5221,6 +5234,9 @@ mod tests {
         assert!(ends_mavis("systemctl --user stop mavis-key"));
         assert!(!ends_mavis("pkill alpha"));
         assert!(!ends_mavis("ls ~/Projects/MAVIS"));
+        assert!(!ends_mavis("grep -n stop ~/Projects/MAVIS/README.md"));
+        assert!(reaches_own_socket("echo '\"Update\"' | socat - UNIX-CONNECT:/run/mavis/root.sock"));
+        assert!(!reaches_own_socket("ls /run/user/1000"));
     }
 
     #[test]
@@ -5515,6 +5531,11 @@ mod tests {
         assert_eq!(planner.working.read().await.user_name.as_deref(), Some("Robin"), "never invented");
         let asked = drain(&mut rx).into_iter().find(|e| e.event_type == EventType::WorkerRequest).unwrap();
         assert!(told(&asked)[0].contains("isn't a name they said"));
+        // Spelled out, the spelling is the name; other letters aren't.
+        planner.handle_event(model_did("user_name Manov", "my name is Manov. M-A-N-A-V is how it is spelled.")).await.unwrap();
+        assert_eq!(planner.working.read().await.user_name.as_deref(), Some("Manav"));
+        planner.handle_event(model_did("user_name Sam", "I'm Sam, from the U.S.A.")).await.unwrap();
+        assert_eq!(planner.working.read().await.user_name.as_deref(), Some("Sam"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
