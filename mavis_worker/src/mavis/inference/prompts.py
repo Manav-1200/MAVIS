@@ -655,6 +655,7 @@ SOURCE_EXAMPLES = [
     ("Which apps are open?", "", "facts"),
     ("Why are you taking so long to answer?", "", "facts"),
     ("Who made you?", "", "facts"),
+    ("What have you been talking about?", "", "facts"),
     ("How much space is left on my disk?", "", "facts"),
     ("Which kernel am I running?", "", "computer"),
     ("What's my graphics card doing?", "", "computer"),
