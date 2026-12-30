@@ -42,7 +42,7 @@ enabled = true
 # MAVIS_TTS_ENGINE overrides it.
 engine = "kokoro"
 # Which of the engine's voices (a woman's, as MAVIS is): Kokoro's
-# "af_heart", or a mix by shares ("af_heart*0.75+bf_isabella*0.25");
+# "af_heart", or a mix by shares ("af_heart*0.25+bf_isabella*0.75");
 # Piper's "en_US-lessac-medium" or "en_GB-cori-medium". The installer asks.
 voice = "af_heart"
 piper_voice = "en_US-lessac-medium"
