@@ -42,6 +42,8 @@ class KokoroEngine:
         self._pipeline = None
         # Other languages' pipelines, sharing the one model.
         self._others: dict[str, object] = {}
+        # Mixed voices, made once.
+        self._mixed: dict[str, object] = {}
         self._lang_code = "a"  # American English
         self._wanted = device
         self._device = None
@@ -156,10 +158,24 @@ class KokoroEngine:
                 )
         return self._others[lang_code]
 
+    def _voice(self, voice: str, pipeline):
+        """A voice by name, or a mix of voices by their shares."""
+        from mavis.languages import voice_parts
+
+        parts = voice_parts(voice)
+        if len(parts) == 1 and parts[0][1] == 1.0:
+            return parts[0][0]
+        if voice not in self._mixed:
+            total = sum(share for _, share in parts)
+            self._mixed[voice] = sum(
+                pipeline.load_voice(name) * (share / total) for name, share in parts
+            )
+        return self._mixed[voice]
+
     def _speak(self, text: str, voice: str, speed: float, lang_code: str = "a") -> list[np.ndarray]:
         segments: list[np.ndarray] = []
         pipeline = self._pipeline_for(lang_code)
-        for _gs, _ps, audio in pipeline(text, voice=voice, speed=speed):
+        for _gs, _ps, audio in pipeline(text, voice=self._voice(voice, pipeline), speed=speed):
             if audio is not None and len(audio) > 0:
                 segments.append(audio)
         return segments
@@ -167,6 +183,7 @@ class KokoroEngine:
     def _move_to_cpu(self) -> None:
         self._pipeline = None
         self._others.clear()
+        self._mixed.clear()
         self._device = "cpu"
         try:
             import torch
@@ -179,15 +196,14 @@ class KokoroEngine:
     def unload(self) -> None:
         self._pipeline = None
         self._others.clear()
+        self._mixed.clear()
         self.is_loaded = False
         print("[kokoro] Unloaded.")
 
-    def warm_up(self, voice: str = "af_heart") -> None:
-        """Pre-load spaCy model and warm the torch cache, with the voice
-        that will speak (a British one reads words the British way)."""
-        from mavis.languages import kokoro_language
-
+    def warm_up(self, voice: str = "af_heart", lang_code: str = "a") -> None:
+        """Pre-load spaCy model and warm the torch cache, with the voice and
+        accent that will speak."""
         self._load()
         # Synthesize one silent token to force lazy init
-        self.synthesize("hello", voice=voice, lang_code=kokoro_language(voice))
+        self.synthesize("hello", voice=voice, lang_code=lang_code)
         print("[kokoro] Warm-up complete.")
