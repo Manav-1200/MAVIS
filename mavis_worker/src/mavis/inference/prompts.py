@@ -604,6 +604,8 @@ WANTS_EXAMPLES = [
     ("Oops, never mind.", "", "chat"),
     ("I want the file manager open.", "", "do"),
     ("Tell me something funny.", "", "chat"),
+    ("It's been a while, how have you been?", "", "chat"),
+    ("My system's boring but stable, so I can't complain.", "", "chat"),
     # A complaint that something wasn't done asks for it again.
     ("No, it's still not full screen.", "", "do"),
     ("I asked you to open the terminal, you didn't.", "", "do"),
@@ -629,7 +631,8 @@ WANTS_EXAMPLES = [
 SOURCE_RULES = (
     "For each question, say where its answer is. facts: in MAVIS's notes (the time, the"
     " date, the battery, sound, screen, Wi-Fi, Bluetooth, what's open, disk space, memory,"
-    " what's busy, where they are) or the conversation. computer: on this computer, found"
+    " what's busy, where they are), the conversation, or MAVIS itself (what it is, who made"
+    " it, how it's doing). computer: on this computer, found"
     " with a command or a look-up (files, programs, packages, updates, hardware, the"
     " system's history, what they did before). online: on the internet (news, release"
     " dates, prices, weather, sports, opening times, anything outside this computer)."
@@ -650,6 +653,8 @@ SOURCE_EXAMPLES = [
     ("What's today's date?", "", "facts"),
     ("Who won the match last night?", "", "online"),
     ("Which apps are open?", "", "facts"),
+    ("Why are you taking so long to answer?", "", "facts"),
+    ("Who made you?", "", "facts"),
     ("How much space is left on my disk?", "", "facts"),
     ("Which kernel am I running?", "", "computer"),
     ("What's my graphics card doing?", "", "computer"),
