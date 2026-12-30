@@ -362,16 +362,23 @@ fn strip_address(text: &str) -> &str {
             return t[prefix.len()..].trim_start_matches([',', ' ', '.', '?', '!']);
         }
     }
-    // Whisper often mishears the name by a letter. A first
-    // word one letter away from it counts, when punctuation sets it off the
-    // way Whisper writes someone being addressed.
+    // Speech recognition often mishears the name. A first word that sounds
+    // like it counts when punctuation sets it off, as someone addressed is
+    // written; so does "Maybe it's", Parakeet's way of writing "Mavis" said alone.
     if let Some(end) = t.find([',', '.', '!', '?']) {
         if is_misheard_name(&t[..end]) {
             return t[end..].trim_start_matches([',', ' ', '.', '!', '?']);
         }
     }
+    let alone = t.trim_end_matches([',', ' ', '.', '!', '?']);
+    if MISHEARD_ALONE.iter().any(|p| alone.eq_ignore_ascii_case(p)) {
+        return "";
+    }
     t
 }
+
+/// The name said on its own, as speech recognition writes it.
+const MISHEARD_ALONE: &[&str] = &["maybe it's", "maybe its", "maybe is", "may this"];
 
 /// Whether MAVIS is named anywhere in what was said ("…, Mavis?"), or
 /// addressed at the start by a mishearing of its name.
@@ -1988,7 +1995,8 @@ impl Planner {
             .unwrap_or("unknown");
         // "MAVIS, …" (or a mishearing of it) is who it's said to, not what.
         let intent = match strip_address(intent) {
-            "" => intent.to_string(),
+            // Only the name, however it was heard.
+            "" => "Mavis.".to_string(),
             rest => without_name(rest),
         };
         let intent = intent.as_str();
@@ -4389,6 +4397,10 @@ mod tests {
         assert!(!says_name("I love movies."));
         assert!(!says_name("so, moves?"));
         assert!(!says_name("well, mobs."));
+        // Said alone, the name comes out as a phrase.
+        assert!(says_name("Maybe it's."));
+        assert_eq!(strip_address("Maybe it's"), "");
+        assert!(!says_name("Maybe it's raining."));
     }
 
     #[tokio::test]
