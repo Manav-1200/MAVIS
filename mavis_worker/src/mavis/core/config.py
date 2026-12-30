@@ -108,6 +108,7 @@ class AppConfig:
                 "engine": "kokoro",
                 "voice": "af_heart",
                 "piper_voice": "en_US-lessac-medium",
+                "accent": "",
             },
             "card": {"mode": "free", "budget_mb": 0, "reserve_mb": 1024, "release_after": 60},
         }
