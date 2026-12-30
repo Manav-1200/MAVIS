@@ -34,8 +34,9 @@ fn sandbox_ready() -> bool {
 
 /// bwrap's arguments: the whole system read-only, then the home folder,
 /// /tmp and the runtime folder writable again. Drives mounted inside the
-/// home folder stay read-only. Without `online`, no network at all.
-fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf], online: bool) -> Vec<String> {
+/// home folder stay read-only, and `hidden` folders (MAVIS's own sockets)
+/// are empty. Without `online`, no network at all.
+fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf], online: bool, hidden: &[PathBuf]) -> Vec<String> {
     let path = |p: &Path| p.to_string_lossy().to_string();
     let mut args: Vec<String> = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--bind", "/tmp", "/tmp"]
         .map(String::from)
@@ -47,11 +48,24 @@ fn sandbox_args(home: &Path, runtime: Option<&Path>, mounts: &[PathBuf], online:
     if let Some(runtime) = runtime {
         args.extend(["--bind".into(), path(runtime), path(runtime)]);
     }
+    for folder in hidden {
+        args.extend(["--tmpfs".into(), path(folder)]);
+    }
     if !online {
         args.push("--unshare-net".into());
     }
     args.extend(["--die-with-parent".into(), "--chdir".into(), path(home), "--".into()]);
     args
+}
+
+/// Where MAVIS's own sockets are: a command reaching the root service
+/// could install or remove packages without asking or showing it.
+fn own_sockets() -> Vec<PathBuf> {
+    [PathBuf::from(crate::privileged::SOCKET).parent().map(Path::to_path_buf), Some(crate::util::socket_dir())]
+        .into_iter()
+        .flatten()
+        .filter(|dir| dir.is_dir())
+        .collect()
 }
 
 /// A command for an app MAVIS opens: its own process group, no terminal
@@ -503,7 +517,7 @@ impl Executor {
                 let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
                 let mut cmd = Command::new("bwrap");
                 let online = crate::safety::risk::uses_network(command);
-                cmd.args(sandbox_args(&home, runtime.as_deref(), &crate::safety::risk::mount_points(), online));
+                cmd.args(sandbox_args(&home, runtime.as_deref(), &crate::safety::risk::mount_points(), online, &own_sockets()));
                 cmd.args(["sh", "-c", command]);
                 cmd
             }
@@ -1621,14 +1635,15 @@ mod tests {
     fn the_sandbox_writes_only_to_the_home_folder() {
         let home = Path::new("/home/alpha");
         let mounts = [PathBuf::from("/"), PathBuf::from("/home/alpha/usb"), PathBuf::from("/mnt/data")];
-        let args = sandbox_args(home, Some(Path::new("/run/user/1000")), &mounts, true).join(" ");
+        let hidden = [PathBuf::from("/run/mavis")];
+        let args = sandbox_args(home, Some(Path::new("/run/user/1000")), &mounts, true, &hidden).join(" ");
         assert_eq!(
             args,
             "--ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp --bind /home/alpha /home/alpha \
              --ro-bind /home/alpha/usb /home/alpha/usb --bind /run/user/1000 /run/user/1000 \
-             --die-with-parent --chdir /home/alpha --"
+             --tmpfs /run/mavis --die-with-parent --chdir /home/alpha --"
         );
-        let offline = sandbox_args(home, None, &mounts, false);
+        let offline = sandbox_args(home, None, &mounts, false, &[]);
         assert!(offline.contains(&"--unshare-net".to_string()));
     }
 
@@ -1640,12 +1655,14 @@ mod tests {
             return;
         }
         let base = std::env::current_dir().unwrap().join(format!("target/sandbox-check-{}", std::process::id()));
-        let (home, outside) = (base.join("home"), base.join("outside"));
+        let (home, outside, hidden) = (base.join("home"), base.join("outside"), base.join("sockets"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(hidden.join("root.sock"), "").unwrap();
         let run = |command: &str| {
             std::process::Command::new("bwrap")
-                .args(sandbox_args(&home, None, &[PathBuf::from("/")], false))
+                .args(sandbox_args(&home, None, &[PathBuf::from("/")], false, std::slice::from_ref(&hidden)))
                 .args(["sh", "-c", command])
                 .stderr(std::process::Stdio::null())
                 .status()
@@ -1655,6 +1672,8 @@ mod tests {
         assert!(run(&format!("touch '{}'", home.join("alpha").display())));
         assert!(!run(&format!("touch '{}'", outside.join("beta").display())));
         assert!(home.join("alpha").exists() && !outside.join("beta").exists());
+        // MAVIS's own sockets can't be seen, so can't be reached.
+        assert!(!run(&format!("[ -e '{}' ]", hidden.join("root.sock").display())));
         // Offline: only the loopback device is there.
         assert!(run("[ \"$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ')\" = lo ]"));
         let _ = std::fs::remove_dir_all(&base);
