@@ -250,16 +250,12 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 
 ## 11. The orb
 
-- **The orb is MAVIS's status:** listening, thinking, speaking, asking, working, asleep. It's not to be turned off for convenience.
+- **The orb is MAVIS's status:** listening, thinking, speaking, asking, working, asleep. It's not to be turned off for convenience. Hiding after a while with nothing happening is the user's choice (`[orb] hide_after`, off by default): it comes back whenever MAVIS takes up a request, speaks, asks, works or has trouble, so it's never hidden while something happens. A sound only listened to doesn't bring it back, so a hidden orb doesn't show that MAVIS is listening; that's why it's off unless chosen.
 - **A Wayland overlay (layer shell)** that floats on every workspace and never takes focus, with a plain window as the fallback elsewhere.
 - **Risky questions open a chat bubble beside the orb,** its tail pointing at the orb, sized from the orb (about 3.7 × 2.3 orbs), with a scrolling list. It shows what the user said above exactly what would happen, and the yes is a click. A spoken yes once agreed to a description nobody could check, with the audio breaking up. A no still counts by voice. Without the overlay or a font, questions fall back to speech, a notification and a spoken yes.
 - **A glass marble at a fixed size.** It turns freely in three dimensions, and its state shows as colour and light, not size. It pulses slightly with MAVIS's own voice.
-  - Blue: idle and listening.
-  - Violet: thinking.
-  - Amber: speaking, asking and celebrating.
-  - Emerald: working.
-  - Dimmed: asleep.
-  - Crimson: error.
+  - Blue: idle and listening. Amber: speaking and asking. Crimson: error. These three are the orb's own.
+  - The rest are blended from them round the colour wheel, so the orb reads as one palette: violet (blue to red) for thinking, sea green (blue to amber) for working, orange (amber to red) for celebrating, and blue faded towards grey for asleep.
 - **30 frames a second, 10 asleep.**
 
 ---
