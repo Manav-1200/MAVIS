@@ -215,6 +215,7 @@ What changed in MAVIS, and why, in plain words.
 ### Conversation and memory
 
 **Now:**
+- **Picks up where you left off:** a new conversation keeps what the last one was about and when, and for its first few requests MAVIS can mention it when it fits ("Back on the build from last night?"), not every time.
 - **The conversation goes in as real turns,** as much as fits, and older turns are folded into a running summary.
 - **A restart starts a fresh conversation** with an empty screen. Facts you stated, summaries and projects carry over.
 - **Recall gives the model only facts you stated about yourself.** Your name is learned only when you actually say it.
@@ -416,13 +417,16 @@ The yes/no word lists were replaced by the model.
 ### The orb
 
 **Now:**
+- **One palette:** blue, amber and red are the orb's own; violet (thinking), sea green (working), orange (done) and faded blue (asleep) are blended from them round the colour wheel.
+- **Hiding itself, if you choose** (`[orb] hide_after`, seconds, off by default): it fades after that long with nothing happening and comes back when MAVIS takes up something you said, speaks, asks or works. Hidden, clicks go through to what's under it.
 - **A glass marble** that floats on every workspace (Wayland layer shell), never takes focus, and can be dragged anywhere.
 - **It turns freely and stays one size;** its state shows as colour and light, with a slight pulse to MAVIS's voice:
   - blue: idle and listening;
   - violet: thinking;
   - amber: speaking or asking;
-  - emerald: working;
-  - dim: asleep;
+  - sea green: working;
+  - orange: done;
+  - faded blue: asleep;
   - red: error.
 - **30 frames a second,** 10 while asleep.
 
@@ -436,10 +440,13 @@ The yes/no word lists were replaced by the model.
 ### Personality
 
 **Now:**
+- **Talks like a friend at the next desk:** taught by pairs of a stiff reply and a natural one, as long as the moment needs (often a few words), matching your mood, with filler lines ("keep things moving", "that's what I'm here for") dropped from what's said.
+- **"On it" sooner:** after 2.5 s without an answer, not 5.
 - **A warm sidekick with a cheeky streak,** plain when something failed.
 - **Your name now and then,** not in most replies.
 
 **Fixed:**
+- "You're very welcome, that's what I'm here for" said when nobody thanked it: it was one of the personality's own examples.
 - The personality never coming through:
   - its jokes were cut as if they were empty promises;
   - its report examples were flat;
