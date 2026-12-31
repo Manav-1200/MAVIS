@@ -1156,6 +1156,8 @@ mod tests {
 
         bus.publish(answer(true));
         until("the file is moved", || !file.exists()).await;
+        // The move is recorded just after it's made: undo only once it is.
+        until("the move is recorded", || audit.try_lock().is_ok_and(|a| a.count().unwrap_or(0) >= 3)).await;
 
         bus.publish(event(EventType::PlanReady, serde_json::json!({ "plan": { "type": "undo" } })));
         until("the file is back", || file.exists()).await;
