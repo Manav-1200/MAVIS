@@ -144,9 +144,12 @@ The orb floats above your windows on every workspace and never takes focus. Drag
 | Blue | Ready, or listening (a ring follows your voice) |
 | Violet | Thinking |
 | Amber | Speaking, or asking you something |
-| Green | Working on it |
-| Pale | Asleep, with listening off |
+| Sea green | Working on it |
+| Orange | Done, a moment after finishing |
+| Faded blue | Asleep, with listening off |
 | Red | Having trouble |
+
+Blue, amber and red are its own colours; the others are blended from them, so the orb reads as one palette. It can hide itself after a while with nothing happening (`[orb] hide_after`, in seconds; off by default): it comes back as soon as MAVIS takes up something you said, speaks or needs you, and while it's hidden, clicks go through to what's under it.
 
 ## Safety
 
@@ -183,7 +186,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 |---------|------|
 | `[voice]` | Always listening or push to talk |
 | `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter), which of its voices (`voice`, `piper_voice`, mixable by shares) and the accent (`accent`): American or British, a woman's voice in both |
-| `[orb]` | How long the voice takes to reach the speaker (`voice_delay_ms`), so the orb pulses with the words; found by itself for Bluetooth |
+| `[orb]` | Hiding after a while with nothing happening (`hide_after`, seconds; off by default), and how long the voice takes to reach the speaker (`voice_delay_ms`), so the orb pulses with the words; found by itself for Bluetooth |
 | `[stt]` | What hears you, and `language`: `"en"`, or `"auto"` to hear which language is spoken and answer in it |
 | `[card]` | How MAVIS shares the graphics card with games and other programs |
 | `[builtin]`, `[model]` | The everyday and work models, in `chosen.toml` |
