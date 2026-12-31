@@ -1013,9 +1013,20 @@ impl TtsQueue {
                 // A new item is never born paused, whatever happened to
                 // the last one.
                 paused_for_task.store(false, Ordering::SeqCst);
-                Self::emit_state(&bus_clone, "speaking").await;
+                // The orb shows speaking once the voice is heard, not while
+                // the words are still being made.
+                let (heard_tx, heard_rx) = tokio::sync::oneshot::channel::<()>();
+                let bus_for_heard = Arc::clone(&bus_clone);
+                let announce = tokio::spawn(async move {
+                    if heard_rx.await.is_ok() {
+                        Self::emit_state(&bus_for_heard, "speaking").await;
+                    }
+                });
+                let mut sound = Sound { delay: output_delay().await, heard: Some(heard_tx) };
 
-                let interrupted = Self::play_text(&text, &pid_for_task, &mut kill_rx, &paused_for_task).await;
+                let interrupted = Self::play_text(&text, &pid_for_task, &mut kill_rx, &paused_for_task, &mut sound).await;
+                drop(sound);
+                let _ = announce.await;
                 finished_saying(&spoken, &text);
                 let was_last = queue_depth_for_task.fetch_sub(1, Ordering::SeqCst) == 1;
 
@@ -1062,7 +1073,7 @@ impl TtsQueue {
                 }
 
                 tts_active_clone.store(false, Ordering::SeqCst);
-                Self::emit_state(&bus_clone, if was_last { "idle" } else { "speaking" }).await;
+                Self::emit_state(&bus_clone, if was_last { "idle" } else { "thinking" }).await;
             }
 
             tts_active_clone.store(false, Ordering::SeqCst);
@@ -1111,13 +1122,14 @@ impl TtsQueue {
         current_pid: &Arc<AtomicU32>,
         kill_rx: &mut mpsc::Receiver<()>,
         paused: &Arc<AtomicBool>,
+        sound: &mut Sound,
     ) -> bool {
         let use_kokoro = voice_engine() != "piper";
 
         let result = if use_kokoro {
-            Self::play_kokoro(text, current_pid, kill_rx, paused).await
+            Self::play_kokoro(text, current_pid, kill_rx, paused, sound).await
         } else {
-            Self::play_piper(text, current_pid, kill_rx, paused).await
+            Self::play_piper(text, current_pid, kill_rx, paused, sound).await
         };
 
         match result {
@@ -1137,6 +1149,7 @@ impl TtsQueue {
         current_pid: &Arc<AtomicU32>,
         kill_rx: &mut mpsc::Receiver<()>,
         paused: &Arc<AtomicBool>,
+        sound: &mut Sound,
     ) -> Result<bool> {
         let sentences = speakable_sentences(text);
         let (tx, mut rx) = mpsc::channel::<Result<Vec<u8>>>(2);
@@ -1151,13 +1164,16 @@ impl TtsQueue {
         });
 
         let mut spoken = 0usize;
+        // Each sentence's level runs to its end, a moment after its player
+        // does; the next one's starts as late, so they hand over in time.
+        let mut voices: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         while let Some(audio) = rx.recv().await {
             let bytes = match audio {
                 Ok(bytes) => bytes,
                 Err(e) if spoken == 0 => {
                     synth.abort();
                     warn!("Kokoro synthesis failed ({}), falling back to Piper", e);
-                    return Self::play_piper(text, current_pid, kill_rx, paused).await;
+                    return Self::play_piper(text, current_pid, kill_rx, paused, sound).await;
                 }
                 Err(e) => {
                     warn!("Kokoro synthesis failed mid-reply ({})", e);
@@ -1182,7 +1198,7 @@ impl TtsQueue {
             if let Some(pid) = child.id() {
                 current_pid.store(pid, Ordering::SeqCst);
             }
-            let voice = tokio::spawn(follow_voice(loudness(&bytes), paused.clone()));
+            voices.push(tokio::spawn(follow_voice(loudness(&bytes), paused.clone(), sound.delay, sound.heard.take())));
             let killed = tokio::select! {
                 result = child.wait() => {
                     if let Err(e) = result {
@@ -1195,17 +1211,20 @@ impl TtsQueue {
                     true
                 }
             };
-            voice.abort();
-            crate::ui::set_voice_level(0.0);
             current_pid.store(0, Ordering::SeqCst);
             let _ = tokio::fs::remove_file(&wav_path).await;
             if killed {
                 synth.abort();
+                voices.iter().for_each(|v| v.abort());
+                crate::ui::set_voice_level(0.0);
                 return Ok(true);
             }
             spoken += 1;
         }
-        Ok(false)
+        let killed = spoken > 0 && still_heard(sound.delay, kill_rx).await;
+        voices.iter().for_each(|v| v.abort());
+        crate::ui::set_voice_level(0.0);
+        Ok(killed)
     }
 
     async fn play_piper(
@@ -1213,6 +1232,7 @@ impl TtsQueue {
         current_pid: &Arc<AtomicU32>,
         kill_rx: &mut mpsc::Receiver<()>,
         paused: &Arc<AtomicBool>,
+        sound: &mut Sound,
     ) -> Result<bool> {
         let home = std::env::var("HOME").unwrap_or_default();
         let voice_model = std::env::var("MAVIS_VOICE_MODEL").unwrap_or_else(|_| {
@@ -1223,6 +1243,9 @@ impl TtsQueue {
         let json_path = model_path.with_extension("onnx.json");
 
         if !model_path.exists() || !json_path.exists() {
+            if let Some(heard) = sound.heard.take() {
+                let _ = heard.send(());
+            }
             fallback_say_blocking(text).await?;
             return Ok(false);
         }
@@ -1235,9 +1258,9 @@ impl TtsQueue {
             current_pid.store(pid, Ordering::SeqCst);
         }
         let bytes = tokio::fs::read(&wav_path).await.unwrap_or_default();
-        let voice = tokio::spawn(follow_voice(loudness(&bytes), paused.clone()));
+        let voice = tokio::spawn(follow_voice(loudness(&bytes), paused.clone(), sound.delay, sound.heard.take()));
 
-        let interrupted = tokio::select! {
+        let mut interrupted = tokio::select! {
             result = child.wait() => {
                 if let Err(e) = result {
                     warn!("Audio playback error: {}", e);
@@ -1249,6 +1272,9 @@ impl TtsQueue {
                 true
             }
         };
+        if !interrupted {
+            interrupted = still_heard(sound.delay, kill_rx).await;
+        }
 
         voice.abort();
         crate::ui::set_voice_level(0.0);
@@ -1336,9 +1362,53 @@ fn loudness(wav: &[u8]) -> Vec<f32> {
     rms.into_iter().map(|v| v / loudest).collect()
 }
 
-/// Tell the orb how loud MAVIS is, in step with playback. Holds still
-/// while playback is paused; aborted when the player ends.
-async fn follow_voice(levels: Vec<f32>, paused: Arc<AtomicBool>) {
+/// A reply being played: how long its sound takes to reach the speaker,
+/// and who to tell once it's heard.
+struct Sound {
+    delay: Duration,
+    heard: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// How long sound takes from the player to the speaker: `[orb]
+/// voice_delay_ms` if set, else about 300 ms for a Bluetooth speaker and
+/// 100 for the computer's own.
+async fn output_delay() -> Duration {
+    if let Some(ms) = crate::listen::setting("orb", "voice_delay_ms").and_then(|v| v.trim().parse::<u64>().ok()) {
+        return Duration::from_millis(ms.min(2000));
+    }
+    let run = Command::new("wpctl").args(["inspect", "@DEFAULT_AUDIO_SINK@"]).kill_on_drop(true).output();
+    let bluetooth = match tokio::time::timeout(Duration::from_secs(2), run).await {
+        Ok(Ok(out)) => is_bluetooth(&String::from_utf8_lossy(&out.stdout)),
+        _ => false,
+    };
+    Duration::from_millis(if bluetooth { 300 } else { 100 })
+}
+
+/// Whether `wpctl inspect` describes a Bluetooth output.
+fn is_bluetooth(inspected: &str) -> bool {
+    inspected.lines().any(|l| {
+        let l = l.trim().trim_start_matches('*').trim();
+        (l.starts_with("node.name") || l.starts_with("device.api")) && l.contains("bluez")
+    })
+}
+
+/// The last word still coming out of the speaker after the player ends.
+/// True if MAVIS was stopped meanwhile.
+async fn still_heard(delay: Duration, kill_rx: &mut mpsc::Receiver<()>) -> bool {
+    tokio::select! {
+        _ = sleep(delay) => false,
+        _ = kill_rx.recv() => true,
+    }
+}
+
+/// Tell the orb how loud MAVIS is, in step with what the speaker plays:
+/// `delay` after the player starts, when it also says it's heard. Holds
+/// still while playback is paused.
+async fn follow_voice(levels: Vec<f32>, paused: Arc<AtomicBool>, delay: Duration, heard: Option<tokio::sync::oneshot::Sender<()>>) {
+    sleep(delay).await;
+    if let Some(heard) = heard {
+        let _ = heard.send(());
+    }
     let mut played = Duration::ZERO;
     let mut last = std::time::Instant::now();
     let mut tick = tokio::time::interval(VOICE_STEP / 2);
@@ -1786,6 +1856,14 @@ mod tests {
         log.lock().unwrap().push_back(("Done.".into(), std::time::Instant::now(), false));
         assert!(last_spoke(&log).is_some());
         assert!(!saying_aside(&log));
+    }
+
+    #[test]
+    fn a_bluetooth_speaker_is_known_from_wpctl() {
+        let alpha = "id 76, type PipeWire:Interface:Node\n  * node.name = \"bluez_output.B6_88_34_5C_6F_3F.1\"\n";
+        let beta = "id 53, type PipeWire:Interface:Node\n    device.api = \"alsa\"\n  * node.name = \"alsa_output.pci-0000_05_00.6.analog-stereo\"\n";
+        assert!(is_bluetooth(alpha));
+        assert!(!is_bluetooth(beta));
     }
 
     #[test]
