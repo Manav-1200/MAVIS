@@ -183,6 +183,7 @@ Everything is set in `config/config.toml`. Your own choices are kept in `~/.conf
 |---------|------|
 | `[voice]` | Always listening or push to talk |
 | `[voice_out]` | MAVIS's voice: Kokoro (natural) or Piper (lighter), which of its voices (`voice`, `piper_voice`, mixable by shares) and the accent (`accent`): American or British, a woman's voice in both |
+| `[orb]` | How long the voice takes to reach the speaker (`voice_delay_ms`), so the orb pulses with the words; found by itself for Bluetooth |
 | `[stt]` | What hears you, and `language`: `"en"`, or `"auto"` to hear which language is spoken and answer in it |
 | `[card]` | How MAVIS shares the graphics card with games and other programs |
 | `[builtin]`, `[model]` | The everyday and work models, in `chosen.toml` |
