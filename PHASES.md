@@ -33,6 +33,7 @@
 | 8.11 | System knowledge | Kernel, drivers, CUDA and boots, checked | :white_check_mark: Built |
 | 8.12 | Privileged service | Root work through typed operations only | :white_check_mark: Built |
 | 8.13 | Update intelligence | Updates read and their risks said before they run | :white_check_mark: Built |
+| 8.14 | Companion | Replies that sound like a person; the orb that goes with them | Next |
 | 9 | Skills | Plugin API, manifests, sandboxed skills | Not started |
 | 10 | Proactive | Rules, suggestions, workflows, reminders | Not started |
 | 11 | Vision | OCR, screen understanding, dashboard | Not started |
@@ -283,6 +284,23 @@ To do:
 - **The news:** "read the Arch news" reads it online only when asked, and keeps it; warnings from the last 30 days are said before an update without going online again. News is told, never acted on.
 - **Checked after:** what still waits, and the machine's checks (8.11).
 
+## Phase 8.14 — Companion
+
+**Goal:** talking to MAVIS feels like talking to a companion, not an assistant, while it stays honest that it's MAVIS: it never claims feelings it doesn't have or tries to make anyone depend on it.
+
+Replies:
+1. **Shown, not described:** the personality taught by a few pairs of a natural reply beside a stilted one, which a small model follows far better than rules.
+2. **Sized to the moment:** a word or two for a yes or no, sentences only for what needs explaining; no filler lines ("ready to keep things moving") and no offers to help after every answer.
+3. **Quick reactions** said at once while the work goes on ("on it", "hmm, one sec").
+4. **Picking up where things were left:** what the user was doing, mentioned when it fits, not every time.
+5. **Matching the mood:** short when they're busy or annoyed, chattier when they're relaxed.
+6. **How it sounds:** punctuation that gives Kokoro natural pauses.
+
+The orb:
+1. **In step with the voice:** speaking shows once the voice is heard, and its pulse follows the words, allowing for a Bluetooth speaker's delay (`[orb] voice_delay_ms` to set it by hand). Built.
+2. **Hiding itself:** a setting, off by default, that hides the orb after a chosen time without anything happening; it comes back when the user talks to MAVIS or MAVIS speaks. In the settings screen once there is one.
+3. **Colours:** idle, listening, speaking and error keep theirs; the other states (thinking, working, asking, celebrating, asleep) blended from them, so the orb reads as one palette. An idea for now.
+
 ---
 
 ## Waiting for a hardware run
@@ -294,7 +312,7 @@ Built and tested, but not yet run on real hardware:
 - Phase 8.9: identifying software, `--help` reading, media seeking.
 - Phases 8.10–8.13: sealed plans, the files list, boot records and checks, the root service and its terminal, update risks, the news.
 - Phase 8.5: Sentinel speaking, privilege surfaces, integrity and advisories; Windows and macOS.
-- Barge-in on real speakers; calendar events; daily summaries across a day boundary.
+- Barge-in on real speakers; the orb in step with a Bluetooth speaker's delay; calendar events; daily summaries across a day boundary.
 - Phase 7: memory moved out of the repository, backups with the keyring's passphrase, restoring a dropped backup.
 - Phases 1–2: the power key through the Wayland shortcuts portal (niri with Dux Shell); the X11 grab has been tried on a virtual display.
 
