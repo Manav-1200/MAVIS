@@ -40,7 +40,22 @@ pub struct WorkingMemory {
     /// the model so it is carried on rather than dropped.
     #[serde(default)]
     pub summary: String,
+    /// What the last conversation was about, kept when a new one starts.
+    #[serde(default)]
+    pub last_time: Option<LastTime>,
 }
+
+/// The last conversation in a few words, and when it ended.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LastTime {
+    pub about: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+/// How much of the last conversation is kept: its summary, or the user's
+/// last few lines.
+const LAST_LINES: usize = 4;
+const LAST_BYTES: usize = 400;
 
 /// Earlier lines kept until summarised, and how long each may be.
 const EARLIER_KEPT: usize = 40;
@@ -124,6 +139,9 @@ impl WorkingMemory {
     /// graph in their own stores — but the thread of talk does not.
     pub fn start_new_session(&mut self) -> usize {
         let dropped = self.events.len();
+        if let Some(last) = self.what_this_was_about() {
+            self.last_time = Some(last);
+        }
         self.events.clear();
         self.earlier.clear();
         self.summary.clear();
@@ -139,6 +157,31 @@ impl WorkingMemory {
         self.next_event = None;
         self.context_timestamp = None;
         dropped
+    }
+
+    /// This conversation in a few words: its summary, else what the user
+    /// said last. None when nothing was said, so a quiet run keeps the one
+    /// before.
+    fn what_this_was_about(&self) -> Option<LastTime> {
+        use crate::models::event::EventType;
+        let said: Vec<&Event> = self
+            .events
+            .iter()
+            .filter(|e| e.event_type == EventType::UserIntent && e.payload["aside"] != true)
+            .collect();
+        let at = said.last()?.timestamp;
+        let about = if self.summary.trim().is_empty() {
+            let lines: Vec<&str> = said[said.len().saturating_sub(LAST_LINES)..]
+                .iter()
+                .filter_map(|e| e.payload.get("text").and_then(|t| t.as_str()))
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect();
+            format!("They said: {}", lines.join(" / "))
+        } else {
+            self.summary.trim().to_string()
+        };
+        Some(LastTime { about: crate::util::truncate_bytes(&about, LAST_BYTES).to_string(), at })
     }
 
     /// Drop a restored name that wasn't learned by the current rules.
@@ -205,5 +248,34 @@ mod tests {
         wm.start_new_session();
         assert_eq!(wm.user_name.as_deref(), Some("Sam"));
         assert!(wm.active_workspace.is_none() && wm.open_windows.is_empty() && wm.active_window.is_none());
+    }
+
+    /// The thread of talk is set aside, but what it was about is kept,
+    /// and a run where nothing was said doesn't lose it.
+    #[test]
+    fn a_new_session_keeps_what_the_last_was_about() {
+        use crate::models::event::EventType;
+        let said = |text: &str| Event {
+            id: uuid::Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            source: "stt".into(),
+            event_type: EventType::UserIntent,
+            payload: serde_json::json!({ "text": text }),
+        };
+        let mut wm = WorkingMemory::new();
+        wm.push_event(said("open alpha"));
+        wm.push_event(said("why won't beta build"));
+        wm.start_new_session();
+        let last = wm.last_time.clone().expect("kept");
+        assert_eq!(last.about, "They said: open alpha / why won't beta build");
+        assert!(wm.events.is_empty());
+
+        wm.start_new_session();
+        assert_eq!(wm.last_time.as_ref().map(|l| l.about.as_str()), Some(last.about.as_str()));
+
+        wm.summary = "They were fixing beta's build.".into();
+        wm.push_event(said("thanks"));
+        wm.start_new_session();
+        assert_eq!(wm.last_time.unwrap().about, "They were fixing beta's build.");
     }
 }
