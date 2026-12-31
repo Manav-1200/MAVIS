@@ -1242,6 +1242,31 @@ fn waiting_told(pending: &[crate::privileged::packages::updates::Pending], stale
     }
 }
 
+/// For how many things said in a new conversation the last one is noted.
+const LAST_TIME_TURNS: usize = 3;
+
+/// When something was, as said: "earlier today", "yesterday evening", "last night",
+/// "on Monday", "on 3 December".
+fn when_it_was(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+    use chrono::Timelike;
+    let (at, now) = (at.with_timezone(&chrono::Local), now.with_timezone(&chrono::Local));
+    let part = match at.hour() {
+        5..=11 => "morning",
+        12..=16 => "afternoon",
+        17..=20 => "evening",
+        _ => "night",
+    };
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    match days {
+        ..=0 if now - at < chrono::Duration::hours(1) => "a little while ago".into(),
+        ..=0 => "earlier today".into(),
+        1 if part == "night" => "last night".into(),
+        1 => format!("yesterday {}", part),
+        2..=6 => format!("on {}", at.format("%A")),
+        _ => format!("on {}", at.format("%-d %B")),
+    }
+}
+
 /// Words that ask for something to be opened.
 const OPENING: &[&str] = &["open", "reopen", "start", "launch", "run", "load", "visit", "go", "bring", "fire", "pull", "show", "take", "try"];
 /// Words that point at something said before: "open another one".
@@ -3223,12 +3248,28 @@ impl Planner {
             }));
         }
 
-        // NEW — inject user profile first so it appears at the top of context
+        // The user profile first, so it appears at the top of context.
         if let Some(name) = &snapshot.user_name {
             items.push(serde_json::json!({
                 "source": "user_profile",
                 "content": format!("The user's name is {}.", name),
             }));
+        }
+
+        // What the last conversation was about, while this one is young:
+        // picked up when it fits, not carried on.
+        if let Some(last) = &snapshot.last_time {
+            let said_now = snapshot.events.iter().filter(|e| e.event_type == EventType::UserIntent).count();
+            if said_now <= LAST_TIME_TURNS {
+                items.push(serde_json::json!({
+                    "source": "last_time",
+                    "content": format!(
+                        "Last time you talked ({}): {}. Mention it only when it fits, such as when they greet you or it bears on what they ask; never every reply.",
+                        when_it_was(last.at, chrono::Utc::now()),
+                        last.about.trim_end_matches('.')
+                    ),
+                }));
+            }
         }
 
         // Semantic-ish recall: pull past exchanges relevant to what was just
@@ -5237,6 +5278,17 @@ mod tests {
         let told = waiting_told(&many, true);
         assert!(told.starts_with("20 updates are waiting as of the last sync"), "{}", told);
         assert!(told.contains("p14 1.0 to 1.1") && !told.contains("p15") && told.ends_with(", and 5 more."), "{}", told);
+    }
+
+    #[test]
+    fn when_the_last_talk_was_is_said_plainly() {
+        let now = chrono::Local::now().with_timezone(&chrono::Utc);
+        assert_eq!(when_it_was(now - chrono::Duration::minutes(10), now), "a little while ago");
+        let yesterday = when_it_was(now - chrono::Duration::days(1), now);
+        assert!(yesterday.starts_with("yesterday ") || yesterday == "last night", "{}", yesterday);
+        assert!(when_it_was(now - chrono::Duration::days(3), now).starts_with("on "));
+        let long_ago = when_it_was(now - chrono::Duration::days(40), now);
+        assert!(long_ago.starts_with("on ") && long_ago.chars().any(|c| c.is_ascii_digit()), "{}", long_ago);
     }
 
     #[test]
