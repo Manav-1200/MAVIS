@@ -144,3 +144,9 @@ cpu_share = 0.5
 # Everyday requests meanwhile use it but don't keep it: after this, they go
 # back to the quicker built-in model.
 work_idle_timeout = 90
+
+[orb]
+# How long MAVIS's voice takes to reach the speaker, in milliseconds, so the
+# orb pulses with the words. Unset: about 300 for a Bluetooth speaker, 100
+# for the computer's own.
+# voice_delay_ms = 300
