@@ -68,6 +68,66 @@ fn level(state: OrbState, mic: f32, voice: f32) -> f32 {
     }
 }
 
+/// The orb hiding itself after a while with nothing happening (`[orb]
+/// hide_after`, in seconds; unset or 0, never). MAVIS talking, asking or
+/// working brings it back, and so does a request it took up (thinking for
+/// a moment); sound it only listened to doesn't.
+struct AutoHide {
+    after: Option<Duration>,
+    thinking_since: Option<Instant>,
+    last_busy: Instant,
+    shown: f32,
+}
+
+/// Thinking this long is a request being answered, not a sound let go.
+const THINKING_SHOWS: Duration = Duration::from_millis(700);
+/// How long the orb takes to fade in or out.
+const FADE_SECS: f32 = 0.5;
+
+impl AutoHide {
+    fn new(after: Option<String>, now: Instant) -> Self {
+        let after = after.and_then(|v| v.trim().parse::<f32>().ok()).filter(|s| *s > 0.0).map(Duration::from_secs_f32);
+        Self { after, thinking_since: None, last_busy: now, shown: 1.0 }
+    }
+
+    /// How much of the orb shows now, 0–1.
+    fn step(&mut self, state: OrbState, now: Instant, dt: f32) -> f32 {
+        let Some(after) = self.after else {
+            return 1.0;
+        };
+        if state != OrbState::Thinking {
+            self.thinking_since = None;
+        }
+        let busy = match state {
+            OrbState::Speaking | OrbState::Asking | OrbState::Working | OrbState::Error | OrbState::Celebrating => true,
+            OrbState::Thinking => now.duration_since(*self.thinking_since.get_or_insert(now)) >= THINKING_SHOWS,
+            _ => false,
+        };
+        if busy {
+            self.last_busy = now;
+        }
+        let step = dt / FADE_SECS;
+        self.shown = if now.duration_since(self.last_busy) < after {
+            (self.shown + step).min(1.0)
+        } else {
+            (self.shown - step).max(0.0)
+        };
+        self.shown
+    }
+}
+
+/// A pixel with `shown` of its alpha (straight, not premultiplied).
+fn faded(p: u32, shown: f32) -> u32 {
+    if shown >= 1.0 {
+        return p;
+    }
+    let alpha = ((p >> 24) as f32 * shown.max(0.0)).round() as u32;
+    (alpha << 24) | (p & 0x00ff_ffff)
+}
+
+/// Hidden, the orb is drawn rarely: nothing shows.
+const HIDDEN_FRAME: Duration = Duration::from_millis(250);
+
 fn is_tap(held: Duration, travel: f32) -> bool {
     held <= TAP_MAX_HOLD && travel < TAP_MAX_TRAVEL
 }
@@ -167,6 +227,7 @@ impl Orb {
 
 
             let mut buffer: Vec<u32> = vec![0; BUFFER_LEN];
+            let mut hide = AutoHide::new(crate::listen::setting("orb", "hide_after"), Instant::now());
             let mut current_state = OrbState::Idle;
             let mut current_energy = 0.0f32;
             let mut voice = 0.0f32;
@@ -248,9 +309,12 @@ impl Orb {
                 }
 
                 voice = follow(voice, voice_level(), dt);
-                window.limit_update_rate(Some(frame_interval(current_state, is_dragging).max(Duration::from_millis(16))));
+                let shown = hide.step(current_state, Instant::now(), dt);
+                let interval = if shown == 0.0 { HIDDEN_FRAME } else { frame_interval(current_state, is_dragging) };
+                window.limit_update_rate(Some(interval.max(Duration::from_millis(16))));
                 let elapsed = start.elapsed().as_secs_f32();
                 render_orb(&mut buffer, elapsed, current_state, level(current_state, current_energy, voice));
+                buffer.iter_mut().for_each(|p| *p = faded(*p, shown));
 
                 if let Err(e) = window.update_with_buffer(&buffer, ORB_SIZE, ORB_SIZE) {
                     log::error!("Orb: render error: {}", e);
@@ -305,10 +369,10 @@ fn premultiplied(p: u32) -> u32 {
 
 #[cfg(target_os = "linux")]
 mod overlay {
-    use super::{fade, follow, frame_interval, is_tap, level, premultiplied, render_orb, voice_level, OrbState, Question, BUFFER_LEN, ORB_SIZE};
+    use super::{fade, faded, follow, frame_interval, is_tap, level, premultiplied, render_orb, voice_level, AutoHide, OrbState, Question, BUFFER_LEN, HIDDEN_FRAME, ORB_SIZE};
     use crate::ui::bubble::{self, Bubble};
     use smithay_client_toolkit::{
-        compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+        compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
         delegate_registry,
         output::{OutputHandler, OutputState},
         reexports::client::{
@@ -446,6 +510,9 @@ mod overlay {
         start: Instant,
         last_frame: Instant,
         pixels: Vec<u32>,
+        hide: AutoHide,
+        /// Hidden, clicks go through to what's under the orb.
+        passing_clicks: bool,
     }
 
     pub fn run(connected: Connected, channels: Channels, on_tap: Box<dyn Fn() + Send>, on_answer: Box<dyn Fn(bool, String) + Send>) {
@@ -499,6 +566,8 @@ mod overlay {
             start: Instant::now(),
             last_frame: Instant::now(),
             pixels: vec![0; BUFFER_LEN],
+            hide: AutoHide::new(crate::listen::setting("orb", "hide_after"), Instant::now()),
+            passing_clicks: false,
         };
         orb.apply_margins();
         orb.layer.commit();
@@ -633,6 +702,24 @@ mod overlay {
             }
         }
 
+        /// Hidden, an empty input region lets clicks through; shown, the
+        /// whole orb takes them again.
+        fn pass_clicks(&mut self, pass: bool) {
+            if pass == self.passing_clicks {
+                return;
+            }
+            let surface = self.layer.wl_surface();
+            if pass {
+                match Region::new(&self.compositor) {
+                    Ok(empty) => surface.set_input_region(Some(empty.wl_region())),
+                    Err(_) => return,
+                }
+            } else {
+                surface.set_input_region(None);
+            }
+            self.passing_clicks = pass;
+        }
+
         fn draw(&mut self, qh: &QueueHandle<Self>) {
             while let Ok(s) = self.state_rx.try_recv() {
                 self.state = s;
@@ -656,13 +743,15 @@ mod overlay {
 
             self.voice = follow(self.voice, voice_level(), dt);
             let level = level(self.state, self.energy, self.voice);
+            let shown = self.hide.step(self.state, Instant::now(), dt);
+            self.pass_clicks(shown == 0.0);
             render_orb(&mut self.pixels, self.start.elapsed().as_secs_f32(), self.state, level);
             let Ok((buffer, canvas)) = self.pool.create_buffer(SIZE, SIZE, SIZE * 4, wl_shm::Format::Argb8888)
             else {
                 return;
             };
             for (chunk, p) in canvas.chunks_exact_mut(4).zip(&self.pixels) {
-                chunk.copy_from_slice(&premultiplied(*p).to_le_bytes());
+                chunk.copy_from_slice(&premultiplied(faded(*p, shown)).to_le_bytes());
             }
             let surface = self.layer.wl_surface();
             surface.damage_buffer(0, 0, SIZE, SIZE);
@@ -725,7 +814,8 @@ mod overlay {
         fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
             // The screen asks at its refresh rate; wait out the rest of the
             // orb's own frame time first. This thread only draws the orb.
-            let wait = frame_interval(self.state, self.press.is_some()).saturating_sub(self.last_frame.elapsed());
+            let interval = if self.passing_clicks { HIDDEN_FRAME } else { frame_interval(self.state, self.press.is_some()) };
+            let wait = interval.saturating_sub(self.last_frame.elapsed());
             if !wait.is_zero() {
                 std::thread::sleep(wait);
             }
@@ -845,6 +935,38 @@ mod overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Off unless set; set, the orb fades after the time with nothing
+    /// happening, comes back when MAVIS speaks or takes a request, and a
+    /// sound it only heard doesn't bring it back.
+    #[test]
+    fn the_orb_hides_after_a_while_and_comes_back() {
+        let t0 = Instant::now();
+        let at = |s: f32| t0 + Duration::from_secs_f32(s);
+        let mut never = AutoHide::new(None, t0);
+        assert_eq!(never.step(OrbState::Idle, at(999.0), 1.0), 1.0);
+        assert_eq!(AutoHide::new(Some("0".into()), t0).step(OrbState::Idle, at(999.0), 1.0), 1.0);
+
+        let mut hide = AutoHide::new(Some("10".into()), t0);
+        assert_eq!(hide.step(OrbState::Idle, at(5.0), 0.1), 1.0);
+        assert_eq!(hide.step(OrbState::Idle, at(11.0), 1.0), 0.0, "hidden after 10 s");
+        // Heard something, let it go: still hidden.
+        hide.step(OrbState::Listening, at(12.0), 1.0);
+        hide.step(OrbState::Thinking, at(12.1), 1.0);
+        assert_eq!(hide.step(OrbState::Idle, at(12.4), 1.0), 0.0);
+        // A request taken up: back.
+        hide.step(OrbState::Thinking, at(20.0), 0.1);
+        assert_eq!(hide.step(OrbState::Thinking, at(20.8), 1.0), 1.0);
+        hide.step(OrbState::Idle, at(40.0), 1.0);
+        assert_eq!(hide.step(OrbState::Speaking, at(41.0), 1.0), 1.0, "speaking shows it");
+    }
+
+    #[test]
+    fn a_faded_pixel_keeps_its_colour() {
+        assert_eq!(faded(0xff10_2030, 1.0), 0xff10_2030);
+        assert_eq!(faded(0xff10_2030, 0.0), 0x0010_2030);
+        assert_eq!(faded(0xc810_2030, 0.5) >> 24, 100);
+    }
 
     #[test]
     fn colours_are_premultiplied_for_wayland() {
