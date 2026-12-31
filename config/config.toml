@@ -15,8 +15,8 @@ level = "INFO"
 # A quick line when an answer is taking a while (a job for the work model
 # can take several seconds). One is picked each time, never the same twice
 # running. An empty list, or 0, turns it off.
-acknowledgements = "On it. | Give me a sec. | Okay, let me think. | Ooh, okay, one moment. | Hang on, I'm on it."
-acknowledge_after_ms = "5000"
+acknowledgements = "On it. | One sec. | Okay, give me a moment. | Right, on it. | Let me see."
+acknowledge_after_ms = "2500"
 
 [voice]
 enabled = true
@@ -146,6 +146,9 @@ cpu_share = 0.5
 work_idle_timeout = 90
 
 [orb]
+# Seconds with nothing happening before the orb fades away; it comes back
+# when MAVIS takes up a request, speaks, asks or works. 0: always shown.
+hide_after = 0
 # How long MAVIS's voice takes to reach the speaker, in milliseconds, so the
 # orb pulses with the words. Unset: about 300 for a Bluetooth speaker, 100
 # for the computer's own.
