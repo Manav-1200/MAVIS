@@ -427,6 +427,7 @@ The yes/no word lists were replaced by the model.
 - **30 frames a second,** 10 while asleep.
 
 **Fixed:**
+- Out of step with the voice: it showed speaking while the words were still being made, a second or two of silence, pulsed ahead of a Bluetooth speaker and stopped before its last word. It now shows speaking once the voice is heard, and follows it with the speaker's delay allowed for (about 300 ms for Bluetooth, set by hand with `[orb] voice_delay_ms`).
 - Couldn't be dragged, or only on X11.
 - Red with no explanation when MAVIS couldn't hear.
 - Green for too long after work ended.
