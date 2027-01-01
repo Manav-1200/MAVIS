@@ -72,17 +72,18 @@ pub async fn run_system_op(payload: &serde_json::Value) -> Result<String> {
             let seconds = payload.get("seconds").and_then(|v| v.as_i64()).ok_or_else(|| anyhow::anyhow!("no time to move by given"))?;
             media_seek(seconds).await
         }
-        "volume_up" => first_of(&[&["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"], &["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%+"]]).await,
+        // Never past 100%, however often it is turned up.
+        "volume_up" => first_of(&[&["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"], &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"]]).await,
         "volume_down" => first_of(&[&["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"], &["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]]).await,
         "volume_mute" => first_of(&[&["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"], &["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]]).await,
         "volume_set" => {
-            let pct = format!("{}%", level.ok_or_else(|| anyhow::anyhow!("no volume level given"))?);
+            let pct = format!("{}%", level.ok_or_else(|| anyhow::anyhow!("no volume level given"))?.min(100));
             first_of(&[&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &pct], &["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", &pct]]).await
         }
         "brightness_up" => brightness(&["+10%"], Step::Up).await,
         "brightness_down" => brightness(&["10%-"], Step::Down).await,
         "brightness_set" => {
-            let pct = level.ok_or_else(|| anyhow::anyhow!("no brightness level given"))?.min(100);
+            let pct = level.ok_or_else(|| anyhow::anyhow!("no brightness level given"))?.clamp(5, 100);
             brightness(&[&format!("{}%", pct)], Step::To(pct)).await
         }
         "bluetooth_on" => first_of(&[&["bluetoothctl", "power", "on"], &["rfkill", "unblock", "bluetooth"]]).await,
@@ -122,7 +123,12 @@ enum Step {
 /// brightnessctl if it's there; otherwise systemd-logind, which lets the
 /// logged-in user set the screen's brightness with nothing else installed.
 async fn brightness(args: &[&str], step: Step) -> Result<String> {
-    let mut command = vec!["brightnessctl", "set"];
+    // Never quite off, here too: a black screen can't be turned back up by
+    // eye. brightnessctl keeps to its minimum only when stepping.
+    let least = backlight().map(|(_, _, max)| format!("--min-value={}", (max / 20).max(1)));
+    let mut command = vec!["brightnessctl"];
+    command.extend(least.as_deref());
+    command.push("set");
     command.extend_from_slice(args);
     match first_of(&[&command]).await {
         Err(e) if e.to_string().ends_with("isn't installed") => {
