@@ -1,14 +1,10 @@
 // mavis_core/src/safety/risk.rs
 // Risk scoring for proposed actions, 0-10.
 //
-// Heuristic, not an LLM call. The phase plan specified "second-pass LLM call
-// rates risk 1-10", but making safety depend on a 3.8B model that has been
-// unreliable at following simple format rules is the wrong trade: a missed
-// judgement here runs a destructive command. Static rules are auditable,
-// deterministic, and can't be talked around.
-//
-// An LLM pass could later *raise* a score as a second opinion — it must
-// never be able to lower one.
+// Fixed rules, not a model's judgement: a missed judgement here runs a
+// destructive command, and rules are auditable, deterministic and can't be
+// talked around. A model could later raise a score as a second opinion,
+// never lower one.
 
 #![allow(dead_code)]
 
@@ -87,8 +83,8 @@ pub fn needs_root(command: &str) -> bool {
 }
 
 /// Programs that delete files. The model never runs them, however it's
-/// asked: deleting goes through the trash action, which can be undone. An
-/// `rm -rf` through Timeshift's view of the whole drive deleted a home folder.
+/// asked: deleting goes through the trash action, which can be undone, and
+/// a deletion can't reach past a mount to the whole drive.
 const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "srm", "wipe", "trash-put", "trash-rm", "trash-empty", "gtrash", "rmtrash"];
 
 /// Options that delete what a tool was given once it's done: archivers that
@@ -1187,8 +1183,8 @@ fn assess_shell(command: &str) -> Assessment {
         };
     }
 
-    // Partitions, filesystems, boot and snapshots are only looked at; the
-    // drive MAVIS deleted a home folder from was a snapshot's mount.
+    // Partitions, filesystems, boot and snapshots are only looked at: a
+    // snapshot's mount is a view of the whole drive.
     if split_outside_quotes(command).iter().any(|segment| changes_disks(segment)) {
         return deny(
             "it would change partitions, filesystems, boot or snapshots; MAVIS only looks at those, and changing them is for them to do themselves",
@@ -1516,6 +1512,11 @@ mod tests {
         for root in ["sudo sh -c 'echo x > /etc/alpha'", "sudo python3 alpha.py", "sudo bash ./setup.sh", "pkexec env X=1 bash alpha.sh", "run0 sh -c 'id'"] {
             assert!(matches!(shell(root).verdict, Verdict::Deny(_)), "{}", root);
         }
+        // Looking over D-Bus only reads; asking the session to start
+        // something over it is refused.
+        assert_eq!(shell("busctl --user list").score, 1);
+        let start = "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartUnit ss alpha.service replace";
+        assert!(matches!(shell(start).verdict, Verdict::Deny(_)));
         // An interpreter "app" is the command it is.
         assert_eq!(app("bash", &["alpha.sh"]).score, 8);
     }
