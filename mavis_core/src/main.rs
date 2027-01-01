@@ -53,6 +53,8 @@ const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// end-of-speech silence after its last word) is the rest of a sentence
 /// split by a pause.
 const FRAGMENT_GAP: std::time::Duration = std::time::Duration::from_millis(1000);
+/// How many times one utterance is sent to be transcribed.
+const STT_TRIES: u32 = 3;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -400,9 +402,7 @@ async fn main() -> Result<()> {
     });
 
     // Whether MAVIS's voice is playing is set by the speech queue alone, as
-    // it starts and stops. A listener here that also cleared it on any
-    // "idle" or "error" (a plan finishing mid-speech) left its voice
-    // unguarded, heard as the user, and could set it late and leave it on.
+    // it starts and stops: a plan ending while it speaks doesn't clear it.
 
     // Intent router — interrupt TTS when user speaks during playback
     let tts_active_for_router = tts_active.clone();
@@ -553,11 +553,13 @@ async fn main() -> Result<()> {
 
             let mut response_text: Option<(String, f32)> = None;
             let mut worker_error: Option<String> = None;
-            for attempt in 1..=5 {
+            // The first try allows for the speech model loading; a worker
+            // that doesn't answer mustn't hold up everything said after.
+            for attempt in 1..=STT_TRIES {
                 let attempt_timeout = if attempt == 1 {
-                    Duration::from_secs(300)
+                    Duration::from_secs(90)
                 } else {
-                    Duration::from_secs(60)
+                    Duration::from_secs(20)
                 };
 
                 let result = timeout(attempt_timeout, async {
@@ -603,22 +605,22 @@ async fn main() -> Result<()> {
                         break;
                     }
                     // The worker said why (a missing model, say): asking
-                    // again gives the same answer, five times over.
+                    // again gives the same answer.
                     Ok(Ok(Err(error))) => {
                         warn!("STT: the worker couldn't transcribe — {}", error);
                         worker_error = Some(error);
                         break;
                     }
                     Ok(Ok(Ok(None))) => {
-                        warn!("STT: empty response (attempt {}/5)", attempt);
+                        warn!("STT: empty response (attempt {}/{})", attempt, STT_TRIES);
                         sleep(Duration::from_millis(500)).await;
                     }
                     Ok(Err(e)) => {
-                        warn!("STT: I/O error (attempt {}/5): {}", attempt, e);
+                        warn!("STT: I/O error (attempt {}/{}): {}", attempt, STT_TRIES, e);
                         sleep(Duration::from_millis(500)).await;
                     }
                     Err(_) => {
-                        warn!("STT: timeout (attempt {}/5)", attempt);
+                        warn!("STT: timeout (attempt {}/{})", attempt, STT_TRIES);
                         sleep(Duration::from_millis(500)).await;
                     }
                 }
@@ -655,9 +657,8 @@ async fn main() -> Result<()> {
                 // counts. Without them: never during a call, and otherwise
                 // only as an answer to its question, or just after it spoke
                 // (timed from when it finished) or was called.
-                // Timed to when they started speaking: a long sentence and
-                // its transcription used up the window, and a question
-                // asked 9 s after MAVIS spoke was dropped as not for it.
+                // Timed to when they started speaking, so a long sentence and
+                // its transcription don't use up the window.
                 let since = |at: std::time::Instant| started.saturating_duration_since(at);
                 let since_spoke = executor::last_spoke(&spoken_for_stt).map(since);
                 // Begun before MAVIS started talking: not talking over it,
