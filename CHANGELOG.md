@@ -418,7 +418,7 @@ The yes/no word lists were replaced by the model.
 
 **Now:**
 - **One palette:** blue, amber and red are the orb's own; violet (thinking), sea green (working), orange (done) and faded blue (asleep) are blended from them round the colour wheel.
-- **Hiding itself, if you choose** (`[orb] hide_after`, seconds, off by default): it fades after that long with nothing happening and comes back when MAVIS takes up something you said, speaks, asks or works. Hidden, clicks go through to what's under it.
+- **Hiding itself, if you choose** (`[orb] hide_after`, seconds, off by default): it fades after that long with nothing happening and comes back when MAVIS takes up something you said, speaks, asks or works. Hidden, clicks go through to what's under it (where it floats as an overlay).
 - **A glass marble** that floats on every workspace (Wayland layer shell), never takes focus, and can be dragged anywhere.
 - **It turns freely and stays one size;** its state shows as colour and light, with a slight pulse to MAVIS's voice:
   - blue: idle and listening;
