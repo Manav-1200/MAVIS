@@ -790,8 +790,8 @@ async fn main() -> Result<()> {
                 } else {
                     info!("STT transcription: {} (confidence {:.2})", text, confidence);
                     last_addressed = Some(ended);
-                    // A sentence split by a pause goes on whole: answered
-                    // in two halves, the first half was lost.
+                    // A sentence split by a pause goes on whole, not
+                    // answered in two halves.
                     let text = match &first_part {
                         Some(first) => format!("{} {}", first, text),
                         None => text,
