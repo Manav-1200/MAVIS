@@ -15,6 +15,10 @@ const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const MAX_RESTARTS_IN_WINDOW: u32 = 2;
+/// After crashing that often, the worker rests this long, then is tried
+/// again: a worker given up on for good left MAVIS deaf and mute until it
+/// was restarted.
+const REST_AFTER_CRASHES: Duration = Duration::from_secs(120);
 
 pub struct WorkerLifecycle {
     child: Option<Child>,
@@ -22,7 +26,7 @@ pub struct WorkerLifecycle {
     worker_module: String,
     restart_count: u32,
     first_crash: Option<Instant>,
-    available: bool,
+    resting_since: Option<Instant>,
     // True when we're using a worker we didn't spawn (e.g. a persistent
     // background instance already listening on the socket). We never
     // kill a worker we don't own.
@@ -37,7 +41,7 @@ impl WorkerLifecycle {
             worker_module: worker_module.into(),
             restart_count: 0,
             first_crash: None,
-            available: true,
+            resting_since: None,
             external: false,
         }
     }
@@ -86,20 +90,7 @@ impl WorkerLifecycle {
             let _ = tokio::fs::remove_file(crate::util::worker_socket()).await;
         }
 
-        if !self.available {
-            anyhow::bail!("Worker unavailable due to repeated crashes");
-        }
-
-        if let Some(first) = self.first_crash {
-            if self.restart_count >= MAX_RESTARTS_IN_WINDOW && first.elapsed() < CRASH_WINDOW {
-                self.available = false;
-                anyhow::bail!("Worker crashed too many times; marked unavailable");
-            }
-            if first.elapsed() >= CRASH_WINDOW {
-                self.restart_count = 0;
-                self.first_crash = None;
-            }
-        }
+        self.may_start(Instant::now())?;
 
         info!("Spawning Python worker ({})...", self.worker_module);
 
@@ -154,22 +145,30 @@ impl WorkerLifecycle {
         Ok(())
     }
 
-    /// Send one request and wait for its answer, here and now. The bridge
-    /// sends each request on its own instead (`exchange`), so one slow
-    /// answer never holds up the rest.
-    pub async fn send_request(&mut self, request: &str) -> Result<String> {
-        for attempt in 1..=2 {
-            self.ensure_running().await?;
-            match exchange(request).await {
-                Ok(resp) => return Ok(resp),
-                Err(e) => {
-                    if !self.lost(&e, attempt).await {
-                        return Err(e.into());
-                    }
-                }
+    /// Whether the worker may be started now: not while it rests after
+    /// crashing too often, which it does for a while before being tried again.
+    fn may_start(&mut self, now: Instant) -> Result<()> {
+        if let Some(since) = self.resting_since {
+            if now.duration_since(since) < REST_AFTER_CRASHES {
+                anyhow::bail!("The worker kept crashing; it's tried again shortly");
+            }
+            info!("Trying the worker again after it kept crashing");
+            self.resting_since = None;
+            self.restart_count = 0;
+            self.first_crash = None;
+        }
+        if let Some(first) = self.first_crash {
+            let recent = now.duration_since(first) < CRASH_WINDOW;
+            if self.restart_count >= MAX_RESTARTS_IN_WINDOW && recent {
+                self.resting_since = Some(now);
+                anyhow::bail!("The worker crashed {} times in a minute; resting it", self.restart_count);
+            }
+            if !recent {
+                self.restart_count = 0;
+                self.first_crash = None;
             }
         }
-        anyhow::bail!("Worker request failed after retries")
+        Ok(())
     }
 
     /// After a failed exchange: whether the worker is gone (then it's
@@ -187,30 +186,6 @@ impl WorkerLifecycle {
             self.record_crash();
         }
         gone && attempt < 2
-    }
-
-    pub async fn health_check(&mut self) -> bool {
-        match self.send_request(r#"{"type":"health"}"#).await {
-            Ok(resp) => {
-                let ok = serde_json::from_str::<serde_json::Value>(&resp)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("payload")
-                            .and_then(|p| p.get("status"))
-                            .and_then(|s| s.as_str())
-                            .map(|s| s == "ok")
-                    })
-                    .unwrap_or(false);
-                if !ok {
-                    warn!("Health check unexpected response: {}", resp);
-                }
-                ok
-            }
-            Err(e) => {
-                warn!("Health check failed: {}", e);
-                false
-            }
-        }
     }
 
     /// Whether the worker process has exited (or, if it isn't ours, stopped
@@ -322,6 +297,21 @@ fn is_worker(cmdline: &[u8], module: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Crashing twice in a minute rests the worker; after the rest it's
+    /// tried again, not given up on.
+    #[test]
+    fn a_crashing_worker_rests_then_is_tried_again() {
+        let mut w = WorkerLifecycle::new("python3", "mavis.worker");
+        let t0 = Instant::now();
+        assert!(w.may_start(t0).is_ok());
+        w.record_crash();
+        w.record_crash();
+        assert!(w.may_start(t0 + Duration::from_secs(5)).is_err());
+        assert!(w.may_start(t0 + Duration::from_secs(60)).is_err(), "still resting");
+        assert!(w.may_start(t0 + Duration::from_secs(5) + REST_AFTER_CRASHES).is_ok());
+        assert_eq!(w.restart_count, 0);
+    }
 
     #[test]
     fn only_the_worker_module_is_the_worker() {
