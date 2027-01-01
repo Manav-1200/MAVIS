@@ -477,11 +477,9 @@ class STTEngine:
         output = []
         prev_phrase = None
 
-        # Step through (sentence, punctuation) pairs. The range runs to
-        # len(parts), not len(parts) - 1: re.split leaves any text after the
-        # last punctuation mark as a final unpaired element, and stopping
-        # early threw it away — an unpunctuated transcript came back empty,
-        # and "Hi. open webby" lost its command.
+        # Step through (sentence, punctuation) pairs, to the very end:
+        # re.split leaves any text after the last punctuation mark (or all
+        # of an unpunctuated transcript) as a final unpaired element.
         for i in range(0, len(parts), 2):
             phrase = parts[i].strip()
             punct = parts[i + 1] if i + 1 < len(parts) else ""
