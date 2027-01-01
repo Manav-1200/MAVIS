@@ -379,6 +379,8 @@ The yes/no word lists were replaced by the model.
 - **Small fixes for small models:** "open Brave" opens the app even if the model picks the website, and "close what you just opened" works.
 
 **Fixed:**
+- Turning the volume up again and again went past 100% (to 150% with pactl). It now stops at 100%, and a volume asked for above it is 100%.
+- Turning the brightness down with brightnessctl, or setting it to 0, could leave the screen black. It stays at 5% or more, as it already did without brightnessctl.
 - "Stop" with nothing playing answered "that didn't work, no media player is open". Pausing nothing is now quiet.
 - "Search for X" with no site opening YouTube: it now opens a web search. The web search action itself never opened anything, because its step reached the executor unresolved.
 - Launches and closes going to the wrong app:
@@ -460,6 +462,9 @@ The yes/no word lists were replaced by the model.
 - **The power key starts and closes MAVIS,** like a power button: the Copilot key (Control+Option+Q on macOS), set up by the installer and changed under `[keys]`. Closing is graceful, like Ctrl+C, and if MAVIS hasn't closed in 15 seconds it's ended. A small program from login, `mavis-key`, listens for it: through the desktop's shortcuts portal on Wayland, which asks once to allow it, and directly on X11. A press while it's starting or closing is ignored. `scripts/mavis_power.sh` does the same from a compositor binding. Before, only Ctrl+C closed MAVIS, from its own terminal, and pressing it there for anything else closed it.
 
 **Fixed:**
+- A worker that crashed twice in a minute was given up on until MAVIS was restarted, leaving it deaf and mute. It now rests for two minutes and is tried again.
+- The worker's health check held the worker's lock for as long as it waited (up to two minutes on a busy worker), holding up every request behind it, "stop" included. It's now asked without the lock, and waits 10 seconds at most.
+- A worker that didn't answer held up everything said after one utterance for up to nine minutes (five tries, the first of five minutes). Now it's three tries: 90 seconds for the first, which allows for the speech model loading, and 20 for the others.
 - A sound server or media tool that didn't answer could hold up what was heard, or a volume change, for good. They now have a few seconds.
 - A second MAVIS could start beside the first (the menu while it ran from login, say): two orbs, both listening and answering, the second taking the hotkey socket. A second start now says MAVIS is already running and leaves. The power key's listener uses the same claim.
 - MAVIS started within 10 seconds of the computer booting (logging in automatically) would stop at once: the time of the last save was set 10 seconds before the clock's start.
