@@ -109,6 +109,8 @@ pub async fn run(command: &[String], limit: Duration) -> Out {
         .env("PATH", PATH)
         .env("LANG", "C")
         .env("DEBIAN_FRONTEND", "noninteractive")
+        // needrestart lists what needs a restart; services aren't restarted on their own.
+        .env("NEEDRESTART_MODE", "l")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -138,6 +140,8 @@ pub async fn run_shown(command: &[String], shown: &Shown) -> Out {
         .env("PATH", PATH)
         .env("LANG", "C")
         .env("DEBIAN_FRONTEND", "noninteractive")
+        // needrestart lists what needs a restart; services aren't restarted on their own.
+        .env("NEEDRESTART_MODE", "l")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -204,6 +208,17 @@ pub async fn perform(request: &Request, shown: &Shown) -> Reply {
     }
 }
 
+/// The packages owning a file, by either of its names.
+async fn owners(manager: Manager, path: &str) -> Vec<String> {
+    for name in std::iter::once(path.to_string()).chain(packages::other_name(path)) {
+        let out = run(&manager.owner_of(&name), LOOK).await;
+        if out.ok {
+            return manager.read_owner(&out.text);
+        }
+    }
+    Vec::new()
+}
+
 async fn installed(manager: Manager, name: &str) -> bool {
     let out = run(&manager.is_installed(name), LOOK).await;
     manager.installed_from(out.ok, &out.text)
@@ -216,10 +231,7 @@ async fn protected(manager: Manager) -> Vec<String> {
     let mut names = Vec::new();
     for path in packages::PROTECTED_FILES.iter().copied().chain(modules.iter().map(String::as_str)) {
         if Path::new(path).exists() {
-            let out = run(&manager.owner_of(path), LOOK).await;
-            if out.ok {
-                names.extend(manager.read_owner(&out.text));
-            }
+            names.extend(owners(manager, path).await);
         }
     }
     names.sort();
@@ -230,26 +242,30 @@ async fn protected(manager: Manager) -> Vec<String> {
 /// What installed packages are to the system, from the files they own:
 /// each kernel, the graphics driver's module, and the boot tools.
 async fn roles(manager: Manager) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    let mut owners = |out: Out, role: &str| {
-        if out.ok {
-            found.extend(manager.read_owner(&out.text).into_iter().map(|p| (p, role.to_string())));
-        }
-    };
+    let mut paths: Vec<(String, &str)> = Vec::new();
     for root in ["/usr/lib/modules", "/lib/modules"] {
         for kernel in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            // Debian's kernels are in /boot, named by version.
             let image = kernel.path().join("vmlinuz");
-            let path = if image.exists() { image } else { kernel.path() };
-            owners(run(&manager.owner_of(&path.display().to_string()), LOOK).await, "kernel");
+            let boot = Path::new("/boot").join(format!("vmlinuz-{}", kernel.file_name().to_string_lossy()));
+            let path = [image, boot].into_iter().find(|p| p.exists()).unwrap_or_else(|| kernel.path());
+            paths.push((path.display().to_string(), "kernel"));
         }
     }
     let module = run(&["modinfo".to_string(), "-n".to_string(), "nvidia".to_string()], LOOK).await;
     if module.ok {
-        owners(run(&manager.owner_of(module.text.trim()), LOOK).await, "graphics driver");
+        paths.push((module.text.trim().to_string(), "graphics driver"));
     }
-    for tool in packages::BOOT_FILES {
-        if Path::new(tool).exists() {
-            owners(run(&manager.owner_of(tool), LOOK).await, "boot");
+    let existing = |list: &'static [&'static str], role: &'static str| list.iter().filter(|p| Path::new(p).exists()).map(move |p| (p.to_string(), role));
+    paths.extend(existing(packages::BOOT_FILES, "boot"));
+    paths.extend(existing(packages::CORE_FILES, "core"));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (path, role) in paths {
+        // The first role found stays: a boot tool isn't also called core.
+        for package in owners(manager, &path).await {
+            if !found.iter().any(|(p, _)| *p == package) {
+                found.push((package, role.to_string()));
+            }
         }
     }
     found.sort();
@@ -284,21 +300,43 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
     let limit = request.limit();
     match request {
         Request::Update => {
+            if let Some(why) = manager.update_refused(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()) {
+                return Reply::failed(format!("Nothing ran: {}.", why));
+            }
             let before = everything(manager).await;
+            let mut printed = String::new();
+            let mut restart = false;
             for step in manager.update() {
-                let out = run_shown(&step, shown).await;
-                if !out.ok {
-                    checking();
-                    let also = what_else(manager, &before, &[], shown).await;
-                    return Reply::failed(format!("The update failed: {}.{}", tail(&out.text), also));
+                let mut out = run_shown(&step, shown).await;
+                if manager.ended(out.ok, out.code) == packages::Ended::Again {
+                    out = run_shown(&step, shown).await;
+                }
+                printed.push_str(&out.text);
+                match manager.ended(out.ok, out.code) {
+                    packages::Ended::Done => {}
+                    packages::Ended::DoneRestart => restart = true,
+                    _ => {
+                        checking();
+                        let also = what_else(manager, &before, &[], shown).await;
+                        return Reply::failed(format!("The update failed: {}.{}", tail(&out.text), also));
+                    }
                 }
             }
             checking();
-            let also = what_else(manager, &before, &[], shown).await;
+            let mut also = what_else(manager, &before, &[], shown).await;
+            if let Some(kept) = packages::kept_settings(&printed) {
+                also.push(' ');
+                also.push_str(&kept);
+            }
+            if restart {
+                also.push_str(" The package manager says a restart is needed.");
+            }
             let out = run(&manager.pending(), LOOK).await;
-            let mut said = match manager.count_pending(out.code, &out.text) {
-                0 => "The system is up to date.".to_string(),
-                waiting => format!("Updated, but {} updates still wait.", waiting),
+            let held = packages::kept_back(&out.text);
+            let mut said = match (manager.count_pending(out.code, &out.text), held.is_empty()) {
+                (0, true) => "The system is up to date.".to_string(),
+                (0, false) => format!("Updated. Held back by the package manager: {}.", held.join(", ")),
+                (waiting, _) => format!("Updated, but {} updates still wait.", waiting),
             };
             said.push_str(&also);
             for problem in crate::system::machine::problems(&crate::system::machine::gather().await) {
@@ -325,12 +363,16 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
             }
             let pending = manager.read_update(&text);
             let stale = !manager.preview_is_fresh();
-            let said = match (pending.len(), stale) {
+            let mut said = match (pending.len(), stale) {
                 (0, false) => "Nothing to update.".to_string(),
                 (0, true) => "Nothing waits as of the last sync (checkupdates isn't installed to look again).".to_string(),
                 (n, false) => format!("{} packages would change.", n),
                 (n, true) => format!("{} packages would change, as of the last sync (checkupdates isn't installed).", n),
             };
+            let held = packages::kept_back(&text);
+            if !held.is_empty() {
+                said.push_str(&format!(" Held back, not part of it: {} (it would need something removed, or it's a phased update not yet offered here).", held.join(", ")));
+            }
             Reply { ok: true, said, roles: roles(manager).await, pending, stale, ..Default::default() }
         }
         Request::Install { packages: names } => {
@@ -346,7 +388,11 @@ async fn package(manager: Manager, request: &Request, shown: &Shown) -> Reply {
             let before = everything(manager).await;
             let out = run_shown(&manager.install(names), shown).await;
             checking();
-            let also = what_else(manager, &before, &[], shown).await;
+            let mut also = what_else(manager, &before, &[], shown).await;
+            if let Some(kept) = packages::kept_settings(&out.text) {
+                also.push(' ');
+                also.push_str(&kept);
+            }
             if !out.ok {
                 return Reply::failed(format!("The install failed: {}.{}", tail(&out.text), also));
             }
