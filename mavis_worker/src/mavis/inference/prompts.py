@@ -546,7 +546,7 @@ AGREED_EXAMPLES = [
         "other",
     ),
     ("whether you should log out, since it closes everything", "Leave it.", "no"),
-    # Dropping the question is a no: "never mind that" was taken for other.
+    # Dropping the question is a no.
     ("whether you should run alpha --update", "Never mind that.", "no"),
     # Words that aren't about the question are never a yes.
     ("whether you should close Files, since it may lose anything unsaved", "There we go.", "other"),
