@@ -282,7 +282,7 @@ impl Executor {
             self.record_result(action, success, if success { &output } else { &error_msg }).await;
 
             // A search or list that found nothing ends with 1 and prints
-            // nothing: an answer, not a failure (it turned the orb red).
+            // nothing: an answer, not a failure, so the orb doesn't go red.
             let found_nothing = !success && action_type == "shell" && found_nothing(&error_msg);
             if found_nothing {
                 info!("Executor: action {} found nothing (exit 1)", idx);
