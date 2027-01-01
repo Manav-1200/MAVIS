@@ -86,15 +86,21 @@ pub async fn gather() -> Facts {
             cuda_toolkit: cuda_toolkit().await,
             initramfs: ["mkinitcpio", "dracut", "booster", "update-initramfs"].iter().find(|t| on_path(t)).map(|t| t.to_string()),
             bootloader: bootloader(),
-            failed_units: tool("systemctl", &["--failed", "--plain", "--no-legend"])
-                .await
-                .map(|(_, out)| out.lines().filter_map(|l| l.split_whitespace().next().map(String::from)).collect())
-                .unwrap_or_default(),
+            failed_units: tool("systemctl", &["--failed", "--plain", "--no-legend"]).await.map(|(ok, out)| failed_from(ok, &out)).unwrap_or_default(),
             kernel,
         }
     }
     #[cfg(not(target_os = "linux"))]
     Facts::default()
+}
+
+/// Failed units, one per line; when systemctl itself fails, its error
+/// isn't a list of units.
+fn failed_from(ok: bool, out: &str) -> Vec<String> {
+    match ok {
+        true => out.lines().filter_map(|l| l.split_whitespace().next().filter(|u| u.contains('.')).map(String::from)).collect(),
+        false => Vec::new(),
+    }
 }
 
 /// What doesn't fit. Only facts found count: a missing tool proves nothing.
@@ -403,6 +409,14 @@ fn newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// systemctl's own error isn't read as failed units.
+    #[test]
+    fn failed_units_are_only_units() {
+        assert_eq!(failed_from(true, "alphad.service loaded failed failed Alpha\nbeta.mount loaded failed failed Beta\n"), ["alphad.service", "beta.mount"]);
+        assert!(failed_from(false, "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to bus: Host is down\n").is_empty());
+        assert!(failed_from(true, "").is_empty());
+    }
 
     fn healthy() -> Facts {
         Facts {
