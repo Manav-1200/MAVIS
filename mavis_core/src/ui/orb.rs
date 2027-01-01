@@ -661,7 +661,7 @@ mod overlay {
             let mut pixels = vec![0u32; (w * h) as usize];
             b.bubble.render(&mut pixels, bubble::font());
             let Ok((buffer, canvas)) = b.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
-            for (chunk, p) in canvas.chunks_exact_mut(4).zip(&pixels) {
+            for (chunk, p) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&pixels) {
                 chunk.copy_from_slice(&premultiplied(*p).to_le_bytes());
             }
             let surface = b.layer.wl_surface();
@@ -750,7 +750,7 @@ mod overlay {
             else {
                 return;
             };
-            for (chunk, p) in canvas.chunks_exact_mut(4).zip(&self.pixels) {
+            for (chunk, p) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&self.pixels) {
                 chunk.copy_from_slice(&premultiplied(faded(*p, shown)).to_le_bytes());
             }
             let surface = self.layer.wl_surface();
