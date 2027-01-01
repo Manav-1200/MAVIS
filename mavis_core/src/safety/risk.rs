@@ -212,7 +212,16 @@ pub(crate) fn breaks_packages(segment: &str) -> bool {
             });
             skips || has(&["--nodeps", "--overwrite", "--assume-installed", "--dbonly"])
         }
-        "apt" | "apt-get" => has(&["--allow-remove-essential", "--force-yes", "--allow-downgrades", "--allow-change-held-packages"]) || args.iter().any(|a| a.starts_with("-o") && a.contains("force")),
+        // Any forcing in an option, split from -o or not; keeping changed
+        // settings files is the one kind allowed.
+        "apt" | "apt-get" => {
+            has(&["--allow-remove-essential", "--force-yes", "--allow-downgrades", "--allow-change-held-packages", "--allow-unauthenticated"])
+                || args.iter().any(|a| {
+                    let a = a.to_lowercase();
+                    let keeps = ["dpkg::options::=--force-confold", "dpkg::options::=--force-confdef"].iter().any(|k| a.trim_start_matches("-o") == *k);
+                    (a.contains("force") || a.contains("allowunauthenticated") || a.contains("allow-insecure")) && !keeps
+                })
+        }
         "dpkg" => args.iter().any(|a| a.starts_with("--force")),
         "rpm" => has(&["--nodeps", "--force", "--replacefiles"]),
         "dnf" | "yum" | "zypper" => has(&["--nodeps", "--force", "--setopt=protected_packages="]),
@@ -1484,10 +1493,10 @@ mod tests {
     /// checks: skipping dependencies or overwriting can stop the system booting.
     #[test]
     fn package_checks_are_never_skipped() {
-        for breaks in ["sudo pacman -Rdd glibc", "sudo pacman -Sdd alpha", "sudo pacman -S --overwrite '*' alpha", "sudo apt remove --allow-remove-essential alpha", "sudo dpkg --force-all -r alpha", "sudo rpm -e --nodeps alpha"] {
+        for breaks in ["sudo pacman -Rdd glibc", "sudo pacman -Sdd alpha", "sudo pacman -S --overwrite '*' alpha", "sudo apt remove --allow-remove-essential alpha", "sudo dpkg --force-all -r alpha", "sudo rpm -e --nodeps alpha", "sudo apt-get -o Dpkg::Options::=--force-depends install alpha", "sudo apt-get -oAPT::Get::AllowUnauthenticated=true install alpha"] {
             assert!(matches!(shell(breaks).verdict, Verdict::Deny(_)), "{}", breaks);
         }
-        for fine in ["sudo pacman -Rns alpha", "sudo pacman -Syu", "pacman -Qdt", "sudo apt install alpha"] {
+        for fine in ["sudo pacman -Rns alpha", "sudo pacman -Syu", "pacman -Qdt", "sudo apt install alpha", "sudo apt-get -o Dpkg::Options::=--force-confold install alpha"] {
             assert!(!matches!(shell(fine).verdict, Verdict::Deny(_)), "{}", fine);
         }
     }
