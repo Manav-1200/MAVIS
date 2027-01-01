@@ -288,8 +288,8 @@ impl PermissionGate {
         }
 
         match assessment.verdict {
-            // Passed on whole: "aside" ("one moment") was dropped here, so
-            // the speech queue took every aside for an answer.
+            // Passed on whole, "aside" included: the speech queue tells an
+            // aside ("one moment") from an answer by it.
             Verdict::Allow => {
                 let mut payload = event.payload.clone();
                 payload["seal"] = self.seals.seal(&plan, assessment.score).into();
