@@ -1256,9 +1256,10 @@ fn when_it_was(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::
         17..=20 => "evening",
         _ => "night",
     };
-    let days = (now.date_naive() - at.date_naive()).num_days();
-    match days {
-        ..=0 if now - at < chrono::Duration::hours(1) => "a little while ago".into(),
+    if now - at < chrono::Duration::hours(1) {
+        return "a little while ago".into();
+    }
+    match (now.date_naive() - at.date_naive()).num_days() {
         ..=0 => "earlier today".into(),
         1 if part == "night" => "last night".into(),
         1 => format!("yesterday {}", part),
