@@ -156,7 +156,8 @@ passphrase_set() {
 # with (kept in the system keyring, or a file only you can read).
 setup_backups() {
     local folder every pass again current
-    current="$(sed -n 's/^every *= *"\(.*\)"/\1/p' "$SETTINGS" 2>/dev/null | head -n1)"
+    # No settings file yet is no setting, not a failure.
+    current="$(sed -n 's/^every *= *"\(.*\)"/\1/p' "$SETTINGS" 2>/dev/null | head -n1 || true)"
     if [ -n "$current" ] && [ "${1:-}" != again ]; then
         echo "Memory backups are set up ($current); 'bash scripts/install.sh --backups' changes them."
         return 0
@@ -213,7 +214,7 @@ every = \"$every\""
 choose_key() {
     local current key choice
     current="$(awk '/^\[/{inside=($0=="[keys]")} inside && /^power *=/' "$SETTINGS" 2>/dev/null \
-        | sed 's/^power *= *"\(.*\)"/\1/' | head -n1)"
+        | sed 's/^power *= *"\(.*\)"/\1/' | head -n1 || true)"
     if [ -n "$current" ] && [ "${1:-}" != again ]; then
         echo "The power key is $current; 'bash scripts/install.sh --keys' changes it."
         [ "$current" != none ]
@@ -446,7 +447,8 @@ PY
     # Which build of the model runtime suits this computer, decided by the same
     # code that suggests the models. Thinking online, it's only built for the
     # processor (the quickest build), in case a model here is chosen later.
-    build="$(PYTHONPATH="$REPO/mavis_worker/src" "$VENV/bin/python" -m mavis.choose --build)"
+    build="$(PYTHONPATH="$REPO/mavis_worker/src" "$VENV/bin/python" -m mavis.choose --build)" \
+        || die "Couldn't tell which build suits this computer (mavis.choose --build failed)."
     [ "$think" = api ] && build=""
     cmake_args=""
     case "$build" in
@@ -623,12 +625,16 @@ EOF
     esac
 
     say "MAVIS is installed"
+    local power
+    power="$(awk '/^\[/{inside=($0=="[keys]")} inside && /^power *=/' "$SETTINGS" 2>/dev/null \
+        | sed 's/^power *= *"\(.*\)"/\1/' | head -n1 || true)"
+    printf 'Start it with:  mavis\nThen say:       "Mavis, what can you do?"\n\n'
+    case "${power:-none}" in
+        none) echo "There's no power key; 'bash $REPO/scripts/install.sh --keys' sets one." ;;
+        Copilot) echo "The Copilot key starts and closes MAVIS. Your desktop may ask once to allow it." ;;
+        *) echo "$power starts and closes MAVIS. Your desktop may ask once to allow it." ;;
+    esac
     cat <<EOF
-Start it with:  mavis
-Then say:       "Mavis, what can you do?"
-
-The Copilot key starts and closes MAVIS (without one, set another under [keys]
-in $SETTINGS). Your desktop may ask once to allow it.
 Keys you can bind in your compositor:
     bash $REPO/scripts/toggle_listen.sh   switches listening off and on
     bash $REPO/scripts/stop_mavis.sh      ends it at once, if it stops responding
