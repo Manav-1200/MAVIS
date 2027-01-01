@@ -493,6 +493,8 @@ The yes/no word lists were replaced by the model.
 - **The root service** is offered by the installer: `mavis-root`, installed root-owned in `/usr/local/lib/mavis` with a system service, answering only your user.
 
 **Fixed:**
+- A first install stopped without a word after the root service: reading settings that didn't exist yet counted as a failure, and the installer ends at any failure. No settings file now means no settings; the same went for reading the power key.
+- The closing message named the Copilot key whatever key was chosen. It names the one chosen, or says how to set one.
 - The voice failing to start with PyTorch 2.16: spacy loads every add-on it finds, and the transformer add-on that Kokoro's pronouncer brings along, used only by spacy's large English model, no longer works with it. The installer removes it, and fetches the English data without spacy's own command, which loaded it too.
 - With CUDA, the installer took the standard PyTorch, about 6 GB of CUDA libraries the voice never used, and pip kept another 3 GB copy of the downloads. PyTorch is now the processor-only one everywhere, and nothing is kept.
 
