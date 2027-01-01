@@ -280,8 +280,10 @@ To do:
 ## Phase 8.13 — Update intelligence
 
 - **Read first:** the update's list (`checkupdates`, which doesn't sync pacman's own database, or apt, dnf and zypper's own); nothing runs when nothing waits.
-- **Risks with evidence:** *known issue* (a warning in the distribution's news, linked), *potential risk* (a new kernel, graphics driver, DKMS module or boot tool, or a removal, with why), *unknown* (the list couldn't be read). Code decides the class; any risk is said and asked first, and an update with none just runs.
+- **Risks with evidence:** *known issue* (a warning in the distribution's news, linked), *potential risk* (a new kernel, graphics driver, DKMS module, boot package or core system part, or a removal, with why), *unknown* (the list couldn't be read). Code decides the class; any risk is said and asked first, and an update with none just runs.
 - **The news:** "read the Arch news" reads it online only when asked, and keeps it; warnings from the last 30 days are said before an update without going online again. News is told, never acted on.
+- **Stable distributions:** Debian, Ubuntu and Mint's package names are known too, and apt runs unattended: changed settings files kept, new kernels taken in without removing anything, another update's lock waited for, services never restarted by needrestart. What apt holds back is said. dnf and zypper (Leap) are handled the same way; Tumbleweed's `zypper dup` is left to the owner.
+- **Tried for real** on Ubuntu 24.04 through the root service: a preview, an update with a changed settings file and a new kernel-style package, removals (the protected ones refused), and an install waiting on another apt's lock. dnf and zypper are covered by tests of their output only.
 - **Checked after:** what still waits, and the machine's checks (8.11).
 
 ## Phase 8.14 — Companion
