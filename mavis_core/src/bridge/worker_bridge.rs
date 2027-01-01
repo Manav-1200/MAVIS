@@ -113,9 +113,13 @@ impl WorkerBridge {
                     }
                 }
                 _ = health_tick.tick() => {
+                    let running = self.lifecycle.lock().await.is_running();
+                    // Asked without holding the worker's lock, and briefly:
+                    // a busy worker mustn't hold up requests, "stop" included.
+                    let healthy = running && healthy().await;
                     let mut lifecycle = self.lifecycle.lock().await;
-                    if lifecycle.is_running() {
-                        if !lifecycle.health_check().await {
+                    if running {
+                        if !healthy {
                             unhealthy += 1;
                             warn!("Worker didn't answer its health check ({} in a row)", unhealthy);
                             if unhealthy >= UNHEALTHY_RESTART {
@@ -141,6 +145,24 @@ impl WorkerBridge {
         info!("WorkerBridge shutting down");
         self.lifecycle.lock().await.shutdown().await;
         Ok(())
+    }
+}
+
+/// How long a health check waits for its answer.
+const HEALTH_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether the worker answers its health check in time.
+async fn healthy() -> bool {
+    match tokio::time::timeout(HEALTH_WAIT, exchange(r#"{"type":"health"}"#)).await {
+        Ok(Ok(resp)) => serde_json::from_str::<serde_json::Value>(&resp)
+            .ok()
+            .and_then(|v| v.pointer("/payload/status").and_then(|s| s.as_str()).map(|s| s == "ok"))
+            .unwrap_or(false),
+        Ok(Err(e)) => {
+            warn!("Health check failed: {}", e);
+            false
+        }
+        Err(_) => false,
     }
 }
 
