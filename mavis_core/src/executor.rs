@@ -1349,8 +1349,8 @@ fn loudness(wav: &[u8]) -> Vec<f32> {
         at = end + (len as usize & 1);
     }
     let samples: Vec<f32> = match (format, bits) {
-        (1, 16) => data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect(),
-        (3, 32) => data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+        (1, 16) => data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0).collect(),
+        (3, 32) => data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect(),
         _ => return Vec::new(),
     };
     let per_step = (rate * channels * VOICE_STEP.as_millis() as usize / 1000).max(1);
