@@ -149,7 +149,7 @@ The orb floats above your windows on every workspace and never takes focus. Drag
 | Faded blue | Asleep, with listening off |
 | Red | Having trouble |
 
-Blue, amber and red are its own colours; the others are blended from them, so the orb reads as one palette. It can hide itself after a while with nothing happening (`[orb] hide_after`, in seconds; off by default): it comes back as soon as MAVIS takes up something you said, speaks or needs you, and while it's hidden, clicks go through to what's under it.
+Blue, amber and red are its own colours; the others are blended from them, so the orb reads as one palette. It can hide itself after a while with nothing happening (`[orb] hide_after`, in seconds; off by default): it comes back as soon as MAVIS takes up something you said, speaks or needs you. Where it floats as an overlay, clicks go through it while it's hidden.
 
 ## Safety
 
