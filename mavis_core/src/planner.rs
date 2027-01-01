@@ -2565,8 +2565,7 @@ impl Planner {
                 match (window_for(app, &windows, &self.apps).and_then(|w| w.id), app) {
                     (Some(id), _) => Ok(serde_json::json!([{"type": "move_to_workspace", "window": id, "index": index}])),
                     (None, None) => Err("Nothing changed: you can't tell which window they mean.".to_string()),
-                    // Not open yet: opened there ("open Firefox on workspace
-                    // 2" was told "Firefox isn't open").
+                    // Not open yet: opened there.
                     (None, Some(t)) => match open_plan(t, &self.apps) {
                         Ok(open) => {
                             if let Some(name) = launched_app(&open, &self.apps) {
@@ -2591,8 +2590,7 @@ impl Planner {
                 };
                 // A site or app the user never named falls back to the usual one.
                 let on = on.filter(|o| grounded(o, &lately, &self.apps));
-                // A search in no site is a web search, not the usual video
-                // site: "where's the cinema?" opened YouTube.
+                // A search in no site is a web search, not the usual video site.
                 if name == "search" && on.is_none() {
                     return Ok(self.web_search(query).await);
                 }
@@ -3120,8 +3118,7 @@ impl Planner {
         }
         if !speaking {
             info!("Planner: nothing of MAVIS's to stop — pausing media");
-            // Quiet: with nothing playing either, "stop" was answered with
-            // "that didn't work, no media player is open".
+            // Quiet: with nothing playing either, "stop" needs no answer.
             self.bus.publish(Event {
                 id: uuid::Uuid::new_v4(),
                 timestamp: chrono::Utc::now(),
