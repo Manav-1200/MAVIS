@@ -259,6 +259,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **A glass marble at a fixed size.** It turns freely in three dimensions, and its state shows as colour and light, not size. It pulses slightly with MAVIS's own voice.
   - Blue: idle and listening. Amber: speaking and asking. Crimson: error. These three are the orb's own.
   - The rest are blended from them round the colour wheel, so the orb reads as one palette: violet (blue to red) for thinking, sea green (blue to amber) for working, orange (amber to red) for celebrating, and blue faded towards grey for asleep.
+  - **What it shows is worked out from what's going on** (January 2027), not from whichever part sent a state last: the voice holds speaking from its first word to its last, a request being worked out holds thinking, and the flourish comes only after something was done. Taking the last state sent showed thinking and listening in the middle of a reply.
 - **30 frames a second, 10 asleep.**
 
 ---
