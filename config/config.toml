@@ -16,7 +16,7 @@ level = "INFO"
 # can take several seconds). One is picked each time, never the same twice
 # running. An empty list, or 0, turns it off.
 acknowledgements = "On it. | One sec. | Okay, give me a moment. | Right, on it. | Let me see."
-acknowledge_after_ms = "2500"
+acknowledge_after_ms = "3000"
 
 [voice]
 enabled = true
