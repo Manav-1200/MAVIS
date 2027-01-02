@@ -277,6 +277,9 @@ impl Executor {
             };
 
             let success = result.is_ok();
+            if success && !matches!(action_type, "say" | "notify") {
+                self.tts_queue.worked.store(true, Ordering::SeqCst);
+            }
             let output = result.as_ref().ok().cloned().unwrap_or_default();
             let error_msg = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
             self.record_result(action, success, if success { &output } else { &error_msg }).await;
@@ -969,6 +972,9 @@ struct TtsQueue {
     held_media: Arc<std::sync::Mutex<Vec<String>>>,
     /// The user is controlling playback in this reply; leave it alone.
     hands_off: Arc<AtomicBool>,
+    /// Something was done since the voice last finished: the orb's
+    /// flourish is for that, not for every reply.
+    worked: Arc<AtomicBool>,
 }
 
 impl TtsQueue {
@@ -987,6 +993,8 @@ impl TtsQueue {
         let held_for_task = held_media.clone();
         let hands_off = Arc::new(AtomicBool::new(false));
         let hands_off_for_task = hands_off.clone();
+        let worked = Arc::new(AtomicBool::new(false));
+        let worked_for_task = worked.clone();
 
         tokio::spawn(async move {
             while let Some((text, spoken)) = queue_rx.recv().await {
@@ -1019,7 +1027,7 @@ impl TtsQueue {
                 let bus_for_heard = Arc::clone(&bus_clone);
                 let announce = tokio::spawn(async move {
                     if heard_rx.await.is_ok() {
-                        Self::emit_state(&bus_for_heard, "speaking").await;
+                        Self::emit_state(&bus_for_heard, "speaking", false).await;
                     }
                 });
                 let mut sound = Sound { delay: output_delay().await, heard: Some(heard_tx) };
@@ -1042,7 +1050,7 @@ impl TtsQueue {
                     }
                     hands_off_for_task.store(false, Ordering::SeqCst);
                     tts_active_clone.store(false, Ordering::SeqCst);
-                    Self::emit_state(&bus_clone, "idle").await;
+                    Self::emit_state(&bus_clone, "idle", false).await;
                     continue;
                 }
 
@@ -1050,7 +1058,7 @@ impl TtsQueue {
                 // back to thinking, not idle, and media stays paused for it.
                 if was_last && saying_aside(&spoken) {
                     tts_active_clone.store(false, Ordering::SeqCst);
-                    Self::emit_state(&bus_clone, "thinking").await;
+                    Self::emit_state(&bus_clone, "thinking", false).await;
                     continue;
                 }
 
@@ -1061,7 +1069,8 @@ impl TtsQueue {
                     // The voice has stopped: what's said now is a reply, not
                     // talking over MAVIS. The orb's flourish is only a look.
                     tts_active_clone.store(false, Ordering::SeqCst);
-                    Self::emit_state(&bus_clone, "celebrating").await;
+                    let flourish = worked_for_task.swap(false, Ordering::SeqCst);
+                    Self::emit_state(&bus_clone, "celebrating", flourish).await;
                     // Cut short when more is queued: the question after an
                     // answer waited out the flourish, 3 s of silence.
                     for _ in 0..24 {
@@ -1072,12 +1081,16 @@ impl TtsQueue {
                     }
                 }
 
-                tts_active_clone.store(false, Ordering::SeqCst);
-                Self::emit_state(&bus_clone, if was_last { "idle" } else { "thinking" }).await;
+                // More to say: the orb stays speaking while the next
+                // sentence is made, rather than flicking to thinking.
+                if was_last {
+                    tts_active_clone.store(false, Ordering::SeqCst);
+                    Self::emit_state(&bus_clone, "idle", false).await;
+                }
             }
 
             tts_active_clone.store(false, Ordering::SeqCst);
-            Self::emit_state(&bus_clone, "idle").await;
+            Self::emit_state(&bus_clone, "idle", false).await;
         });
 
         let control = TtsControl { kill_tx, current_pid, paused };
@@ -1089,6 +1102,7 @@ impl TtsQueue {
             queue_depth,
             held_media,
             hands_off,
+            worked,
         }
     }
 
@@ -1125,6 +1139,8 @@ impl TtsQueue {
         sound: &mut Sound,
     ) -> bool {
         let use_kokoro = voice_engine() != "piper";
+        // "Wolfram|Alpha": a bar isn't read as a word, and put the voice off.
+        let text = &text.replace('|', " ");
 
         let result = if use_kokoro {
             Self::play_kokoro(text, current_pid, kill_rx, paused, sound).await
@@ -1283,13 +1299,16 @@ impl TtsQueue {
         Ok(interrupted)
     }
 
-    async fn emit_state(bus: &Arc<EventBus>, state: &str) {
+    /// The voice's own states, marked as the voice's: they decide when
+    /// the orb is speaking. `flourish`: something was done, so the end
+    /// shows it.
+    async fn emit_state(bus: &Arc<EventBus>, state: &str, flourish: bool) {
         let event = Event {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
             source: "executor".to_string(),
             event_type: EventType::UiStateChange,
-            payload: serde_json::json!({ "state": state }),
+            payload: serde_json::json!({ "state": state, "voice": true, "flourish": flourish }),
         };
         bus.publish(event);
     }
@@ -1629,6 +1648,18 @@ fn speakable_sentences(text: &str) -> Vec<String> {
             _ => out.push(rest.to_string()),
         }
     }
+    // The voice starts once its first part is made: a long first sentence
+    // is split where a speaker would pause anyway, so it starts sooner.
+    if let Some(first) = out.first().filter(|f| f.chars().count() > 70).cloned() {
+        let pause = [", ", " — ", "; ", " - "]
+            .iter()
+            .filter_map(|p| first.match_indices(p).map(|(i, m)| i + m.len()).find(|&i| first[..i].chars().count() >= 25 && first[i..].chars().count() >= 25))
+            .min();
+        if let Some(at) = pause {
+            out[0] = first[at..].trim().to_string();
+            out.insert(0, first[..at].trim().to_string());
+        }
+    }
     out
 }
 
@@ -1903,6 +1934,18 @@ mod tests {
             [
                 "Okay. The history of Linux starts in 1991.",
                 "Linus Torvalds posted it to a newsgroup! Want more?",
+            ]
+        );
+        // A long first sentence starts at its first pause; the rest don't split.
+        let long = speakable_sentences(
+            "That's the Linux kernel, the core part of Linux that connects hardware to software. It was made by Linus Torvalds in 1991, and is used all over.",
+        );
+        assert_eq!(
+            long,
+            [
+                "That's the Linux kernel,",
+                "the core part of Linux that connects hardware to software.",
+                "It was made by Linus Torvalds in 1991, and is used all over.",
             ]
         );
         // Decimals and short replies stay whole.
