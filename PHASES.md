@@ -300,7 +300,7 @@ Replies:
 - **Shown, not described:** the personality taught by pairs of a stilted reply beside a natural one (opened something, thanked, greeted, something failed, frustrated, teased), which a small model follows far better than rules.
 - **Sized to the moment:** a few words for a yes, a no or something done, sentences only for what needs explaining. Filler lines ("keep things moving", "that's what I'm here for") are dropped from what's said, like offers to help.
 - **Matching the mood and sounding spoken:** short when they're busy or annoyed, chattier when relaxed; short sentences, a comma or a dash where a person would pause.
-- **Quick reactions:** "On it", "One sec" after 2.5 s without an answer (`[persona]`).
+- **Quick reactions:** "On it", "One sec" after 3 s while a look-up or a job is still under way (`[persona]`).
 - **Picking up where things were left:** a new conversation keeps what the last was about (its summary, or the user's last few lines) and when; for its first three requests the model is told, to mention it only when it fits.
 
 The orb:
