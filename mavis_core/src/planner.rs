@@ -1219,9 +1219,14 @@ async fn waiting_updates() -> String {
     waiting_told(&manager.read_update(&text), !manager.preview_is_fresh() || manager == Manager::Apt)
 }
 
-/// How many updates wait and which, the first few with their versions.
+/// Room to tell an outcome in: a list asked for is said whole.
+fn tell_tokens(fact: &str) -> u64 {
+    (fact.len() as u64 / 3).clamp(96, 320)
+}
+
+/// How many updates wait and which, with their versions.
 fn waiting_told(pending: &[crate::privileged::packages::updates::Pending], stale: bool) -> String {
-    const SHOWN: usize = 15;
+    const SHOWN: usize = 30;
     let when = if stale { " as of the last sync of the package lists" } else { "" };
     let named: Vec<String> = pending
         .iter()
@@ -1234,7 +1239,7 @@ fn waiting_told(pending: &[crate::privileged::packages::updates::Pending], stale
         })
         .collect();
     let more = pending.len().saturating_sub(SHOWN);
-    let more = if more > 0 { format!(", and {} more", more) } else { String::new() };
+    let more = if more > 0 { format!(", plus {} not named here", more) } else { String::new() };
     match pending.len() {
         0 => format!("No updates are waiting{}.", when),
         1 => format!("1 update is waiting{}: {}.", when, named.join(", ")),
@@ -3010,6 +3015,9 @@ impl Planner {
     /// command after one that failed or didn't show enough).
     async fn report_with(&self, said: &str, fact: &str, tools: bool) {
         info!("Planner: telling the outcome — {}", crate::util::truncate_bytes(fact, 200));
+        // What to say is known now and its wording takes a second: no "one
+        // moment" in front of it.
+        *self.acknowledge.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
         // The conversation as it stands, then the fact as the last message,
         // so it's what gets answered rather than the user's last question.
         let working_memory = self.build_working_memory("", uuid::Uuid::new_v4(), None).await;
@@ -3026,7 +3034,7 @@ impl Planner {
                 "text": said,
                 "intent_id": request,
                 "messages": [{"role": "user", "content": note}],
-                "max_tokens": 96,
+                "max_tokens": tell_tokens(fact),
                 "temperature": if tools { 0.3 } else { 0.6 },
                 "working_memory": working_memory,
                 "actions": if tools { action_menu(self.question_open()) } else { Vec::new() },
@@ -5272,10 +5280,22 @@ mod tests {
         let pending = |name: &str| Pending { name: name.into(), old: Some("1.0".into()), new: Some("1.1".into()), removed: false };
         assert_eq!(waiting_told(&[], false), "No updates are waiting.");
         assert_eq!(waiting_told(&[pending("alpha")], false), "1 update is waiting: alpha 1.0 to 1.1.");
-        let many: Vec<Pending> = (0..20).map(|i| pending(&format!("p{}", i))).collect();
-        let told = waiting_told(&many, true);
-        assert!(told.starts_with("20 updates are waiting as of the last sync"), "{}", told);
-        assert!(told.contains("p14 1.0 to 1.1") && !told.contains("p15") && told.ends_with(", and 5 more."), "{}", told);
+        // Seventeen, as a usual week brings, are all named.
+        let week: Vec<Pending> = (0..17).map(|i| pending(&format!("p{}", i))).collect();
+        let told = waiting_told(&week, true);
+        assert!(told.starts_with("17 updates are waiting as of the last sync"), "{}", told);
+        assert!(told.contains("p16 1.0 to 1.1") && !told.contains("not named"), "{}", told);
+        let many: Vec<Pending> = (0..35).map(|i| pending(&format!("p{}", i))).collect();
+        let told = waiting_told(&many, false);
+        assert!(told.contains("p29 1.0 to 1.1") && !told.contains("p30") && told.ends_with(", plus 5 not named here."), "{}", told);
+    }
+
+    /// A long outcome, like a list of updates, gets room to be said whole.
+    #[test]
+    fn long_outcomes_get_room() {
+        assert_eq!(tell_tokens("Done."), 96);
+        assert!(tell_tokens(&"alpha 1.0 to 1.1, ".repeat(17)) > 96);
+        assert_eq!(tell_tokens(&"x".repeat(5000)), 320);
     }
 
     #[test]
@@ -5775,6 +5795,24 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(160)).await;
         let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
         assert_eq!(asides, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Once the outcome is known, its wording comes within a second: no
+    /// "one moment" in front of it.
+    #[tokio::test]
+    async fn a_known_outcome_gets_no_one_moment() {
+        let (mut planner, mut rx, dir) = planner_with_pending_change("ack_told");
+        planner.acknowledge = Acknowledge {
+            lines: vec!["On it.".into()],
+            after: std::time::Duration::from_millis(80),
+            ..Default::default()
+        };
+        planner.handle_event(utterance("which updates are waiting")).await.unwrap();
+        planner.report("which updates are waiting", "17 updates are waiting: alpha, beta.").await;
+        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        let asides = drain(&mut rx).into_iter().filter(|e| e.payload["aside"] == true).count();
+        assert_eq!(asides, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
