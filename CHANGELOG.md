@@ -42,6 +42,11 @@ What changed in MAVIS, and why, in plain words.
 7. **Tasks.** Commands were limited to three tries, enough to answer a question but not to do a job. A request with commands now runs as a task, and the work model, not the small one, chooses each next step after seeing what happened.
 
 **Fixed:**
+- Sums looked up online ("what's 28 times 57?" went to a web search and came back credited to a calculator site): a sum said out loud is now worked out exactly in code and answered from that.
+- Explaining something ("what's a kernel?") ran commands on the computer first, then searched online, for ten seconds. What anyone knows (what a thing is, how it works, meanings, advice) is answered straight away now.
+- A question about its own last answer ("whose calculator?") was searched online. It's answered from what it just said.
+- "What's the temperature right now?" read the processor's temperature and gave that as the weather. The temperature outside is looked up online; the processor's is asked for as the processor's.
+- "Which updates are waiting?" got only a count, however often it was asked: the list was longer than the room given to tell it. An outcome now gets room in proportion to its length, up to 30 updates are named, and a list asked for is said whole.
 - Talk ("my system's stable, I can't complain", "why are you so slow?") was taken as a question about the system and answered with its history ("nothing changed today"). Remarks are now told apart from questions, and questions about MAVIS itself or the conversation are answered from them.
 - An app named a moment ago was opened by whatever came next ("never mind that", "come start"). Opening now needs the app named in what you just said, or an opening word pointing back at it ("open another one").
 - "How many updates are waiting?" read the update history instead. There's now an action for updates still waiting: it counts them and names them, with versions, read as you (or through the root service where it's installed), installing nothing.
@@ -190,7 +195,7 @@ What changed in MAVIS, and why, in plain words.
 
 **Now:**
 - **A British accent.** The installer asks: American or British, a woman's voice in both, as MAVIS is (British is suggested where English is British). British is mostly the British voice Isabella, with a quarter of the American voice Heart for warmth; the accent is its own setting (`[voice_out] accent`). Voices can be mixed by shares in `[voice_out] voice` ("af_heart*0.25+bf_isabella*0.75"). Piper has British voices to match.
-- **The voice is Kokoro,** spoken a sentence at a time, on the processor (`[voice_out]`).
+- **The voice is Kokoro,** spoken a sentence at a time, on the processor (`[voice_out]`). A long first sentence starts at its first pause, so the voice begins sooner.
 - **Media pauses** while MAVIS speaks.
 - **Replies are up to three full sentences;** it repeats itself only when asked.
 
@@ -201,6 +206,7 @@ What changed in MAVIS, and why, in plain words.
 - A reply in Nepali, Hindi, Chinese or Japanese was spoken as one long piece, so its first word came late: only ".", "!" and "?" before a space ended a sentence. The danda (।), the Arabic question mark and the full-width marks (。！？) end one too now.
 - Piper had no time limit: one that hung kept MAVIS silent for the rest of the run. It's stopped after a minute now.
 - Piper not found unless MAVIS was started from inside its own environment: both the core and the worker looked for it only on PATH, while the Piper that comes with the worker is in the worker's environment. They look there first now.
+- "Wolfram|Alpha" and other names with a bar in them upset the voice: the bar is read as a space now.
 - Lists cut to their first item: each numbered line counted as a sentence, so nine updates became one. A list is now said whole, as one sentence ("a, b and c").
 - Arrows read out ("46.2-3 → 46.2-4"): they're now said as "to".
 - The flat Piper voice playing while Kokoro sat loaded.
@@ -431,16 +437,18 @@ The yes/no word lists were replaced by the model.
 - **Hiding itself, if you choose** (`[orb] hide_after`, seconds, off by default): it fades after that long with nothing happening and comes back when MAVIS takes up something you said, speaks, asks or works. Hidden, clicks go through to what's under it (where it floats as an overlay).
 - **A glass marble** that floats on every workspace (Wayland layer shell), never takes focus, and can be dragged anywhere.
 - **It turns freely and stays one size;** its state shows as colour and light, with a slight pulse to MAVIS's voice:
-  - blue: idle and listening;
-  - violet: thinking;
-  - amber: speaking or asking;
+  - blue: idle, and listening while you speak;
+  - violet: thinking, from what you said until the voice starts, and between the steps of a job;
+  - amber: speaking, from the first word to the last, or asking;
   - sea green: working;
-  - orange: done;
+  - orange: done, after something was done (a plain reply just ends);
   - faded blue: asleep;
   - red: error.
 - **30 frames a second,** 10 while asleep.
 
 **Fixed:**
+- Violet in the middle of speaking: between one sentence and the next it showed thinking, and its own voice picked up by the microphone showed listening, then idle. What the orb shows is now worked out from what's going on, not from whichever part spoke last: the voice holds it on speaking until its last word, and a request keeps it thinking through noise heard and steps finishing.
+- Orange after every reply, even "Hey. What's up?". It's kept for something done.
 - Out of step with the voice: it showed speaking while the words were still being made, a second or two of silence, pulsed ahead of a Bluetooth speaker and stopped before its last word. It now shows speaking once the voice is heard, and follows it with the speaker's delay allowed for (about 300 ms for Bluetooth, set by hand with `[orb] voice_delay_ms`).
 - Couldn't be dragged, or only on X11.
 - Red with no explanation when MAVIS couldn't hear.
@@ -451,7 +459,7 @@ The yes/no word lists were replaced by the model.
 
 **Now:**
 - **Talks like a friend at the next desk:** taught by pairs of a stiff reply and a natural one, as long as the moment needs (often a few words), matching your mood, with filler lines ("keep things moving", "that's what I'm here for") dropped from what's said.
-- **"On it" sooner:** after 2.5 s without an answer, not 5.
+- **"On it" only while something slow is under way:** after 3 s, while a look-up or a job runs. Once the answer is known, its wording comes within a second, so no "one moment" goes in front of it.
 - **A warm sidekick with a cheeky streak,** plain when something failed.
 - **Your name now and then,** not in most replies.
 
@@ -462,6 +470,8 @@ The yes/no word lists were replaced by the model.
   - its report examples were flat;
   - its description was buried at the top of a long prompt.
 - Your name said in almost every reply.
+- "Let me see" or "On it" in front of nearly every answer to a question about the computer, just before the answer itself: the wait counted from the question, not from what was still to come.
+- Making up a life of its own ("just a lot of work, mostly on the MAVIS project") and then repeating those words in later replies. It has no work or projects of its own, says so when asked how it's been, and doesn't reuse an earlier reply's words.
 
 ### Reliability
 
