@@ -43,9 +43,6 @@ const UNCLEAR_CONFIDENCE: f32 = 0.5;
 /// that badly, it's more likely someone else's, or words never said.
 const REPLY_CONFIDENCE: f32 = 0.75;
 
-/// Longest the orb shows a request still being worked out.
-const ORB_WORKING_FOR: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// The longest a shutdown may take before MAVIS leaves anyway.
 const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -850,21 +847,17 @@ async fn main() -> Result<()> {
         info!("Orb: initialized");
 
         let mut rx = bus_clone.subscribe();
-        // True while the permission gate is waiting for a yes or no.
-        let mut asking = false;
+        // What's going on, and so what the orb shows.
+        let mut mood = ui::Mood::default();
         // Red only while something is wrong: back to idle after a moment.
         let mut error_until: Option<tokio::time::Instant> = None;
-        // A request is being worked out (the planner said so): resting
-        // shows thinking until its answer is spoken, asked or fails, so
-        // "one moment" or speech dropped meanwhile doesn't show idle.
-        let mut working_since: Option<std::time::Instant> = None;
         loop {
             let received = match error_until {
                 Some(at) => match tokio::time::timeout_at(at, rx.recv()).await {
                     Ok(received) => received,
                     Err(_) => {
                         error_until = None;
-                        orb.set_state(ui::OrbState::from_event("idle", &mut asking));
+                        orb.set_state(mood.on("idle", "orb", false, false));
                         continue;
                     }
                 },
@@ -885,23 +878,17 @@ async fn main() -> Result<()> {
                             _ => {}
                         }
                     }
+                    // Talked over or stopped: the voice gives way.
+                    if event.event_type == EventType::TtsInterrupt {
+                        mood.voice_stopped();
+                    }
                     if let EventType::UiStateChange = event.event_type {
                         if let Some(state_str) =
                             event.payload.get("state").and_then(|v| v.as_str())
                         {
-                            match state_str {
-                                "thinking" if event.source == "planner" => working_since = Some(std::time::Instant::now()),
-                                "celebrating" | "asking" | "error" => working_since = None,
-                                // Stopped, or nothing to say.
-                                "idle" if event.source == "planner" => working_since = None,
-                                _ => {}
-                            }
-                            let mut state = ui::OrbState::from_event(state_str, &mut asking);
-                            if state == ui::OrbState::Idle
-                                && working_since.is_some_and(|at| at.elapsed() < ORB_WORKING_FOR)
-                            {
-                                state = ui::OrbState::Thinking;
-                            }
+                            let voice = event.payload["voice"] == true;
+                            let flourish = event.payload["flourish"] == true;
+                            let mut state = mood.on(state_str, &event.source, voice, flourish);
                             // Switched off: resting means asleep, not ready.
                             if state == ui::OrbState::Idle && listen_for_orb.paused() {
                                 state = ui::OrbState::Asleep;
