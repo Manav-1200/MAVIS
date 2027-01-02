@@ -28,6 +28,7 @@ from .prompts import (
     without_confirm,
 )
 from .states import PromptStates
+from .sums import worked_out
 
 try:
     from llama_cpp import Llama
@@ -133,6 +134,18 @@ QWEN3_SAMPLING = {"answer": {"top_p": 0.8, "top_k": 20}, "think": {"top_p": 0.95
 def note(messages: list[dict[str, str]]) -> bool:
     """Whether the last message is a note from MAVIS, not the user."""
     return str(messages[-1].get("content", "")).startswith("[Not from the user")
+
+
+def with_sum(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """A sum they asked, worked out in code and noted after what they said,
+    so it's answered from the notes and right."""
+    if not messages or messages[-1].get("role") != "user" or note(messages):
+        return messages
+    said = str(messages[-1].get("content", ""))
+    answer = worked_out(said)
+    if answer is None:
+        return messages
+    return [*messages[:-1], {**messages[-1], "content": f"{said} [Worked out exactly: {answer}]"}]
 
 
 def after_thinking(grammar: str, messages: list[dict[str, str]]) -> str:
@@ -870,6 +883,7 @@ class LlamaEngine:
         self.load_model()
         started = time.perf_counter()
         deciding = decide and self.decides
+        messages = with_sum(messages)
         messages = self._fit(messages, max_tokens + (THINK_TOKENS if deciding else 0))
         self._share(messages)
 
