@@ -39,6 +39,12 @@
 | 11 | Vision | OCR, screen understanding, dashboard | Not started |
 | 12 | Cross-platform | Model routing, Windows and macOS | Not started |
 
+**Not sure when:** planned, but waiting on something outside the code.
+
+| Phase | Name | Delivers | Waiting on |
+|-------|------|----------|------------|
+| 13 | Linked machines | Two or more machines as one MAVIS; working with other people's | A second laptop for the final checks |
+
 ---
 
 ## Architecture
@@ -361,6 +367,49 @@ Core skills:
 - **macOS:** the accessibility API for windows, voice and hearing as on Linux; the power key through `RegisterEventHotKey` (Control+Option+Q).
 - The platform traits (`AudioCapture`, `WindowTracker`, `ScreenGrabber`) filled in per OS; the root service's operations for each OS's own package and backup tools.
 - **Personality kept in data,** shaping tone, humour and length, surviving model changes, and adapting to what the user prefers.
+
+---
+
+## Not sure when
+
+### Phase 13 — Linked machines
+
+**Goal:** MAVIS doesn't stop at the edge of one computer. Machines linked on purpose act as one: one voice, one conversation, and work and files moving to wherever the work is. It takes the friction out of working across two laptops, helping someone fix their machine, group projects and classrooms.
+
+**Example:** "Move my MAVIS project to the Dell. I want to continue working there."
+
+**Three kinds of link:**
+- **My machines:** one MAVIS across them. Projects, files and actions, each approved on the machine it runs on.
+- **Other people:** two MAVISes working together, each answering only its own owner. Whoever asked to link leads: the shared session stays on their machine, and the guest sees it live rather than getting copies. Files are offered and accepted, fixes are proposals the other owner approves in their own bubble, and MAVIS says plainly that anything shared can't be taken back.
+- **Managed machines** (after Phase 12): a school's or workplace's own machines, enrolled on purpose and always showing it. The hub has a fixed list of powers (send files, open apps, lock screens for attention, collect work), never "run anything". Every request is signed and checked by each machine. Never a personal device.
+
+**Connecting:**
+- Only by hand: nothing is announced on the network unless pairing is started, and the other side has to accept. Both screens show the same code.
+- MAVIS's own protocol over whatever network is there (Wi-Fi, ethernet, a phone hotspot), using the Noise protocol with each device's key fixed at pairing. Local only, never through the internet. Wi-Fi Direct later, where the system supports it, for networks that keep devices apart.
+- **Devices:** list, rename, block and unblock, and forget (the key is deleted, so a lost laptop can never connect again).
+
+**One voice:**
+- The machine with headphones answers, then the one with a Bluetooth speaker, then the closer one: whichever heard you more clearly against its own background noise, evened out at pairing. If it's close, the machine being used wins. The other stays quiet and keeps the conversation in step.
+- **Memory:** only the current session is shared, while linked. Permanent memory never leaves its machine, and the session's copy is deleted when the link ends.
+
+**Projects across machines:** the same ideas as git's merge and cherry-pick, without needing git.
+- MAVIS reads both copies and says in plain words what each has that the other doesn't: features, fixes, changes.
+- Then you choose: **merge both**, **make one match the other** (its own changes kept aside), **move** (the original stays until you say otherwise), or **copy chosen changes** ("just the bug fixes"), bringing along anything a change needs.
+- The last version both agreed on is kept, so "added here or deleted there?" has an answer. When it's still unclear, MAVIS asks.
+- **Checked before anything changes:** the merge is done in a scratch copy, built and tested in the sandbox with the project's own checks, and read for clashes that still build. Problems are said before you confirm. Someone else's project isn't built without asking.
+- Uncommitted work is never committed for you or overwritten. Files that can't be merged by line (documents, images) are kept side by side. Every sync can be undone.
+- A hardware check on arrival: space, missing tools (installed through that machine's root service), and its graphics card, so the build suits it. Build folders and virtual environments aren't copied; each machine builds its own.
+- Folders that aren't git projects get the same, through a history MAVIS keeps in its own data.
+
+**Testing:** most of it on one machine.
+- Two MAVISes on the same computer, each with its own settings, memory and keys, over a simulated network (network namespaces).
+- Bad Wi-Fi made on purpose (`tc netem`): delay, lost packets, a link cut mid-sync.
+- A light virtual machine as the second laptop.
+- Project sync as logic between folders, with regression tests.
+- Who speaks, from recorded audio and simulated headphones and speakers.
+- The second laptop only for a short final check: real pairing, who speaks in a real room, headphones and speaker, one real sync.
+
+**Order:** pairing and the connection, then one voice and the shared session, devices, project sync, other people, then managed machines.
 
 ---
 
