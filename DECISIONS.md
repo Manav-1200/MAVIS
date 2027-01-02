@@ -291,6 +291,7 @@ The major decisions behind MAVIS: what was chosen, why, and what was tried and d
 - **Reach stays narrow where the internet is near.** MAVIS doesn't reach into browsers or signed-in accounts; what's useful there (what's playing, and its controls) comes through the desktop's own means.
 - **The work engine** (Phase 8.7) builds projects over hours or days in small checked steps, with the project's state on disk and evidence for every claim of completion.
 - **Every machine:** models are chosen to fit the hardware, and it runs local by default.
+- **Linked machines (planned, January 2027):** machines linked by hand act as one MAVIS, to take the friction out of working across machines and with other people. A link is made only by hand and accepted on the other side; only the current session is shared, never permanent memory; each machine approves what runs on it; syncing a project is checked in a scratch copy before either copy changes. It's the last phase, since it joins everything else and needs a second machine for its final checks.
 
 ---
 
